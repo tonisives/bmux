@@ -38,7 +38,7 @@ fs.appendFileSync(${JSON.stringify(marker)}, 'started' + String.fromCharCode(10)
 if (parameters.hold) await new Promise(resolve => setTimeout(resolve, 30000))
 `)
   // The social hostname resolves only to this disposable local fixture server.
-  let launch = (unloadIdle = false) => electron.launch({ args: ['--no-proxy-server','--host-resolver-rules=MAP www.tiktok.com 127.0.0.1',path.join(output,'main/main.js')], env: { ...process.env, BMUX_DATA_DIR:data, BMUX_CONFIG:path.join(data,'config.yaml'), BMUX_UNLOAD_IDLE_ACCOUNT_PAGES: unloadIdle ? '1' : '0' } })
+  let launch = (unloadIdle = false, storagePrompt = false) => electron.launch({ args: ['--no-proxy-server','--host-resolver-rules=MAP www.tiktok.com 127.0.0.1',path.join(output,'main/main.js')], env: { ...process.env, BMUX_DATA_DIR:data, BMUX_CONFIG:path.join(data,'config.yaml'), BMUX_UNLOAD_IDLE_ACCOUNT_PAGES: unloadIdle ? '1' : '0', BMUX_TEST_STORAGE_PROMPT: storagePrompt ? '1' : '0' } })
   let application = await launch(), stderr = ''
   let track = () => application.process().stderr?.on('data', value => { stderr += value.toString() })
   track()
@@ -105,7 +105,7 @@ if (parameters.hold) await new Promise(resolve => setTimeout(resolve, 30000))
       }, id), { timeout: 15000 }).toBe('succeeded')
     }
     let memoryPane = async (paneId: string) => (await rpc('memory')).current.panes.find((item: { paneId: string }) => item.paneId === paneId)
-    await page.evaluate(() => { document.cookie = 'login=fixture; Path=/' })
+    await page.evaluate(() => { document.cookie = 'login=fixture; Path=/; Max-Age=3600' })
     await runJob('30000000-0000-4000-8000-000000000002')
     let foregroundUrl = new URL('/foreground', url).href
     let selectionWindow = await rpc('new-window', { session: client.sessionId, url: foregroundUrl })
@@ -116,11 +116,12 @@ if (parameters.hold) await new Promise(resolve => setTimeout(resolve, 30000))
     let live = (await memoryPane(client.paneId)).webContentsId
     expect(live).not.toBeNull()
 
-    await application.evaluate(() => {
+    let expireIdle = () => application.evaluate(() => {
       let now = Date.now
       Date.now = () => now() + 6 * 60_000
       ;(globalThis as any).restoreClock = () => { Date.now = now }
     })
+    await expireIdle()
     await rpc('settings.set', { key: 'memory.maxLoadedBackgroundPages', value: 8 })
     await expect.poll(async () => (await memoryPane(client.paneId)).webContentsId, { timeout: 35000 }).toBeNull()
     await expect.poll(() => page.isClosed()).toBe(true)
@@ -134,5 +135,31 @@ if (parameters.hold) await new Promise(resolve => setTimeout(resolve, 30000))
     expect((await memoryPane(selectionPane)).visible).toBe(true)
     expect(await fs.readFile(marker, 'utf8')).toBe('started\nstarted\nstarted\n')
     expect(await application.evaluate((_electron, pane) => (globalThis as any).remoteLayoutRuntime.model.accountSeals[pane].headersHash, client.paneId)).toBe(receipt.headersHash)
+
+    await application.evaluate(({ webContents }, id) => webContents.fromId(id)!.session.cookies.flushStore(), (await memoryPane(client.paneId)).webContentsId)
+    await closeTestApplication(application)
+    application = await launch(true, true)
+    track()
+    await expect.poll(() => application.evaluate(() => (globalThis as any).remoteLayoutRuntime?.state().plugins?.some((plugin: { id: string; enabled: boolean }) => plugin.id === 'bmux.tiktok' && plugin.enabled) ?? false)).toBe(true)
+    await runJob('30000000-0000-4000-8000-000000000004')
+    let hostMemory = () => application.evaluate(async (_electron, paneId) => {
+      let runtime = (globalThis as any).remoteLayoutRuntime
+      let memory = await runtime.execute({ method: 'memory' })
+      return memory.current.panes.find((item: { paneId: string }) => item.paneId === paneId).webContentsId
+    }, client.paneId)
+    let contentsId = await hostMemory()
+    expect(contentsId).not.toBeNull()
+
+    await application.evaluate((_electron, id) => (globalThis as any).fixtureStoragePrompt.queue(id), contentsId)
+    let pendingStorage = () => application.evaluate(() => (globalThis as any).remoteLayoutRuntime.state().permissions.filter((request: { permission: string }) => request.permission === 'storage-access').length)
+    expect(await pendingStorage()).toBe(1)
+    await expireIdle()
+    await expect.poll(hostMemory, { timeout: 35000 }).toBeNull()
+    await expect.poll(pendingStorage).toBe(0)
+    expect(await application.evaluate(() => (globalThis as any).fixtureStoragePrompt.replies)).toEqual([false])
+    await expect(fs.stat(path.join(data, 'permissions.json'))).rejects.toHaveProperty('code', 'ENOENT')
+    await application.evaluate(() => (globalThis as any).restoreClock())
+    await runJob('30000000-0000-4000-8000-000000000005')
+    expect(await hostMemory()).not.toBe(contentsId)
   } finally { await info.attach('electron-stderr',{body:stderr,contentType:'text/plain'}); await info.attach('restored-state',{body:JSON.stringify(await application.evaluate(() => { let runtime = (globalThis as any).remoteLayoutRuntime; return runtime ? {model:runtime.model,crashes:runtime.state().crashes} : {missingRuntime:true} }).catch(() => ({}))),contentType:'application/json'}); await closeTestApplication(application); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await fs.rm(directory,{recursive:true,force:true}) }
 })

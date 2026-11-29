@@ -1,10 +1,31 @@
-import { app, BaseWindow, ipcMain } from 'electron'
+import { app, BaseWindow, ipcMain, session, webContents } from 'electron'
 import { createRequire } from 'node:module'
 import { createRuntime } from '../../src/main/runtime'
 
 ;(app as any).setAppPath(process.cwd())
 app.setPath('userData', process.env.BMUX_DATA_DIR!)
 void app.whenReady().then(async () => {
+  if (process.env.BMUX_TEST_STORAGE_PROMPT === '1') {
+    type Handler = NonNullable<Parameters<Electron.Session['setPermissionRequestHandler']>[0]>
+    let handlers = new WeakMap<Electron.Session, Handler>()
+    let prototype = Object.getPrototypeOf(session.defaultSession) as Electron.Session
+    let register = prototype.setPermissionRequestHandler
+    prototype.setPermissionRequestHandler = function (this: Electron.Session, handler) {
+      if (handler) handlers.set(this, handler)
+      else handlers.delete(this)
+      register.call(this, handler)
+    }
+    let replies: boolean[] = []
+    ;(globalThis as any).fixtureStoragePrompt = {
+      replies,
+      queue: (contentsId: number) => {
+        let contents = webContents.fromId(contentsId)!
+        handlers.get(contents.session)!(contents, 'storage-access', allowed => { replies.push(allowed) }, {
+          isMainFrame: false, requestingUrl: 'https://embedded.fixture.test/frame',
+        })
+      },
+    }
+  }
   let runtime = createRuntime(process.env.BMUX_DATA_DIR!)
   ;(globalThis as any).remoteLayoutRuntime = runtime
   let inputWindow = () => BaseWindow.fromId((globalThis as any).remoteLayoutWindowId ?? -1) ?? BaseWindow.getAllWindows().find(window => window.isVisible())!
@@ -28,5 +49,5 @@ void app.whenReady().then(async () => {
   ipcMain.handle('command', (event, command) => ['record.list', 'record.status'].includes(command.method) ? [] : runtime.execute(command, runtime.sourceClient(event.sender.id)))
   ipcMain.on('bounds', (event, bounds) => runtime.setBounds(event.sender.id, bounds))
   app.on('before-quit', () => runtime.shutdown())
-  await runtime.start(false)
+  await runtime.start(process.env.BMUX_TEST_STORAGE_PROMPT === '1')
 })
