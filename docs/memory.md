@@ -19,6 +19,8 @@ Headless hosts can opt into deferring background-profile panes on cold start wit
 
 Linux hosts with a small `/dev/shm` can set `BMUX_DISK_SHARED_MEMORY=1` before launch to use Chromium's disk-backed shared-memory path. Use a disk-backed `/tmp` for this option. It takes effect when the host starts.
 
+Dedicated account hosts can set `BMUX_UNLOAD_IDLE_ACCOUNT_PAGES=1` to unload hidden, sealed pages after five minutes of inactivity, independently of the page limit and the general idle timer. Visible pages, active account jobs, and edited form controls stay protected. The next scheduled job restores the same pane with its persisted profile and cookies.
+
 Open profile settings and select the Pane tab to toggle “Keep Page Loaded” for a pane that must retain its in-memory state. Protected panes load on launch and are exempt from idle unloading. Agents can set the same persistent flag with `bmux pane keep-alive -t PANE --enabled`, or with the `pane.keep-alive` RPC and `{ "pane": "pane_id", "enabled": true }`. Use `--enabled=false` to clear it. Idle unloading restores navigation history and scroll position when Electron can recover them, but does not preserve arbitrary JavaScript state.
 
 Each pane now owns exactly one page, and pane IDs address that page. Existing state files are upgraded on launch: the formerly active page stays in its pane; any additional hidden pages become separate windows in the same session. The original state is saved as `state.json.v1-backup`, and the migrated pane IDs persist immediately. Legacy `tab.*` RPC calls are accepted during migration, but they no longer create or select hidden pages inside a pane. New integrations should use pane IDs and `list-panes`.
