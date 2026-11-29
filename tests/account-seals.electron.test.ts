@@ -23,7 +23,20 @@ test('account seal preserves identity across idle unload, scheduled wakeup, and 
   let plugin = path.join(data, 'plugins', 'fixture'), marker = path.join(data, 'job-starts')
   await fs.mkdir(plugin, { recursive: true }); await fs.writeFile(path.join(data,'config.yaml'), JSON.stringify({ keyboard: {}, browser: { autoUpdateFilters: false }, plugins: { 'bmux.tiktok': { enabled: true } } }))
   await fs.writeFile(path.join(plugin, 'plugin.yaml'), JSON.stringify({ schema_version: 1, id: 'bmux.tiktok', name: 'Local account job fixture', version: '1', category: 'Social Media', actions: [{ id: 'publish-post', title: 'Publish fixture', command: [process.execPath, './run.mjs'], capabilities: ['browser.read','browser.write'], parameters: [{ name: 'hold', title: 'Hold', kind: 'boolean' }], timeout_seconds: 60 }] }))
-  await fs.writeFile(path.join(plugin, 'run.mjs'), `import {execFileSync} from 'node:child_process'; import fs from 'node:fs'; let host=(method,args={})=>JSON.parse(execFileSync(process.env.BMUX_CLI,['plugin','host',method,'--stdin'],{input:JSON.stringify(args),encoding:'utf8'})).result; let context=host('context'); host('click',{selector:'h1'}); fs.appendFileSync(${JSON.stringify(marker)},'started'+String.fromCharCode(10)); if(context.parameters.hold)await new Promise(resolve=>setTimeout(resolve,30000));`)
+  await fs.writeFile(path.join(plugin, 'run.mjs'), `
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+let host = (method, args = {}) => {
+  let response = JSON.parse(execFileSync(process.env.BMUX_CLI, ['plugin', 'host', method, '--stdin'], { input: JSON.stringify(args), encoding: 'utf8', timeout: 10000 }))
+  if (!response.ok) throw new Error(response.error)
+  return response.result
+}
+let { parameters } = host('context')
+if (parameters.hold) host('click', { selector: 'h1' })
+else if (host('eval', { expression: 'document.title + "|" + document.cookie' }) !== 'Account seal fixture|login=fixture') throw new Error('Missing fixture login')
+fs.appendFileSync(${JSON.stringify(marker)}, 'started' + String.fromCharCode(10))
+if (parameters.hold) await new Promise(resolve => setTimeout(resolve, 30000))
+`)
   // The social hostname resolves only to this disposable local fixture server.
   let launch = (unloadIdle = false) => electron.launch({ args: ['--no-proxy-server','--host-resolver-rules=MAP www.tiktok.com 127.0.0.1',path.join(output,'main/main.js')], env: { ...process.env, BMUX_DATA_DIR:data, BMUX_CONFIG:path.join(data,'config.yaml'), BMUX_UNLOAD_IDLE_ACCOUNT_PAGES: unloadIdle ? '1' : '0' } })
   let application = await launch(), stderr = ''
@@ -106,16 +119,17 @@ test('account seal preserves identity across idle unload, scheduled wakeup, and 
     await application.evaluate(() => {
       let now = Date.now
       Date.now = () => now() + 6 * 60_000
+      ;(globalThis as any).restoreClock = () => { Date.now = now }
     })
     await rpc('settings.set', { key: 'memory.maxLoadedBackgroundPages', value: 8 })
     await expect.poll(async () => (await memoryPane(client.paneId)).webContentsId, { timeout: 35000 }).toBeNull()
     await expect.poll(() => page.isClosed()).toBe(true)
     expect((await rpc('list-panes', { window: client.windowId }))[0]).toMatchObject({ id: client.paneId, profileId: job.identity.profileId, runtimeState: 'unloaded' })
 
+    await application.evaluate(() => (globalThis as any).restoreClock())
     await runJob('30000000-0000-4000-8000-000000000003')
     let restored = application.context().pages().find(page => page.url() === url)!
     expect(await restored.evaluate(() => document.cookie)).toBe('login=fixture')
-    expect(await restored.evaluate(() => document.body.dataset.clicked)).toBe('1')
     expect((await memoryPane(client.paneId)).webContentsId).not.toBe(live)
     expect((await memoryPane(selectionPane)).visible).toBe(true)
     expect(await fs.readFile(marker, 'utf8')).toBe('started\nstarted\nstarted\n')
