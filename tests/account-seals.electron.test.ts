@@ -94,9 +94,12 @@ test('account seal preserves identity across idle unload, scheduled wakeup, and 
     let memoryPane = async (paneId: string) => (await rpc('memory')).current.panes.find((item: { paneId: string }) => item.paneId === paneId)
     await page.evaluate(() => { document.cookie = 'login=fixture; Path=/' })
     await runJob('30000000-0000-4000-8000-000000000002')
-    let selectionWindow = await rpc('new-window', { session: client.sessionId, client: client.id, url: 'about:blank', _skipInitialAddress: true })
+    let foregroundUrl = new URL('/foreground', url).href
+    let selectionWindow = await rpc('new-window', { session: client.sessionId, url: foregroundUrl })
     let selectionPane = selectionWindow.panes[0].id
+    await rpc('select-window', { client: client.id, window: selectionWindow.id })
     await expect.poll(async () => (await memoryPane(selectionPane)).visible).toBe(true)
+    await expect.poll(async () => (await memoryPane(client.paneId)).visible).toBe(false)
     let live = (await memoryPane(client.paneId)).webContentsId
     expect(live).not.toBeNull()
 
@@ -107,7 +110,7 @@ test('account seal preserves identity across idle unload, scheduled wakeup, and 
     await rpc('settings.set', { key: 'memory.maxLoadedBackgroundPages', value: 8 })
     await expect.poll(async () => (await memoryPane(client.paneId)).webContentsId, { timeout: 35000 }).toBeNull()
     await expect.poll(() => page.isClosed()).toBe(true)
-    expect((await rpc('list-panes', { window: client.windowId }))[0]).toMatchObject({ id: client.paneId, profileId: client.profileId, runtimeState: 'unloaded' })
+    expect((await rpc('list-panes', { window: client.windowId }))[0]).toMatchObject({ id: client.paneId, profileId: job.identity.profileId, runtimeState: 'unloaded' })
 
     await runJob('30000000-0000-4000-8000-000000000003')
     let restored = application.context().pages().find(page => page.url() === url)!
