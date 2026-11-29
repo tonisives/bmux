@@ -182,6 +182,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   if (interactiveOnly && (model.sessions.length !== 1 || model.sessions[0].windows.length !== 1 || model.sessions[0].windows[0].panes.length !== 1)) throw new Error('Included browser requires one session and one pane')
   let hostProxy = requiredHostProxy(process.env.BMUX_REQUIRED_PROXY)
   let sharedProxyRoute = process.env.BMUX_SHARED_ACCOUNT_PROXY_ROUTE || undefined
+  let unloadIdleAccountPages = !!sharedProxyRoute || process.env.BMUX_UNLOAD_IDLE_ACCOUNT_PAGES === '1'
   if (sharedProxyRoute && (sharedProxyRoute !== 'us-west' || hostProxy?.host !== 'nord-us.scraper.svc.cluster.local' || hostProxy.protocol !== 'http' || hostProxy.port !== 8888)) throw new Error('Shared account host requires the US West gateway')
   let controls = createControlLeases()
   let attention = createAttentionRequests(path.join(dataDirectory,'remote-attention.json'))
@@ -2058,7 +2059,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let checkIdleTabs = async () => {
     let minutes = configuration?.memory.idleUnloadMinutes ?? 0
     let limit = configuration?.memory.maxLoadedBackgroundPages ?? DEFAULT_MEMORY.maxLoadedBackgroundPages
-    if ((!minutes && !limit && !sharedProxyRoute) || idleCheckRunning || shuttingDown) return
+    if ((!minutes && !limit && !unloadIdleAccountPages) || idleCheckRunning || shuttingDown) return
     idleCheckRunning = true
     try {
       let hidden = [...tabs].filter(([id, live]) => !remotePages.has(id) && !live.disposed && !live.contents.isDestroyed() && !tabIsVisible(id))
@@ -2070,7 +2071,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (remotePages.has(tabId)) continue
         let last = lastTabUse.get(tabId) ?? Date.now()
         let budget = excess > 0
-        let managedIdle = !!sharedProxyRoute && !!model.accountSeals?.[tabId] && Date.now() - last >= 5 * 60_000
+        let managedIdle = unloadIdleAccountPages && !!model.accountSeals?.[tabId] && Date.now() - last >= 5 * 60_000
         if (!managedIdle && recent().retained.has(tabId)) continue
         if (!budget && !managedIdle && (!minutes || Date.now() - last < minutes * 60_000)) continue
         try {
