@@ -183,7 +183,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   if (interactiveOnly && (model.sessions.length !== 1 || model.sessions[0].windows.length !== 1 || model.sessions[0].windows[0].panes.length !== 1)) throw new Error('Included browser requires one session and one pane')
   let hostProxy = requiredHostProxy(process.env.BMUX_REQUIRED_PROXY)
   let sharedProxyRoute = process.env.BMUX_SHARED_ACCOUNT_PROXY_ROUTE || undefined
-  let unloadIdleAccountPages = !!sharedProxyRoute || process.env.BMUX_UNLOAD_IDLE_ACCOUNT_PAGES === '1'
+  let idleAccountHost = process.env.BMUX_UNLOAD_IDLE_ACCOUNT_PAGES === '1'
+  let unloadIdleAccountPages = !!sharedProxyRoute || idleAccountHost
   if (sharedProxyRoute && (sharedProxyRoute !== 'us-west' || hostProxy?.host !== 'nord-us.scraper.svc.cluster.local' || hostProxy.protocol !== 'http' || hostProxy.port !== 8888)) throw new Error('Shared account host requires the US West gateway')
   let controls = createControlLeases()
   let attention = createAttentionRequests(path.join(dataDirectory,'remote-attention.json'))
@@ -2115,19 +2116,21 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = clients.get(client.id)
     return owner && !owner.window.isDestroyed() && owner.window.isVisible() && !owner.window.isMinimized() && visiblePaneIds(client).includes(tabId)
   })
-  let unloadProtected = (tabId: string, live: LiveTab) => {
+  let unloadProtected = (tabId: string, live: LiveTab, managedIdle: boolean) => {
     let { pane, tab, session } = tabById(model, tabId)
     let contents = live.contents
     let token = tabAutomation.get(tabId)
     if (token && !automation?.hasLease(token)) tabAutomation.delete(tabId)
+    // Disposal cancels unattended iframe storage prompts without saving a decision.
+    let unattended = managedIdle && idleAccountHost && clients.size === 0
     return tab.keepAlive || mediaTabs.has(tabId) || session.private || remotePages.has(tabId) || remoteSizes.has(tabId) || tabIsVisible(tabId) || tabQueues.has(tabId) || tabAutomation.has(tabId) || agentInputDue(tabId) || !!fingerprintCaptures.get(tabId)?.size || !!controls.get(session.id)
       || live.disposed || !!live.closing || !!live.initialHistory && !live.initialHistory.cancelled || contents.isDestroyed() || contents.isLoading() || contents.isCurrentlyAudible() || contents.isDevToolsOpened()
-      || [...permissions.values()].some(request => request.paneId === tabId) || downloads.some(download => download.profileId === pane.profileId && download.active)
+      || [...permissions.values()].some(request => request.paneId === tabId && (!unattended || request.permission !== 'storage-access' || request.origin === pageOrigin(contents.getURL())))
+      || downloads.some(download => download.profileId === pane.profileId && download.active)
   }
   let canUnloadIdleTab = async (tabId: string, live: LiveTab, budget = false) => {
     let { pane, tab } = tabById(model, tabId)
     let contents = live.contents
-    if (unloadProtected(tabId, live)) return false
     if (budget) {
       // Cookies and scripts are normal page state. Protect edited controls in all
       // frames, while allowing ordinary authenticated applications to be unloaded.
@@ -2184,8 +2187,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (!managedIdle && recent().retained.has(tabId)) continue
         if (!budget && !managedIdle && (!minutes || Date.now() - last < minutes * 60_000)) continue
         try {
-          if (!await canUnloadIdleTab(tabId, live, budget || managedIdle)) continue
-          if (tabs.get(tabId) !== live || unloadProtected(tabId, live) || lastTabUse.get(tabId) !== last || !managedIdle && recent().retained.has(tabId)) continue
+          if (unloadProtected(tabId, live, managedIdle) || !await canUnloadIdleTab(tabId, live, budget || managedIdle)) continue
+          if (tabs.get(tabId) !== live || unloadProtected(tabId, live, managedIdle) || lastTabUse.get(tabId) !== last || !managedIdle && recent().retained.has(tabId)) continue
           let history = live.contents.navigationHistory
           let saved = { entries: history.getAllEntries(), index: history.getActiveIndex() }
           if (live.initialHistory?.cancelled && saved.index === live.initialHistory.blankIndex) {
