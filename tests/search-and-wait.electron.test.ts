@@ -2521,25 +2521,30 @@ test('bookmark rename and recursive deletion keep duplicate IDs in other profile
 
 test('renaming a fresh blank session restores a closed session profile unless a profile or page was chosen', async () => {
   let client = (await state()).clientId
+  let closeSession = async (id: string) => {
+    expect(await rpc('kill-session', { session: id, confirm: true })).toMatchObject({ closed: id })
+  }
   let old = await rpc('new-session', { name: 'restored identity', profile: model.profiles[1].id }) as { id: string }
-  await rpc('kill-session', { session: old.id, confirm: true })
+  await closeSession(old.id)
   expect((await state()).model.closedSessionProfiles?.['restored identity']).toBe(model.profiles[1].id)
   let direct = await rpc('new-session', { name: 'restored identity' }) as { id: string; defaultProfileId: string }
   expect(direct.defaultProfileId).toBe(model.profiles[1].id)
-  await rpc('kill-session', { session: direct.id, confirm: true })
+  await closeSession(direct.id)
   let blank = await rpc('new-session', { client }) as { id: string }
   expect((await state()).model.sessions.find((item: { id: string }) => item.id === blank.id)?.profileExplicit).toBeUndefined()
   await rpc('rename-session', { session: blank.id, name: 'restored identity' })
   let restored = (await state()).model.sessions.find((item: { id: string }) => item.id === blank.id)!
   expect(restored.defaultProfileId).toBe(model.profiles[1].id)
   expect(restored.windows[0].panes[0].profileId).toBe(model.profiles[1].id)
-  await rpc('kill-session', { session: blank.id, confirm: true })
+  // The rename replaces the renderer. Finish loading its blank document before closing it.
+  expect(await rpc('navigate', { pane: restored.windows[0].panes[0].id, url: 'about:blank' })).toMatchObject({ url: 'about:blank' })
+  await closeSession(blank.id)
 
   let explicit = await rpc('new-session', { client, profile: model.profiles[0].id }) as { id: string }
   await rpc('rename-session', { session: explicit.id, name: 'restored identity' })
   expect((await state()).model.sessions.find((item: { id: string }) => item.id === explicit.id)?.defaultProfileId).toBe(model.profiles[0].id)
   let visitedOld = await rpc('new-session', { name: 'visited identity', profile: model.profiles[1].id }) as { id: string }
-  await rpc('kill-session', { session: visitedOld.id, confirm: true })
+  await closeSession(visitedOld.id)
   let visited = await rpc('new-session', { client }) as { id: string; windows: { panes: { id: string }[] }[] }
   await rpc('navigate', { pane: visited.windows[0].panes[0].id, url: `${url}/visited-before-rename` })
   await rpc('rename-session', { session: visited.id, name: 'visited identity' })

@@ -177,11 +177,12 @@ test('a GPU failure closes old captures and automatically recovers on the headle
       state.gpuCapture = await state.createTestCapture({ contents, iceServers: [], signal: () => {}, data: () => {}, closed: () => { state.gpuCaptureClosed++ } })
     }, origin)
     await expect.poll(() => application.evaluate(() => (globalThis as any).gpuCaptureCalls)).toBeGreaterThan(2)
-    await application.evaluate(({ app }) => {
+    await test.step('Terminate the isolated GPU process', () => application.evaluate(async ({ app }) => {
+      await new Promise<void>(resolve => setImmediate(resolve))
       let gpu = app.getAppMetrics().find(process => process.type === 'GPU')
       if (!gpu) throw new Error('No disposable GPU process exists')
       process.kill(gpu.pid, 'SIGKILL')
-    })
+    }))
     await expect.poll(() => application.evaluate(() => (globalThis as any).gpuCaptureClosed)).toBe(1)
     expect((await command('status')).model.sessions).toHaveLength(1)
     await expect.poll(async () => (await command('rpc', 'diagnostics', '{}')).capture.error, {timeout: 25000}).toBeNull()
@@ -192,18 +193,32 @@ test('a GPU failure closes old captures and automatically recovers on the headle
     }, origin)
     let calls = await application.evaluate(() => (globalThis as any).gpuCaptureCalls)
     await expect.poll(() => application.evaluate(() => (globalThis as any).gpuCaptureCalls)).toBeGreaterThan(calls + 2)
-    await application.evaluate(() => (globalThis as any).recoveredCapture.close())
+    await test.step('Close the recovered transport', () => application.evaluate(async () => {
+      // An inspector callback can interrupt Node before a capture timer runs.
+      await new Promise<void>(resolve => setImmediate(resolve))
+      ;(globalThis as any).recoveredCapture.close()
+    }))
     await application.evaluate(async () => {
       let state = globalThis as any
       state.managementOffer = undefined
       state.managementCapture = await state.createTestCapture({ iceServers: [], signal: (sdp: RTCSessionDescriptionInit) => { state.managementOffer = sdp }, data: () => {}, closed: () => {} })
     })
     await expect.poll(() => application.evaluate(() => !!(globalThis as any).managementOffer), { timeout: 15000 }).toBe(true)
-    await application.evaluate(() => (globalThis as any).managementCapture.close())
+    await application.evaluate(async () => {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      ;(globalThis as any).managementCapture.close()
+    })
     expect(await application.evaluate(() => (globalThis as any).captureFetchCalls)).toBe(0)
   } finally {
-    await closeTestApplication(application, child)
-    await new Promise<void>(resolve => server.close(() => resolve()))
+    await test.step('Close the isolated GPU fixture', async () => {
+      try { await closeTestApplication(application, child) }
+      finally {
+        await new Promise<void>(resolve => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        })
+      }
+    })
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
