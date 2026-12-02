@@ -3829,7 +3829,7 @@ let useBookmarkPreview = (list: RefObject<HTMLDivElement | null>, dragging: () =
   let expandedBookmarkId = hoveredBookmarkId ?? selectedBookmarkId
   let setExpandedBookmarkId = (key: string | null) => {
     if (key === null) { setSettingsClosed(true); return }
-    setSelectedBookmarkId(key); setSettingsClosed(false)
+    setHoveredBookmarkId(null); setSelectedBookmarkId(key); setSettingsClosed(false)
   }
   let hover = (target: Element | null) => {
     if (list.current?.querySelector('[data-menu-open="true"]') || dragging()) return
@@ -3970,7 +3970,9 @@ let BookmarkRow = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; prof
   let contextKeys = (event: KeyboardEvent<HTMLElement>) => menuKeys(event, { bookmark, profileId })
   let expanded = expandedBookmarkId === key
   let supported = !!bookmark.url && /^(https?:|file:)/i.test(bookmark.url)
-  let toggle = () => setExpandedBookmarkId(key)
+  let select = (event: MouseEvent<HTMLDivElement>) => {
+    if (supported && !(event.target as HTMLElement).closest('input, [data-picker-action]')) setExpandedBookmarkId(key)
+  }
   let addToFolder = (event: MouseEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); show('bookmark', undefined, { profileId, folderId: bookmark.id }) }
   let drag = { id: bookmark.id, parentId, profileId }
   let dragProps = { onDragOver: (event: DragEvent<HTMLElement>) => dragOver(event, drag), onDrop: (event: DragEvent<HTMLElement>) => drop(event, drag), 'data-drop-position': dropTarget?.profileId === profileId && dropTarget.id === bookmark.id ? dropTarget.position : undefined }
@@ -3989,12 +3991,11 @@ let BookmarkRow = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; prof
   let canOpenSameTab = selection(state).profile?.id === profileId
   if (bookmark.children) return <details className={css.folder} open={folderOpen} onToggle={toggleFolder}><summary className={css.bookmarkRow} {...rowProps} aria-expanded={folderOpen} onClick={clickFolder} {...dragProps} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}<svg className={css.folderChevron} data-bookmark-chevron viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>{handle}<BookmarkTitle bookmark={bookmark} profileId={profileId} />{canAdd && <button type="button" data-picker-action className={css.bookmarkAdd} aria-label={`Bookmark current page in ${bookmark.title || 'Untitled folder'}`} title="Bookmark current page in this folder" onClick={addToFolder}>+</button>}</summary><BookmarkDepthContext.Provider value={depth + 1}><div>{bookmark.children.map(child => <BookmarkRow key={child.id} bookmark={child} profileId={profileId} parentId={bookmark.id} />)}</div></BookmarkDepthContext.Provider></details>
   return <div className={css.bookmarkItem}>
-    <div className={css.bookmarkRow} {...rowProps} role="button" tabIndex={supported ? 0 : -1} aria-disabled={!supported && editing !== key || undefined} {...dragProps} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}{handle}<span className={css.bookmarkLabel} title={supported ? bookmark.url : 'Unsupported URL type'}><BookmarkTitle bookmark={bookmark} profileId={profileId} /></span>
-      {supported && <><button type="button" data-picker-action className={css.bookmarkCustomize} aria-label={`Customize ${bookmark.title || bookmark.url}`} aria-expanded={expanded && !settingsClosed} onClick={toggle} title="Customize bookmark"><BookmarkSettingsIcon /></button><BookmarkOpenButtons bookmark={bookmark} profileId={profileId} sameTabEnabled={canOpenSameTab} /></>}
+    <div className={css.bookmarkRow} {...rowProps} role="button" tabIndex={supported ? 0 : -1} aria-disabled={!supported && editing !== key || undefined} aria-expanded={supported ? expanded && !settingsClosed : undefined} {...dragProps} onClick={select} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}{handle}<span className={css.bookmarkLabel} title={supported ? bookmark.url : 'Unsupported URL type'}><BookmarkTitle bookmark={bookmark} profileId={profileId} /></span>
+      {supported && <BookmarkOpenButtons bookmark={bookmark} profileId={profileId} sameTabEnabled={canOpenSameTab} />}
     </div>
   </div>
 }
-let BookmarkSettingsIcon = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" /><circle cx="6" cy="4" r="1.5" /><circle cx="10" cy="8" r="1.5" /><circle cx="5" cy="12" r="1.5" /></svg>
 let BookmarkDepthContext = createContext(0)
 let BookmarkOpenIcon = ({ sameTab = false }: { sameTab?: boolean }) => <svg viewBox="0 0 16 16" aria-hidden="true">{sameTab ? <path d="M3 8h10m-4-4 4 4-4 4" /> : <><path d="M9 3h4v4m0-4-7 7" /><path d="M7 3H3v10h10V9" /></>}</svg>
 let BookmarkOpenButton = ({ label, tooltip, disabled = false, sameTab = false, onClick }: { label: string; tooltip: string; disabled?: boolean; sameTab?: boolean; onClick: () => void }) => {
@@ -4018,8 +4019,49 @@ let BookmarkOpenButtons = ({ bookmark, profileId, sameTabEnabled, open }: { book
   return <><BookmarkOpenButton label={`Open${title} in same tab`} tooltip={sameTabTooltip} disabled={!sameTabEnabled} sameTab onClick={sameTab} /><BookmarkOpenButton label={`Open${title} in new tab`} tooltip="Open in new window (Shift+O)" onClick={newTab} /></>
 }
 let BookmarkSettings = ({ bookmark, profileId }: { bookmark: Bookmark; profileId: string }) => {
+  let { setExpandedBookmarkId } = useContext(BookmarkExpansionContext)!
+  let close = () => setExpandedBookmarkId(null)
+  return <aside className={css.bookmarkParameters} aria-label="Bookmark settings" data-picker-action>
+    <div className={css.bookmarkSettingsHeading}><strong>{bookmark.title || bookmark.url}</strong><CloseButton label="Close bookmark settings" onClick={close} /></div>
+    <BookmarkUrlEditor bookmarkId={bookmark.id} profileId={profileId} url={bookmark.url!} />
+    <BookmarkSettingsOptions key={bookmark.url} bookmark={bookmark} profileId={profileId} />
+  </aside>
+}
+
+let BookmarkUrlEditor = ({ bookmarkId, profileId, url }: { bookmarkId: string; profileId: string; url: string }) => {
+  let { run } = useUI()
+  let [draft, setDraft] = useState<string | null>(null)
+  let [busy, setBusy] = useState(false), [error, setError] = useState('')
+  let errorId = useId()
+  let value = draft ?? url
+  let change = (event: ChangeEvent<HTMLInputElement>) => { setDraft(event.target.value); setError('') }
+  let reset = () => { setDraft(null); setError('') }
+  let save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    let next = value.trim()
+    if (busy || next === url) return
+    if (!/^(https?:|file:)/i.test(next) || !URL.canParse(next)) { setError('Enter an HTTP, HTTPS, or file URL.'); return }
+    setBusy(true)
+    let result = await run('bookmark.update', { profile: profileId, bookmark: bookmarkId, url: next })
+    setBusy(false)
+    if (result !== undefined) reset()
+  }
+  let keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing || draft === null || busy) return
+    event.preventDefault(); event.stopPropagation(); reset()
+  }
+  return <form className={css.bookmarkUrlEditor} onSubmit={save} noValidate>
+    <div>
+      <input aria-label="Bookmark URL" type="url" value={value} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} maxLength={4096} readOnly={busy} aria-invalid={!!error || undefined} aria-describedby={error ? errorId : undefined} />
+      <button type="submit" disabled={busy || value.trim() === url}>Save URL</button>
+    </div>
+    {error && <p id={errorId} role="alert">{error}</p>}
+  </form>
+}
+
+let BookmarkSettingsOptions = ({ bookmark, profileId }: { bookmark: Bookmark; profileId: string }) => {
   let { state, run } = useUI()
-  let { activate, setExpandedBookmarkId } = useContext(BookmarkExpansionContext)!
+  let { activate } = useContext(BookmarkExpansionContext)!
   let [settings, setSettings] = useState<BookmarkParameters>(() => state.bookmarkParameters?.[profileId]?.[bookmark.id] ?? { values: {}, hidden: [] })
   let draft = useRef<{ settings: BookmarkParameters; dirty: boolean }>({ settings, dirty: false })
   useEffect(() => () => { if (draft.current.dirty) void run('bookmark.parameters.update', { profile: profileId, bookmark: bookmark.id, ...draft.current.settings }) }, [profileId, bookmark.id, run])
@@ -4036,8 +4078,7 @@ let BookmarkSettings = ({ bookmark, profileId }: { bookmark: Bookmark; profileId
     draft.current = { settings: next, dirty: false }; setSettings(next); void persist(next)
   }
   let save = () => { draft.current.dirty = false; void persist(settings) }
-  let close = () => setExpandedBookmarkId(null)
-  return <aside className={css.bookmarkParameters} aria-label="Bookmark settings" data-picker-action><div className={css.bookmarkSettingsHeading}><strong>{bookmark.title || bookmark.url}</strong><CloseButton label="Close bookmark settings" onClick={close} /></div><div aria-label="Bookmark URL parameters">{visible.map(([key, initial]) => {
+  return <><div aria-label="Bookmark URL parameters">{visible.map(([key, initial]) => {
       let value = settings.values[key] ?? initial
       let { label, help } = bookmarkParameterPresentation(bookmark.url!, key)
       let numeric = /^-?\d+(?:\.\d+)?$/.test(initial) && Number.isFinite(Number(initial))
@@ -4047,7 +4088,7 @@ let BookmarkSettings = ({ bookmark, profileId }: { bookmark: Bookmark; profileId
       let changeValue = (event: ChangeEvent<HTMLInputElement>) => update(key, event.target.value)
       let remove = () => hide(key)
       return <div className={css.bookmarkParameter} key={key}><label><span title={help ?? label}>{label}</span><input aria-label={label} title={help} type={numeric ? 'number' : 'text'} value={value} step={numeric ? step : undefined} onChange={changeValue} onBlur={save} autoComplete="off" spellCheck={false} /></label>{numeric && <input aria-label={`${label} slider`} title={help} type="range" min={minimum} max={maximum} step={step} value={value} onChange={changeValue} onPointerUp={save} onBlur={save} />}<button type="button" data-picker-action className={css.bookmarkRemoveParameter} aria-label={`Remove ${label} parameter`} title={`Remove ${label} from this bookmark URL`} onClick={remove}>×</button></div>
-    })}</div><BookmarkPlugins state={state} profileId={profileId} bookmarkId={bookmark.id} url={bookmark.url!} run={run} /><div className={css.bookmarkSettingsFooter}><BookmarkOpenButtons bookmark={bookmark} profileId={profileId} sameTabEnabled={selection(state).profile?.id === profileId} open={open} /></div></aside>
+    })}</div><BookmarkPlugins state={state} profileId={profileId} bookmarkId={bookmark.id} url={bookmark.url!} run={run} /><div className={css.bookmarkSettingsFooter}><BookmarkOpenButtons bookmark={bookmark} profileId={profileId} sameTabEnabled={selection(state).profile?.id === profileId} open={open} /></div></>
 }
 
 let BookmarkDragHandle = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; profileId: string; parentId: string }) => {

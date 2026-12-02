@@ -77,7 +77,7 @@ import { backOpener } from '../shared/opener-navigation'
 import { createExtensions } from './extensions'
 import { installBitwardenExtension } from './bitwarden-extension'
 import { bookmarkById, createBookmarkFolder, moveBookmark, removeBookmark, reorderBookmark, saveBookmark, updateBookmark } from './bookmarks'
-import { bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from './bookmark-parameters'
+import { bookmarkParametersAfterUrlChange, bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from './bookmark-parameters'
 import { createBookmarkPluginPages } from './bookmark-plugin-pages'
 import { readBookmarkPlugins, writeBookmarkPlugins } from './bookmark-plugin-store'
 import { bookmarkPluginValues, matchesBookmarkPlugin } from '../shared/bookmark-plugins'
@@ -3491,8 +3491,19 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let title = args.title, url = args.url
       if (title === undefined && url === undefined) throw new Error('Bookmark title or URL required')
       if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 200)) throw new Error('Bookmark title must be between 1 and 200 characters')
-      if (url !== undefined && (typeof url !== 'string' || url.length > 4096 || !/^(https?:|file:)/i.test(url))) throw new Error('Bookmark URL must be an HTTP, HTTPS, or file URL')
-      let bookmark = updateBookmark(profile, required(args, 'bookmark'), { title: title === undefined ? undefined : (title as string).trim(), url: url as string | undefined })
+      if (url !== undefined && (typeof url !== 'string' || url.length > 4096 || !/^(https?:|file:)/i.test(url) || !URL.canParse(url))) throw new Error('Bookmark URL must be an HTTP, HTTPS, or file URL')
+      let bookmarkId = required(args, 'bookmark')
+      let previousUrl = bookmarkById(profile.bookmarks ?? [], bookmarkId)?.url
+      let settings = bookmarkParameters[profile.id]?.[bookmarkId]
+      if (typeof url === 'string' && previousUrl && url !== previousUrl && settings) {
+        let updated = bookmarkParametersAfterUrlChange(previousUrl, url, settings)
+        if (updated !== settings) {
+          let next = { ...bookmarkParameters, [profile.id]: { ...bookmarkParameters[profile.id], [bookmarkId]: updated } }
+          writeBookmarkParameters(parameterFile, next)
+          bookmarkParameters = next
+        }
+      }
+      let bookmark = updateBookmark(profile, bookmarkId, { title: title === undefined ? undefined : (title as string).trim(), url: url as string | undefined })
       save()
       return bookmark
     }
