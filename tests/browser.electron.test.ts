@@ -1163,30 +1163,42 @@ test('refresh shows the tab spinner before Chromium begins the reload', async ()
   let session = await cli('new-session', { name: 'immediate-refresh' })
   let tab = session.windows[0].panes[0], client = await cli('attach-session', { session: session.id })
   let chrome = await rendererForClient(client.id, client)
+  let spinner = chrome.locator(`[data-window-id="${session.windows[0].id}"] [data-tab-loading]`)
+  let releaseReload = () => application.evaluate(async () => {
+    await new Promise<void>(resolve => setImmediate(resolve))
+    ;(globalThis as any).bmuxTestReleaseReload?.()
+  })
   try {
     await chrome.getByRole('button', { name: 'Address', exact: true }).click()
     let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
     await address.fill(`${url}/immediate-refresh`); await address.press('Enter')
     await cli('wait', { tab: tab.id, selector: '#text' })
+    await expect(spinner).toHaveCount(0)
     let identity = await cli('eval', { tab: tab.id, expression: 'window.identity' })
-    await application.evaluate(({ webContents }, target) => {
+    await application.evaluate(async ({ webContents }, target) => {
+      // Let the interrupted Electron callback finish before touching WebContents.
+      await new Promise<void>(resolve => setImmediate(resolve))
       let contents = webContents.getAllWebContents().find(contents => contents.getURL() === target)!
-      let reload = contents.reload.bind(contents)
+      let reload = contents.reload
       // Hold Chromium's reload so its loading events cannot satisfy the assertion.
-      ;(globalThis as any).bmuxTestReleaseReload = () => { contents.reload = reload; reload() }
+      ;(globalThis as any).bmuxTestReleaseReload = () => {
+        delete (globalThis as any).bmuxTestReleaseReload
+        contents.reload = reload
+        contents.reload()
+      }
       contents.reload = () => undefined
     }, `${url}/immediate-refresh`)
     await chrome.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(chrome.getByRole('group', { name: 'Pane address' }).getByText('loading…', { exact: true })).toHaveCount(0)
-    await expect(chrome.locator(`[data-window-id="${session.windows[0].id}"] [data-tab-loading]`)).toBeVisible()
-    await application.evaluate(() => { (globalThis as any).bmuxTestReleaseReload(); delete (globalThis as any).bmuxTestReleaseReload })
+    await expect(spinner).toBeVisible()
+    await releaseReload()
     await expect.poll(async () => {
       let next = await cli('eval', { tab: tab.id, expression: 'window.identity' }).catch(() => undefined)
       return typeof next === 'number' && next !== identity
     }).toBe(true)
     await expect(chrome.getByRole('group', { name: 'Pane address' }).getByText('loading…', { exact: true })).toHaveCount(0)
   } finally {
-    await application.evaluate(() => { (globalThis as any).bmuxTestReleaseReload?.(); delete (globalThis as any).bmuxTestReleaseReload })
+    await releaseReload()
     await cli('detach-client', { client: client.id })
   }
 })
