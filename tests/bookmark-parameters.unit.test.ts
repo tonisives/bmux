@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from '../src/main/bookmark-parameters'
+import { bookmarkParametersAfterUrlChange, bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from '../src/main/bookmark-parameters'
 import { bookmarkParameterPresentation, editableBookmarkParameters, parameterizedBookmarkUrl, queryParameters } from '../src/shared/bookmark-parameters'
 
 describe('bookmark parameters', () => {
@@ -41,6 +41,16 @@ describe('bookmark parameters', () => {
     expect(bookmarkParameterPresentation(url, 'f')).toEqual({ label: 'Results', help: 'X result type; live means Latest' })
     expect(bookmarkParameterPresentation(url, 'x:max_age_days')).toEqual({ label: 'Post age (days)', help: '0 means any age' })
     expect(bookmarkParameterPresentation('https://example.test/?f=live', 'f')).toEqual({ label: 'f' })
+  })
+
+  it('keeps customizations for unchanged parameters when a bookmark URL is edited', () => {
+    let previous = 'https://x.com/search?q=original&f=live&tracking=1'
+    let settings = { values: { q: 'custom min_faves:1', f: 'top', 'x:min_faves': '25' }, hidden: ['tracking'] }
+    expect(bookmarkParametersAfterUrlChange(previous, `${previous}#results`, settings)).toBe(settings)
+    let next = 'https://x.com/search?q=replacement+min_faves%3A3&f=live'
+    let updated = bookmarkParametersAfterUrlChange(previous, next, settings)
+    expect(updated).toEqual({ values: { f: 'top' }, hidden: [] })
+    expect(parameterizedBookmarkUrl(next, updated)).toBe('https://x.com/search?q=replacement+min_faves%3A3&f=top')
   })
 
   it('stores customizations beside config and refuses invalid edits', () => {
