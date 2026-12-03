@@ -50,6 +50,7 @@ test('recordings built-in plugin opens its folder and preserves playable session
     expect((await fs.stat(defaultFolder)).isDirectory()).toBe(true)
     expect(await rpc('record.list')).toEqual([])
     await chrome.keyboard.press('Escape');await chrome.keyboard.press('Escape')
+    await expect(chrome.getByRole('dialog', { name: 'Plugins', exact: true })).toHaveCount(0)
     await rpc('navigate',{pane,url,agentId:'fixture',agentName:'Workflow discovery',agentPurpose:'Find manual billing workflows',agentContext:'x',agentData:{runId:'run-one'}})
     let observed:Buffer[]=[]
     observer=spawn(process.execPath,[path.resolve('bin/bmux.mjs'),'observe','-t',pane,'--output',output,'--id','fixture-recording','--agent-id','fixture','--agent-name','Workflow discovery','--agent-purpose','Find manual billing workflows','--agent-context','x','--agent-data',JSON.stringify({runId:'run-one'})],{env:{...process.env,BMUX_DATA_DIR:directory}})
@@ -59,7 +60,18 @@ test('recordings built-in plugin opens its folder and preserves playable session
     let first={id:'fixture-recording'}
     expect(await rpc('record.start',{pane,output,id:first.id})).toMatchObject({id:first.id})
     await expect.poll(async()=>((await rpc('record.list')) as any[]).find(item=>item.id===first.id)?.state).toBe('recording')
-    await promisify(execFile)(process.execPath,[path.resolve('bin/bmux.mjs'),'rpc','cdp',JSON.stringify({pane,agentId:'recording-fixture',method:'Input.dispatchMouseEvent',params:{type:'mouseMoved',x:300,y:200}})],{env:{...process.env,BMUX_DATA_DIR:directory},timeout:30000})
+    await rpc('activate-client', { client: client.id })
+    await rpc('select-pane', { client: client.id, pane })
+    await rpc('focus-page', { client: client.id })
+    await expect.poll(() => application!.evaluate(({ BaseWindow, webContents }, pageUrl) => {
+      let focused = webContents.getFocusedWebContents()
+      return BaseWindow.getFocusedWindow()?.contentView.children.some(view => {
+        if (!('webContents' in view) || view.webContents !== focused || focused?.getURL() !== pageUrl) return false
+        let bounds = view.getBounds()
+        return view.getVisible() && bounds.width > 300 && bounds.height > 200
+      }) ?? false
+    }, `${url}/`)).toBe(true)
+    await promisify(execFile)(process.execPath,[path.resolve('bin/bmux.mjs'),'rpc','cdp',JSON.stringify({pane,'no-start':true,agentId:'recording-fixture',method:'Input.dispatchMouseEvent',params:{type:'mouseMoved',x:300,y:200}})],{env:{...process.env,BMUX_DATA_DIR:directory},timeout:30000})
     let fixture=application!.context().pages().find(page=>page.url()===`${url}/`)!;await expect(fixture.locator('#bmux-virtual-mouse')).toHaveCSS('display','block')
     await expect.poll(async()=>{let clips=((await rpc('record.list')) as any[]).find(item=>item.id===first.id)?.clips;return clips?.[0] ? (await fs.stat(clips[0].file)).size : 0},{timeout:15000}).toBeGreaterThan(4096)
     expect((await chrome.evaluate(()=>(window as any).bmux.state())).model.clients.find((item:any)=>item.id===client.id).paneId).toBe(pane)

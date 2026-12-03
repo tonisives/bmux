@@ -15,6 +15,8 @@ test('recovers failed tunnel panes on their retained connection without reloadin
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-navigation-tunnel-'))
   let application: Awaited<ReturnType<typeof electron.launch>> | undefined
   let available = true, probes = 0, healthyRequests = 0
+  let releaseProbe!: () => void
+  let failedPanesReady = new Promise<void>(resolve => { releaseProbe = resolve })
   let sockets = new Set<Duplex>()
   await promisify(execFile)('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'key.pem', '-out', 'cert.pem', '-days', '1', '-subj', '/CN=localhost'], { cwd: directory })
   let destination = https.createServer({ key: await fs.readFile(path.join(directory, 'key.pem')), cert: await fs.readFile(path.join(directory, 'cert.pem')) }, (request, response) => {
@@ -22,7 +24,9 @@ test('recovers failed tunnel panes on their retained connection without reloadin
     response.setHeader('Content-Type', 'text/html')
     response.end(`<!doctype html><title>Recovered tunnel</title><main>${request.url}</main>`)
   })
-  let proxy = http.createServer((_request, response) => {
+  let proxy = http.createServer(async (_request, response) => {
+    // Hold a probe during the outage until both failed panes have been observed.
+    if (!available) await failedPanesReady
     probes++
     response.setHeader('Content-Type', 'application/json')
     response.writeHead(available ? 200 : 503)
@@ -61,6 +65,7 @@ test('recovers failed tunnel panes on their retained connection without reloadin
     await command('navigate', { pane: second.id, url: `https://second.localhost:${(destination.address() as net.AddressInfo).port}/second`, waitUntil: 'none' })
     for (let pane of [first, second]) await expect.poll(async () => (await state()).crashes[pane.id]).toContain('ERR_TUNNEL_CONNECTION_FAILED')
     let before = probes
+    releaseProbe()
     await expect.poll(() => probes, { timeout: 10000 }).toBeGreaterThan(before)
     expect((await state()).crashes[first.id]).toContain('ERR_TUNNEL_CONNECTION_FAILED')
     // A changed default must not move the failed panes off their original route.
@@ -74,6 +79,7 @@ test('recovers failed tunnel panes on their retained connection without reloadin
     let restored = (await state()).model.sessions.flatMap((session: any) => session.windows.flatMap((window: any) => window.panes))
     for (let pane of [healthy, first, second]) expect(restored.find((item: any) => item.id === pane.id).connectionId).toBe(saved.connectionId)
   } finally {
+    releaseProbe()
     await closeTestApplication(application)
     for (let socket of sockets) socket.destroy()
     proxy.closeAllConnections(); destination.closeAllConnections()
