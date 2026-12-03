@@ -550,16 +550,15 @@ test('window movement commands transfer and exchange explicit windows across ses
 
 test('close-pane shortcut immediately removes the selected pane', async () => {
   let current = await state(), window = current.model.sessions[0].windows[0], original = window.panes[0]
-  let pane = await rpc('split-window', { pane: original.id, client: current.clientId })
-  await activate(); await rpc('focus-page', { client: current.clientId })
-  await application.evaluate(async ({ webContents }) => {
-    for (let event of [{ keyCode: 'x', modifiers: ['control'] }, { keyCode: 'q', modifiers: [] }]) {
-      let contents = webContents.getFocusedWebContents()!
-      contents.sendInputEvent({ type: 'keyDown', ...event } as Electron.KeyboardInputEvent)
-      contents.sendInputEvent({ type: 'keyUp', ...event } as Electron.KeyboardInputEvent)
-      await new Promise(resolve => setTimeout(resolve, 30))
-    }
-  })
+  let paneUrl = `${url}/close-pane`
+  let pane = await rpc('split-window', { pane: original.id, client: current.clientId, url: paneUrl })
+  await rpc('wait', { pane: pane.id, selector: 'h1' })
+  await activate()
+  await rpc('select-pane', { pane: pane.id, client: current.clientId })
+  await expect(chrome.locator(`[data-pane-id="${pane.id}"]`)).toHaveAttribute('data-focused-pane', 'true')
+  await rpc('focus-page', { client: current.clientId })
+  await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(paneUrl)
+  await sendNativeKeys(application, [{ keyCode: 'x', modifiers: ['control'] }, { keyCode: 'q' }])
   await expect(chrome.getByRole('textbox', { name: 'Close pane confirmation', exact: true })).toHaveCount(0)
   await expect.poll(async () => (await state()).model.sessions[0].windows[0].panes.some((item: { id: string }) => item.id === pane.id)).toBe(false)
 })
