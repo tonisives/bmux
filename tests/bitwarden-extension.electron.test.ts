@@ -77,7 +77,9 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
         }
         await popup.route('https://**/*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(route.request().url().includes('prelogin') ? { kdf: 0, kdfIterations: 600000 } : {}) }))
         await popup.getByRole('textbox', { name: /email/i }).fill('fixture@example.test')
-        await popup.getByRole('checkbox', { name: 'Remember email' }).check()
+        let rememberEmail = popup.getByRole('checkbox', { name: 'Remember email' })
+        await rememberEmail.press('Space')
+        await expect(rememberEmail).toBeChecked()
         await popup.getByRole('button', { name: 'Continue', exact: true }).click()
         await expect(popup.getByRole('textbox', { name: /master password/i })).toBeVisible({ timeout: 20000 })
         await expect(popup.getByText('Attempting to use a disconnected port object', { exact: true })).toHaveCount(0)
