@@ -86,7 +86,13 @@ test('recordings built-in plugin opens its folder and preserves playable session
     let player=path.join(directory,'player.html');await fs.writeFile(player,`<!doctype html><title>Recorded video</title><video controls autoplay muted src="${pathToFileURL(file).href}"></video>`)
     let artifact=path.resolve('artifacts',`recorded-pane-${test.info().repeatEachIndex}.${clip.state==='saved'?'mp4':'webm'}`);await fs.mkdir(path.dirname(artifact),{recursive:true});await fs.copyFile(file,artifact)
     await test.info().attach('recorded-pane',{path:artifact,contentType:clip.state==='saved'?'video/mp4':'video/webm'})
-    await application!.evaluate(async({BrowserWindow},file)=>{let window=new BrowserWindow({show:false,webPreferences:{sandbox:true,backgroundThrottling:false}});(globalThis as any).bmuxTestRecordingPlayer=window;await window.loadFile(file)},player)
+    await application!.evaluate(async ({ BrowserWindow }, file) => {
+      let window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, backgroundThrottling: false } })
+      ;(globalThis as any).bmuxTestRecordingPlayer = window
+      await window.loadFile(file)
+      // The screenshot needs rendered frames from the player window.
+      window.showInactive()
+    }, player)
     await expect.poll(()=>application!.context().pages().some(page=>page.url()===pathToFileURL(player).href)).toBe(true)
     let video=application!.context().pages().find(page=>page.url()===pathToFileURL(player).href)!
     await expect.poll(()=>video.locator('video').evaluate((video:HTMLVideoElement)=>video.videoWidth)).toBeGreaterThan(0)
