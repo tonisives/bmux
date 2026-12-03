@@ -4034,15 +4034,15 @@ let BookmarkUrlEditor = ({ bookmarkId, profileId, url }: { bookmarkId: string; p
   let [busy, setBusy] = useState(false), [error, setError] = useState('')
   let errorId = useId()
   let value = draft ?? url
+  let nextUrl = value.trim(), changed = nextUrl !== url.trim()
   let change = (event: ChangeEvent<HTMLInputElement>) => { setDraft(event.target.value); setError('') }
   let reset = () => { setDraft(null); setError('') }
   let save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    let next = value.trim()
-    if (busy || next === url) return
-    if (!/^(https?:|file:)/i.test(next) || !URL.canParse(next)) { setError('Enter an HTTP, HTTPS, or file URL.'); return }
+    if (busy || !changed) return
+    if (!/^(https?:|file:)/i.test(nextUrl) || !URL.canParse(nextUrl)) { setError('Enter an HTTP, HTTPS, or file URL.'); return }
     setBusy(true)
-    let result = await run('bookmark.update', { profile: profileId, bookmark: bookmarkId, url: next })
+    let result = await run('bookmark.update', { profile: profileId, bookmark: bookmarkId, url: nextUrl })
     setBusy(false)
     if (result !== undefined) reset()
   }
@@ -4053,7 +4053,7 @@ let BookmarkUrlEditor = ({ bookmarkId, profileId, url }: { bookmarkId: string; p
   return <form className={css.bookmarkUrlEditor} onSubmit={save} noValidate>
     <div>
       <input aria-label="Bookmark URL" type="url" value={value} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} maxLength={4096} readOnly={busy} aria-invalid={!!error || undefined} aria-describedby={error ? errorId : undefined} />
-      <button type="submit" disabled={busy || value.trim() === url}>Save URL</button>
+      {changed && <button type="submit" disabled={busy}>Save URL</button>}
     </div>
     {error && <p id={errorId} role="alert">{error}</p>}
   </form>
