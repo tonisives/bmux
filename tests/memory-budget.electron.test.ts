@@ -4,8 +4,63 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { closeTestApplication } from './electron-fixture'
 import { sendNativeKeys } from './native-focus'
+
+test('idle automation profile releases a stalled background renderer and preserves its cookies', async () => {
+  let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-idle-automation-'))
+  let stall = true
+  let server = http.createServer((request, response) => {
+    if (request.url === '/slow' && stall) {
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'fixture=retained; Path=/' })
+      response.write('<!doctype html><h1>Waiting for more content</h1>')
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end('<!doctype html><h1>Ready</h1>')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  let origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  let env = { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0', BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE: 'bot' }
+  await fs.writeFile(env.BMUX_CONFIG, 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
+  let application: ElectronApplication | undefined
+  try {
+    application = await electron.launch({ args: [process.cwd()], env })
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    let rpc = (method: string, args: Record<string, unknown> = {}): Promise<any> => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+    let selection = (await rpc('status')).model.clients
+    let session = selection[0].sessionId
+    let target = await rpc('new-window', { session, profile: 'bot', url: `${origin}/ready` })
+    let other = await rpc('new-window', { session, url: `${origin}/other` })
+    let pane = target.panes[0].id
+    let navigate = async (pane: string, url: string) => {
+      let { stdout } = await promisify(execFile)(process.execPath, ['bin/bmux.mjs', 'rpc', 'navigate', JSON.stringify({ pane, url, waitUntil: 'none', agentId: 'fixture' })], { env })
+      expect(JSON.parse(stdout).ok).toBe(true)
+    }
+    await expect.poll(() => application!.context().pages().some(page => page.url() === `${origin}/ready`)).toBe(true)
+    await navigate(pane, `${origin}/slow`)
+    let runtimeState = async (window: string) => (await rpc('list-panes', { window }))[0].runtimeState
+    await expect.poll(() => runtimeState(target.id)).toBe('loading')
+    await expect.poll(() => application!.context().pages().some(page => page.url() === `${origin}/slow`)).toBe(true)
+    await application.evaluate(() => { let now = Date.now; Date.now = () => now() + 6 * 60_000 })
+    await rpc('settings.set', { key: 'memory.maxLoadedBackgroundPages', value: 7 })
+    await expect.poll(() => runtimeState(target.id), { timeout: 35000 }).toBe('unloaded')
+    expect(await runtimeState(other.id)).toBe('loaded')
+    expect((await rpc('status')).model.clients).toEqual(selection)
+    stall = false
+    await navigate(pane, `${origin}/reopened`)
+    await expect.poll(() => runtimeState(target.id)).toBe('loaded')
+    expect(await rpc('eval', { pane, expression: 'document.cookie' })).toBe('fixture=retained')
+  } finally {
+    await closeTestApplication(application)
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await fs.rm(directory, { recursive: true, force: true })
+  }
+})
 
 test('background page limit unloads older applications and restores them without changing selection', async () => {
   test.setTimeout(120000)
