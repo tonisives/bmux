@@ -1770,7 +1770,7 @@ test('search highlights only the focused bookmark or its open parameter editor',
   let highlightedRows = () => rows.evaluateAll(buttons => buttons.filter(button => ['rgb(48, 57, 68)', 'rgb(52, 71, 56)'].includes(getComputedStyle(button).backgroundColor)).map(button => button.dataset.bookmarkId))
   await expect(rows.first()).toHaveAttribute('data-active', 'true')
   await expect.poll(highlightedRows).toEqual([await rows.first().getAttribute('data-bookmark-id')])
-  await group.getByRole('button', { name: 'X ideas', exact: true }).hover()
+  await editorBookmark.focus()
   await search.hover()
   await expect(rows.first()).toHaveAttribute('data-active', 'false')
   await expect(editorBookmark).toHaveAttribute('data-active', 'true')
