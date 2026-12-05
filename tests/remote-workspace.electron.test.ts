@@ -32,6 +32,11 @@ test('remote workspace shares local layout, keeps client selection independent, 
     let host = await application.evaluate((_electron, client) => { let fixture = (globalThis as any).workspaceFixture; return fixture.open(client).then(() => fixture.snapshot) }, local.id)
     let state = () => chrome.evaluate(() => (window as any).bmux.state())
     let current = (value: any) => value.model.clients.find((client: { id: string }) => client.id === local.id)
+    // OS links tear down remote views while the chrome renderer switches back to Local.
+    let selectedSession = () => application.evaluate((_electron, id) => {
+      let { runtime } = (globalThis as any).workspaceFixture
+      return runtime.model.clients.find((client: { id: string }) => client.id === id)?.sessionId
+    }, local.id)
     let projectedPane = `remote:${local.id}:pane:${host.selection.paneId}`
     await expect.poll(async () => current(await state()).paneId).toBe(projectedPane)
     await expect(chrome.locator('[data-window-list] [data-window-id]')).toHaveCount(2)
@@ -113,7 +118,7 @@ test('remote workspace shares local layout, keeps client selection independent, 
     await expect.poll(() => application.evaluate(() => (globalThis as any).workspaceFixture.runtime.preferredClient()?.id)).toBe(local.id)
     await application.evaluate((_electron, session) => (globalThis as any).workspaceFixture.runtime.remote.acquire(session, 'fixture-control', false), local.sessionId)
     await application.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), url)
-    await expect.poll(async () => current(await state()).sessionId).toBe(local.sessionId)
+    await expect.poll(selectedSession).toBe(local.sessionId)
     await expect.poll(() => application.context().pages().some(page => page.url() === url)).toBe(true)
     let page = application.context().pages().find(page => page.url() === url)!
     await expect(page.getByRole('heading')).toHaveText('Local research')
@@ -133,7 +138,7 @@ test('remote workspace shares local layout, keeps client selection independent, 
     await application.evaluate((_electron, client) => { let fixture = (globalThis as any).workspaceFixture; fixture.hold = true; (globalThis as any).pendingWorkspaceOpen = fixture.open(client).catch((error: Error) => error.message) }, local.id)
     await expect.poll(() => application.evaluate(() => (globalThis as any).workspaceFixture.held.length)).toBe(1)
     await application.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), `${url}?during-connect=1`)
-    await expect.poll(async () => current(await state()).sessionId).toBe(local.sessionId)
+    await expect.poll(selectedSession).toBe(local.sessionId)
     await expect.poll(() => application.context().pages().some(page => page.url() === `${url}?during-connect=1`)).toBe(true)
     expect(await application.evaluate(() => (globalThis as any).pendingWorkspaceOpen)).toContain('closed')
     await application.evaluate(() => (globalThis as any).workspaceFixture.flush())
