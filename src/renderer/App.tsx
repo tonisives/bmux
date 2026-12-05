@@ -76,7 +76,7 @@ import { clampFloat } from '../shared/floating'
 import { DEFAULT_SEARCH_APPS, SEARCH_APPS } from '../shared/search-app'
 import type { ClickAction } from '../shared/click-mode'
 import { CloseButton } from './CloseButton'
-import { BookmarkActions, BookmarkTitle, useBookmarkActions } from './BookmarkActions'
+import { BookmarkActionList, BookmarkActions, BookmarkTitle, useBookmarkActions } from './BookmarkActions'
 import type { PluginProxyProvider, PluginProxyRegion } from '../shared/plugins'
 import type { ExtensionDetails } from '../shared/extension-details'
 
@@ -3707,7 +3707,7 @@ let BookmarkEditor = () => {
 type BookmarkDrag = { id: string; parentId: string; profileId: string }
 type BookmarkDrop = { id: string; profileId: string; position: 'before' | 'after' }
 let bookmarkKey = (profileId: string, bookmarkId: string) => JSON.stringify([profileId, bookmarkId])
-let BookmarkExpansionContext = createContext<{ searching: boolean; canAdd: boolean; reordering: boolean; activate: (bookmark: Bookmark, profileId: string, sameTab?: boolean) => void; expandedBookmarkId: string | null; settingsClosed: boolean; setExpandedBookmarkId: (bookmarkId: string | null) => void; startDrag: (drag: BookmarkDrag) => void; endDrag: () => void; dragOver: (event: DragEvent<HTMLElement>, target: BookmarkDrag) => void; drop: (event: DragEvent<HTMLElement>, target: BookmarkDrag) => void; dropTarget: BookmarkDrop | null } | null>(null)
+let BookmarkExpansionContext = createContext<{ searching: boolean; canAdd: boolean; reordering: boolean; activate: (bookmark: Bookmark, profileId: string, sameTab?: boolean) => void; expandedBookmarkId: string | null; settingsClosed: boolean; closeSettings: () => void; startDrag: (drag: BookmarkDrag) => void; endDrag: () => void; dragOver: (event: DragEvent<HTMLElement>, target: BookmarkDrag) => void; drop: (event: DragEvent<HTMLElement>, target: BookmarkDrag) => void; dropTarget: BookmarkDrop | null } | null>(null)
 
 let useBookmarkNavigation = (onActivate: (row: HTMLElement, sameTab?: boolean) => void, initialQuery: string, onQueryChange: (query: string) => void, onNavigate: () => HTMLElement | null) => {
   let { state, dismiss } = useUI()
@@ -3827,10 +3827,6 @@ let useBookmarkPreview = (list: RefObject<HTMLDivElement | null>, dragging: () =
     return row ?? null
   }
   let expandedBookmarkId = hoveredBookmarkId ?? selectedBookmarkId
-  let setExpandedBookmarkId = (key: string | null) => {
-    if (key === null) { setSettingsClosed(true); return }
-    setHoveredBookmarkId(null); setSelectedBookmarkId(key); setSettingsClosed(false)
-  }
   let hover = (target: Element | null) => {
     if (list.current?.querySelector('[data-menu-open="true"]') || dragging()) return
     let row = target?.closest<HTMLElement>('[data-bookmark-id]')
@@ -3850,7 +3846,7 @@ let useBookmarkPreview = (list: RefObject<HTMLDivElement | null>, dragging: () =
   }
   let pointerLeave = () => { pointer.current = lastPointer.current = null; if (!list.current?.querySelector('[data-menu-open="true"]')) setHoveredBookmarkId(null) }
   let updateHover = () => { if (pointer.current) hover(document.elementFromPoint(pointer.current.x, pointer.current.y)) }
-  return { selectedBookmarkId, setSelectedBookmarkId, hoveredBookmarkId, setHoveredBookmarkId, settingsClosed, setSettingsClosed, expandedBookmarkId, setExpandedBookmarkId, pointerMove, pointerLeave, updateHover, keyboardNavigation }
+  return { selectedBookmarkId, setSelectedBookmarkId, hoveredBookmarkId, setHoveredBookmarkId, settingsClosed, setSettingsClosed, expandedBookmarkId, pointerMove, pointerLeave, updateHover, keyboardNavigation }
 }
 
 let BookmarkPicker = () => {
@@ -3860,7 +3856,7 @@ let BookmarkPicker = () => {
   let [reordering, setReordering] = useState(false)
   let dragSource = useRef<BookmarkDrag | null>(null)
   let [dropTarget, setDropTarget] = useState<BookmarkDrop | null>(null)
-  let { setSelectedBookmarkId, setHoveredBookmarkId, settingsClosed, setSettingsClosed, expandedBookmarkId, setExpandedBookmarkId, pointerMove, pointerLeave, updateHover, keyboardNavigation } = useBookmarkPreview(list, () => !!dragSource.current, key => { if (profile) rememberBookmarkSelection(profile.id, key) })
+  let { setSelectedBookmarkId, setHoveredBookmarkId, settingsClosed, setSettingsClosed, expandedBookmarkId, pointerMove, pointerLeave, updateHover, keyboardNavigation } = useBookmarkPreview(list, () => !!dragSource.current, key => { if (profile) rememberBookmarkSelection(profile.id, key) })
   let groups: { profile: Profile; bookmarks: Bookmark[] }[] = []
   let activate = async (bookmark: Bookmark, profileId: string, sameTab = false) => {
     if (!bookmark.url || !/^(https?:|file:)/i.test(bookmark.url) || !client?.paneId) return
@@ -3942,12 +3938,13 @@ let BookmarkPicker = () => {
     let chromeHeight = panel.getBoundingClientRect().height - list.current.getBoundingClientRect().height
     panel.style.setProperty('--bookmark-panel-height', `${Math.ceil(results.getBoundingClientRect().height + chromeHeight)}px`)
   }, [query, allBookmarkProfiles])
-  let bookmarks = <BookmarkActions key={`${query}:${allBookmarkProfiles}`} run={run} focusSearch={focusSearch}>{groups.map(group => <div key={group.profile.id}>{allBookmarkProfiles && <h2 className={css.bookmarkProfile}>{group.profile.name}</h2>}{group.bookmarks.map(bookmark => <BookmarkRow key={bookmark.id} bookmark={bookmark} profileId={group.profile.id} parentId="" />)}</div>)}</BookmarkActions>
+  let actionScope = JSON.stringify([query, allBookmarkProfiles])
+  let bookmarks = <BookmarkActionList key={actionScope}>{groups.map(group => <div key={group.profile.id}>{allBookmarkProfiles && <h2 className={css.bookmarkProfile}>{group.profile.name}</h2>}{group.bookmarks.map(bookmark => <BookmarkRow key={bookmark.id} bookmark={bookmark} profileId={group.profile.id} parentId="" />)}</div>)}</BookmarkActionList>
   let results = <div data-bookmark-results>{bookmarks}{!groups.length && <p role="status">{query ? 'No matching bookmarks.' : allBookmarkProfiles ? 'No bookmarks.' : 'No bookmarks in this profile.'}</p>}</div>
-  return <BookmarkExpansionContext.Provider value={{ searching: !!query.trim(), canAdd, reordering, activate, expandedBookmarkId, settingsClosed, setExpandedBookmarkId, startDrag: drag => { dragSource.current = drag }, endDrag, dragOver, drop, dropTarget }}><div ref={ref} data-picker className={css.bookmarkPicker} data-bookmark-picker onPointerMove={pointerMove} onPointerLeave={pointerLeave} onFocusCapture={focus} onKeyDown={keys} role="group" aria-label="Choose bookmark">
+  return <BookmarkExpansionContext.Provider value={{ searching: !!query.trim(), canAdd, reordering, activate, expandedBookmarkId, settingsClosed, closeSettings: () => setSettingsClosed(true), startDrag: drag => { dragSource.current = drag }, endDrag, dragOver, drop, dropTarget }}><div ref={ref} data-picker className={css.bookmarkPicker} data-bookmark-picker onPointerMove={pointerMove} onPointerLeave={pointerLeave} onFocusCapture={focus} onKeyDown={keys} role="group" aria-label="Choose bookmark">
     <div className={css.bookmarkToolbar}><VimMode mode={`${mode}${count && ` ${count}`}`} label="Bookmark navigation mode" /><div className={css.bookmarkSearch}><SearchInput ref={input} aria-label="Search bookmarks" data-vim-mode={vim.mode} value={query} onChange={changeQuery} onKeyDown={searchKeys} onMouseUp={vim.select} /><VimCursor input={input} mode={vim.mode} value={query} /></div><label><input type="checkbox" checked={allBookmarkProfiles} onChange={changeProfiles} />All profiles</label><button type="button" data-picker-action className={css.bookmarkReorder} aria-label="Reorder bookmarks" title="Reorder bookmarks" aria-pressed={reordering} onClick={toggleReordering}><BookmarkReorderIcon /></button>{canAdd && <button type="button" data-picker-action className={css.bookmarkAdd} aria-label="Bookmark current page" title="Bookmark current page" onClick={addBookmark}>+</button>}</div>
-    <div className={css.bookmarkColumns} data-settings-open={!!expanded}><div ref={list} className={css.bookmarkList} data-bookmark-scroll onScroll={scroll}>{results}</div>
-    {expanded && <BookmarkSettings key={expanded.key} bookmark={expanded.bookmark} profileId={expanded.profileId} />}</div>
+    <div className={css.bookmarkColumns} data-settings-open={!!expanded}><BookmarkActions scope={actionScope} run={run} focusSearch={focusSearch}><div ref={list} className={css.bookmarkList} data-bookmark-scroll onScroll={scroll}>{results}</div>
+    {expanded && <BookmarkSettings key={expanded.key} bookmark={expanded.bookmark} profileId={expanded.profileId} />}</BookmarkActions></div>
   </div></BookmarkExpansionContext.Provider>
 }
 let BookmarkReorderIcon = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 12V3m-3 3 3-3 3 3M11 4v9m-3-3 3 3 3-3" /></svg>
@@ -3963,15 +3960,15 @@ let findBookmark = (bookmarks: Bookmark[], id: string): Bookmark | undefined => 
 }
 let BookmarkRow = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; profileId: string; parentId: string }) => {
   let { state, show, bookmarkViews, rememberBookmarkView } = useUI()
-  let { searching, canAdd, reordering, expandedBookmarkId, settingsClosed, setExpandedBookmarkId, dragOver, drop, dropTarget } = useContext(BookmarkExpansionContext)!
+  let { searching, canAdd, reordering, activate, expandedBookmarkId, settingsClosed, dragOver, drop, dropTarget } = useContext(BookmarkExpansionContext)!
   let key = bookmarkKey(profileId, bookmark.id)
   let { editing, menu, menuKeys } = useBookmarkActions()
   let contextMenu = (event: MouseEvent<HTMLElement>) => menu(event, { bookmark, profileId })
   let contextKeys = (event: KeyboardEvent<HTMLElement>) => menuKeys(event, { bookmark, profileId })
   let expanded = expandedBookmarkId === key
   let supported = !!bookmark.url && /^(https?:|file:)/i.test(bookmark.url)
-  let select = (event: MouseEvent<HTMLDivElement>) => {
-    if (supported && !(event.target as HTMLElement).closest('input, [data-picker-action]')) setExpandedBookmarkId(key)
+  let open = (event: MouseEvent<HTMLDivElement>) => {
+    if (supported && !(event.target as HTMLElement).closest('input, [data-picker-action]')) activate(bookmark, profileId)
   }
   let addToFolder = (event: MouseEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); show('bookmark', undefined, { profileId, folderId: bookmark.id }) }
   let drag = { id: bookmark.id, parentId, profileId }
@@ -3991,7 +3988,7 @@ let BookmarkRow = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; prof
   let canOpenSameTab = selection(state).profile?.id === profileId
   if (bookmark.children) return <details className={css.folder} open={folderOpen} onToggle={toggleFolder}><summary className={css.bookmarkRow} {...rowProps} aria-expanded={folderOpen} onClick={clickFolder} {...dragProps} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}<svg className={css.folderChevron} data-bookmark-chevron viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>{handle}<BookmarkTitle bookmark={bookmark} profileId={profileId} />{canAdd && <button type="button" data-picker-action className={css.bookmarkAdd} aria-label={`Bookmark current page in ${bookmark.title || 'Untitled folder'}`} title="Bookmark current page in this folder" onClick={addToFolder}>+</button>}</summary><BookmarkDepthContext.Provider value={depth + 1}><div>{bookmark.children.map(child => <BookmarkRow key={child.id} bookmark={child} profileId={profileId} parentId={bookmark.id} />)}</div></BookmarkDepthContext.Provider></details>
   return <div className={css.bookmarkItem}>
-    <div className={css.bookmarkRow} {...rowProps} role="button" tabIndex={supported ? 0 : -1} aria-disabled={!supported && editing !== key || undefined} aria-expanded={supported ? expanded && !settingsClosed : undefined} {...dragProps} onClick={select} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}{handle}<span className={css.bookmarkLabel} title={supported ? bookmark.url : 'Unsupported URL type'}><BookmarkTitle bookmark={bookmark} profileId={profileId} /></span>
+    <div className={css.bookmarkRow} {...rowProps} role="button" tabIndex={supported ? 0 : -1} aria-disabled={!supported && editing !== key || undefined} aria-expanded={supported ? expanded && !settingsClosed : undefined} {...dragProps} onClick={open} onContextMenu={contextMenu} onKeyDown={contextKeys}>{number}{indentation}{handle}<span className={css.bookmarkLabel} title={supported ? bookmark.url : 'Unsupported URL type'}><BookmarkTitle bookmark={bookmark} profileId={profileId} /></span>
       {supported && <BookmarkOpenButtons bookmark={bookmark} profileId={profileId} sameTabEnabled={canOpenSameTab} />}
     </div>
   </div>
@@ -4019,10 +4016,11 @@ let BookmarkOpenButtons = ({ bookmark, profileId, sameTabEnabled, open }: { book
   return <><BookmarkOpenButton label={`Open${title} in same tab`} tooltip={sameTabTooltip} disabled={!sameTabEnabled} sameTab onClick={sameTab} /><BookmarkOpenButton label={`Open${title} in new tab`} tooltip="Open in new window (Shift+O)" onClick={newTab} /></>
 }
 let BookmarkSettings = ({ bookmark, profileId }: { bookmark: Bookmark; profileId: string }) => {
-  let { setExpandedBookmarkId } = useContext(BookmarkExpansionContext)!
-  let close = () => setExpandedBookmarkId(null)
+  let { closeSettings } = useContext(BookmarkExpansionContext)!
+  let { askDelete } = useBookmarkActions()
+  let remove = (event: MouseEvent<HTMLButtonElement>) => askDelete({ bookmark, profileId }, event.currentTarget)
   return <aside className={css.bookmarkParameters} aria-label="Bookmark settings" data-picker-action>
-    <div className={css.bookmarkSettingsHeading}><strong>{bookmark.title || bookmark.url}</strong><CloseButton label="Close bookmark settings" onClick={close} /></div>
+    <div className={css.bookmarkSettingsHeading}><strong>{bookmark.title || bookmark.url}</strong><button type="button" className={css.bookmarkDelete} aria-label="Delete bookmark" aria-haspopup="dialog" onClick={remove}>Delete</button><CloseButton label="Close bookmark settings" onClick={closeSettings} /></div>
     <BookmarkUrlEditor bookmarkId={bookmark.id} profileId={profileId} url={bookmark.url!} />
     <BookmarkSettingsOptions key={bookmark.url} bookmark={bookmark} profileId={profileId} />
   </aside>

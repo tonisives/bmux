@@ -207,6 +207,8 @@
 .bookmarkList { min-width: 0; overflow-y: auto; overflow-x: hidden; }
 .bookmarkSettingsHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bookmarkSettingsHeading strong { min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: #eceef2; }
+.panel .bookmarkDelete { flex-shrink: 0; margin-left: auto; padding: 4px 8px; border-radius: 9999px; color: #e6a69c; cursor: pointer; }
+.panel .bookmarkDelete:is(:hover, :focus-visible) { background: #3d2b2d; }
 .panel header { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; min-height: 42px; padding: 6px 8px 6px 20px; border-bottom: 1px solid #363c45; background: #191d23; }
 .panel header strong { font-weight: 500; color: #eceef2; }
 .panelTabs { display: flex; gap: 2px; overflow-x: auto; border-bottom: 1px solid #444b59; }
@@ -311,6 +313,7 @@
 .panel .bookmarkAdd:hover, .panel .bookmarkAdd:focus-visible { background: #303944; color: #f0f2f5; }
 .bookmarkProfile { margin: 12px 0 4px; color: #8e98a4; font: inherit; }
 .bookmarkRow { display: flex; align-items: stretch; gap: 2px; }
+.bookmarkRow[role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
 .bookmarkIndent { flex: 0 0 auto; white-space: pre; }
 .bookmarkLabel { flex: 1; min-width: 0; padding: 7px 8px 7px 16px; overflow-wrap: anywhere; }
 .bookmarkRow[aria-disabled="true"] .bookmarkLabel { color: #77818d; }

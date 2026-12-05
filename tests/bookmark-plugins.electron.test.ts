@@ -186,7 +186,7 @@ test('bookmark plugins expose settings without URL parameters and support old Re
   await chrome.getByRole('button', { name: 'Command prompt', exact: true }).click()
   await expect(chrome.getByRole('combobox', { name: 'Command', exact: true })).toBeFocused()
   await chrome.getByRole('combobox', { name: 'Command', exact: true }).fill('bookmarks'); await chrome.getByRole('combobox', { name: 'Command', exact: true }).press('Enter')
-  await chrome.getByRole('button', { name: 'Reddit search fixture', exact: true }).click()
+  await chrome.getByRole('button', { name: 'Reddit search fixture', exact: true }).hover()
   let selector = chrome.getByRole('combobox', { name: 'Add bookmark plugin' })
   await expect(selector).toHaveCount(0)
   await rpc('bookmark.plugins.update', { profile, bookmark, id: 'fixture.reddit', remove: true })

@@ -7,12 +7,13 @@ import css from './BookmarkActions.module.css'
 
 type Target = { bookmark: Bookmark; profileId: string }
 type Menu = Target & { x: number; y: number; origin: HTMLElement; deleting?: boolean }
-type Actions = { editing: string | null; rename: (target: Target) => void; finish: () => void; menu: (event: MouseEvent<HTMLElement>, target: Target) => void; menuKeys: (event: KeyboardEvent<HTMLElement>, target: Target) => void; run: (method: string, args: Record<string, unknown>) => Promise<unknown>; focusSearch: () => void }
+type Actions = { editing: string | null; rename: (target: Target) => void; finish: () => void; menu: (event: MouseEvent<HTMLElement>, target: Target) => void; menuKeys: (event: KeyboardEvent<HTMLElement>, target: Target) => void; askDelete: (target: Target, origin: HTMLElement) => void; menuOpen: boolean; run: (method: string, args: Record<string, unknown>) => Promise<unknown>; focusSearch: () => void }
 export let useBookmarkActions = () => useContext(Context)!
 
-export let BookmarkActions = ({ children, run, focusSearch }: { children: ReactNode; run: Actions['run']; focusSearch: () => void }) => {
+export let BookmarkActions = ({ children, run, focusSearch, scope }: { children: ReactNode; run: Actions['run']; focusSearch: () => void; scope: string }) => {
   let [editing, setEditing] = useState<string | null>(null)
   let [popup, setPopup] = useState<Menu | null>(null)
+  useLayoutEffect(() => { setEditing(null); setPopup(null) }, [scope])
   let rename = (target: Target) => { setPopup(null); setEditing(targetKey(target)) }
   let finish = () => setEditing(null)
   let menu = (event: MouseEvent<HTMLElement>, target: Target) => {
@@ -27,8 +28,17 @@ export let BookmarkActions = ({ children, run, focusSearch }: { children: ReactN
     let origin = event.target as HTMLElement, bounds = origin.getBoundingClientRect()
     setPopup({ ...target, x: bounds.left, y: bounds.bottom, origin, deleting: event.key === 'x' })
   }
+  let askDelete = (target: Target, origin: HTMLElement) => {
+    let bounds = origin.getBoundingClientRect()
+    setPopup({ ...target, x: bounds.left, y: bounds.bottom, origin, deleting: true })
+  }
   let close = (restore = false) => { setPopup(null); if (restore) popup?.origin.focus({ preventScroll: true }) }
-  return <Context.Provider value={{ editing, rename, finish, menu, menuKeys, run, focusSearch }}><div className={css.list} data-bookmark-list data-menu-open={!!popup}>{children}</div>{popup && <BookmarkMenu popup={popup} close={close} />}</Context.Provider>
+  return <Context.Provider value={{ editing, rename, finish, menu, menuKeys, askDelete, menuOpen: !!popup, run, focusSearch }}>{children}{popup && <BookmarkMenu popup={popup} close={close} />}</Context.Provider>
+}
+
+export let BookmarkActionList = ({ children }: { children: ReactNode }) => {
+  let { menuOpen } = useBookmarkActions()
+  return <div className={css.list} data-bookmark-list data-menu-open={menuOpen}>{children}</div>
 }
 
 export let BookmarkTitle = ({ bookmark, profileId }: Target) => {
@@ -65,11 +75,12 @@ let BookmarkMenu = ({ popup, close }: { popup: Menu; close: (restore?: boolean) 
   let ask = () => setConfirming(true)
   let cancel = () => close(true)
   let remove = async () => {
-    let row = popup.origin.closest<HTMLElement>('[data-bookmark-id]')
+    let { origin, bookmark, profileId } = popup
+    let row = origin.closest('[data-picker]')?.querySelector<HTMLElement>(`[data-bookmark-id="${CSS.escape(bookmark.id)}"][data-bookmark-profile="${CSS.escape(profileId)}"]`) ?? null
     let restore = pickerRemovalFocus(row, row?.tagName === 'SUMMARY' ? row.parentElement : row)
     close()
-    let result = await run('bookmark.remove', { profile: popup.profileId, bookmark: popup.bookmark.id })
-    if (result === undefined) popup.origin.focus({ preventScroll: true }); else restore()
+    let result = await run('bookmark.remove', { profile: profileId, bookmark: bookmark.id })
+    if (result === undefined) origin.focus({ preventScroll: true }); else restore()
   }
   let keys = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation()
