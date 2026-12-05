@@ -49,7 +49,7 @@ for (let protection of ['cooldown', 'warning', 'lease', 'unused']) test(`externa
       })
       return JSON.parse(result.stdout)
     }
-    let openThroughCli = () => cli('rpc', 'new-window', JSON.stringify({ session: session.id, client: client.id, url }), '--no-start')
+    let openThroughCli = () => cli('rpc', 'new-window', JSON.stringify({ session: session.id, client: client.id, url, 'no-start': true }))
     let expectedError = protection === 'lease' ? 'acquire an automation lease' : protection === 'warning' ? 'Automation paused' : 'Automation session limit reached'
     if (protection !== 'unused') {
       await waitForControlStatus(async (...args) => {
