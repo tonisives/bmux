@@ -167,6 +167,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let model: Model = readModel(dataDirectory, bookmarkFile)
   assertAccountSeals(model)
   let interactiveOnly = process.env.BMUX_INTERACTIVE_ONLY === 'true'
+  let idleAutomationProfile = process.env.BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE?.trim()
   if (interactiveOnly && (model.sessions.length !== 1 || model.sessions[0].windows.length !== 1 || model.sessions[0].windows[0].panes.length !== 1)) throw new Error('Included browser requires one session and one pane')
   let hostProxy = requiredHostProxy(process.env.BMUX_REQUIRED_PROXY)
   let controls = createControlLeases()
@@ -1848,14 +1849,23 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = clients.get(client.id)
     return owner && !owner.window.isDestroyed() && owner.window.isVisible() && !owner.window.isMinimized() && visiblePaneIds(client).includes(tabId)
   })
-  let unloadProtected = (tabId: string, live: LiveTab) => {
+  let unloadProtected = (tabId: string, live: LiveTab, idleAutomation = false) => {
     let { pane, tab, session } = tabById(model, tabId)
     let contents = live.contents
     let token = tabAutomation.get(tabId)
     if (token && !automation?.hasLease(token)) tabAutomation.delete(tabId)
-    return tab.keepAlive || session.private || remotePages.has(tabId) || remoteSizes.has(tabId) || tabIsVisible(tabId) || tabQueues.has(tabId) || tabAutomation.has(tabId) || agentInputDue(tabId)
-      || live.disposed || !!live.closing || !!live.initialHistory && !live.initialHistory.cancelled || contents.isDestroyed() || contents.isLoading() || contents.isCurrentlyAudible() || contents.isDevToolsOpened()
+    return tab.keepAlive || session.private || remotePages.has(tabId) || remoteSizes.has(tabId) || tabIsVisible(tabId) || tabQueues.has(tabId) || tabAutomation.has(tabId) || !idleAutomation && agentInputDue(tabId)
+      || live.disposed || !!live.closing || !idleAutomation && !!live.initialHistory && !live.initialHistory.cancelled || contents.isDestroyed() || !idleAutomation && contents.isLoading() || contents.isCurrentlyAudible() || contents.isDevToolsOpened()
       || [...permissions.values()].some(request => request.paneId === tabId) || downloads.some(download => download.profileId === pane.profileId && download.active)
+  }
+  let idleAutomationPage = (tabId: string, last: number) => {
+    if (!idleAutomationProfile || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < 5 * 60_000) return false
+    let { pane, session } = tabById(model, tabId)
+    let profile = resolve(model.profiles, pane.profileId, 'Profile')
+    return profile.background && profile.name === idleAutomationProfile && pane.lastUsedBy === 'agent'
+      && !controls.get(session.id) && !managedConnection(pane)
+      && !attention.active().some(request => request.pane === tabId)
+      && !automationSafety?.status().profiles.some(usage => usage.profileId === profile.id && usage.warning)
   }
   let canUnloadIdleTab = async (tabId: string, live: LiveTab, budget = false) => {
     let { pane, tab } = tabById(model, tabId)
@@ -1901,7 +1911,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let checkIdleTabs = async () => {
     let minutes = configuration?.memory.idleUnloadMinutes ?? 0
     let limit = configuration?.memory.maxLoadedBackgroundPages ?? DEFAULT_MEMORY.maxLoadedBackgroundPages
-    if ((!minutes && !limit) || idleCheckRunning || shuttingDown) return
+    if ((!minutes && !limit && !idleAutomationProfile) || idleCheckRunning || shuttingDown) return
     idleCheckRunning = true
     try {
       let hidden = [...tabs].filter(([id, live]) => !remotePages.has(id) && !live.disposed && !live.contents.isDestroyed() && !tabIsVisible(id))
@@ -1910,16 +1920,17 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       hidden.sort(([a], [b]) => (positions.get(b) ?? Infinity) - (positions.get(a) ?? Infinity) || (lastTabUse.get(a) ?? 0) - (lastTabUse.get(b) ?? 0))
       let excess = limit ? Math.max(0, hidden.length - limit) : 0
       for (let [tabId, live] of hidden) {
-        if (remotePages.has(tabId) || recent().retained.has(tabId)) continue
+        if (tabs.get(tabId) !== live || remotePages.has(tabId)) continue
         let last = lastTabUse.get(tabId) ?? Date.now()
         let budget = excess > 0
-        if (!budget && (!minutes || Date.now() - last < minutes * 60_000)) continue
+        let idleAutomation = idleAutomationPage(tabId, last)
+        if (!idleAutomation && (recent().retained.has(tabId) || !budget && (!minutes || Date.now() - last < minutes * 60_000))) continue
         try {
-          if (!await canUnloadIdleTab(tabId, live, budget)) continue
-          if (tabs.get(tabId) !== live || unloadProtected(tabId, live) || lastTabUse.get(tabId) !== last || recent().retained.has(tabId)) continue
+          if (!idleAutomation && !await canUnloadIdleTab(tabId, live, budget)) continue
+          if (tabs.get(tabId) !== live || unloadProtected(tabId, live, idleAutomation) || lastTabUse.get(tabId) !== last || !idleAutomation && recent().retained.has(tabId)) continue
           let history = live.contents.navigationHistory
           let saved = { entries: history.getAllEntries(), index: history.getActiveIndex() }
-          if (live.initialHistory?.cancelled && saved.index === live.initialHistory.blankIndex) {
+          if (live.initialHistory && (idleAutomation || live.initialHistory.cancelled) && saved.index === live.initialHistory.blankIndex) {
             saved.entries.splice(live.initialHistory.blankIndex, 1)
             saved.index = live.initialHistory.index
           }
@@ -1927,7 +1938,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           idleClosing.add(tabId)
           let release = (async () => {
             try {
-              if (await closeLiveTab(tabId) && tabs.get(tabId) === live) {
+              // Dedicated automation pages can be released even when the renderer
+              // cannot answer unload handlers. Keep the model, history and profile.
+              if ((idleAutomation || await closeLiveTab(tabId)) && tabs.get(tabId) === live) {
                 idleUnloaded.add(tabId)
                 disposeTab(tabId)
                 excess--
