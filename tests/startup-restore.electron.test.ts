@@ -24,7 +24,9 @@ let fixture = async (lazyRestore = true) => {
     requests.set(pathname, (requests.get(pathname) ?? 0) + 1)
     cookies.set(pathname, request.headers.cookie ?? '')
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' })
-    response.end('<!doctype html><title>Restore fixture</title><h1>Restored fixture</h1>')
+    let html = '<!doctype html><title>Restore fixture</title><h1>Restored fixture</h1>'
+    if (pathname === '/slow') response.write(html)
+    else response.end(html)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   // A public-shaped hostname exercises safety checks; Chromium maps it only to this fixture.
@@ -63,8 +65,8 @@ let fixture = async (lazyRestore = true) => {
       } catch (error) { reject(error) }
     })
   })
-  let launch = async (optIn?: string, background = true) => {
-    application = await electron.launch({ args: [process.cwd(), ...(background ? ['--background'] : []), '--host-resolver-rules=MAP restore.bmux.org 127.0.0.1', '--no-proxy-server'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: background ? '1' : '0', BROWMUX_BACKGROUND: '0', BMUX_LAZY_RESTORE_BACKGROUND: optIn ?? '', BMUX_REMOTE_CONFIG: '', BMUX_REQUIRED_PROXY: '' } })
+  let launch = async (optIn?: string, background = true, idleProfile = '') => {
+    application = await electron.launch({ args: [process.cwd(), ...(background ? ['--background'] : []), '--host-resolver-rules=MAP restore.bmux.org 127.0.0.1', '--no-proxy-server'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: background ? '1' : '0', BROWMUX_BACKGROUND: '0', BMUX_LAZY_RESTORE_BACKGROUND: optIn ?? '', BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE: idleProfile, BMUX_REMOTE_CONFIG: '', BMUX_REQUIRED_PROXY: '' } })
     child = application.process()
     await expect.poll(() => rpc('diagnostics').then(value => value.pid).catch(() => null), { timeout: 20000 }).toBe(child.pid)
     let state = await rpc('state')
@@ -86,6 +88,32 @@ let fixture = async (lazyRestore = true) => {
   let contents = async (paneId: string) => (await rpc('memory')).current.panes.find((pane: { paneId: string }) => pane.paneId === paneId).webContentsId
   return { directory, url, model, bot, first, sibling, kept, guard, requests, cookies, launch, stop, cleanup, rpc, contents }
 }
+
+test('idle automation profile releases a stalled background renderer and preserves its cookies', async () => {
+  let f = await fixture()
+  try {
+    let application = await f.launch(undefined, true, f.bot.name)
+    await expect.poll(() => f.requests.get('/first') ?? 0).toBe(1)
+    await expect.poll(() => f.requests.get('/guard') ?? 0).toBe(1)
+    await application.evaluate(async ({ session }, { profile, url }) => {
+      let browser = session.fromPartition(`persist:${profile}`)
+      await browser.cookies.set({ url, name: 'fixture', value: 'retained' })
+    }, { profile: f.bot.id, url: f.url })
+    let tab = f.first.pane.id
+    await f.rpc('navigate', { tab, url: `${f.url}/slow`, waitUntil: 'none' })
+    await expect.poll(() => f.requests.get('/slow') ?? 0).toBe(1)
+    let runtimeState = async () => (await f.rpc('list-panes', { window: f.first.window.id }))[0].runtimeState
+    await expect.poll(runtimeState).toBe('loading')
+    await application.evaluate(() => { let now = Date.now; Date.now = () => now() + 6 * 60_000 })
+    await expect.poll(runtimeState, { timeout: 35000 }).toBe('unloaded')
+    expect(await f.contents(f.guard.pane.id)).not.toBeNull()
+    expect(await f.contents(f.kept.pane.id)).not.toBeNull()
+    expect((await f.rpc('state')).model.clients).toEqual([])
+    await f.rpc('navigate', { tab, url: `${f.url}/reopened`, waitUntil: 'none' })
+    await expect.poll(() => f.cookies.get('/reopened')).toBe('fixture=retained')
+    expect(await f.contents(tab)).not.toBeNull()
+  } finally { await f.cleanup() }
+})
 
 test('headless background restore opt-in preserves state and wakes only addressed panes through guards', async () => {
   let f = await fixture()
