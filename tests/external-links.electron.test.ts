@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { closeTestApplication, waitForControlStatus } from './electron-fixture'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -42,15 +42,24 @@ for (let protection of ['cooldown', 'warning', 'lease', 'unused']) test(`externa
     await expect.poll(async () => (await command('list-windows', { session: session.id }))[0].panes[0].title).toBe('about:blank')
     let original = (await command('list-windows', { session: session.id }))[0]
     let nativeId = (await command('diagnostics')).windows.find((item: { id: string }) => item.id === client.id).nativeId
-    let cli = async () => {
-      let result = await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), 'rpc', 'new-window', JSON.stringify({ session: session.id, client: client.id, url })], { env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory }, timeout: 20000 }).catch(error => {
+    let cli = async (...args: string[]) => {
+      let result = await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory }, timeout: 20000 }).catch(error => {
         if (error.stdout) return { stdout: error.stdout }
         throw error
       })
       return JSON.parse(result.stdout)
     }
+    let openWindow = () => cli('rpc', 'new-window', JSON.stringify({ session: session.id, client: client.id, url, 'no-start': true }))
     let expectedError = protection === 'lease' ? 'acquire an automation lease' : protection === 'warning' ? 'Automation paused' : 'Automation session limit reached'
-    if (protection !== 'unused') expect(await cli()).toMatchObject({ ok: false, error: expect.stringContaining(expectedError) })
+    if (protection !== 'unused') {
+      await waitForControlStatus(async (...args) => {
+        let response = await cli(...args)
+        expect(response.ok).toBe(true)
+        return response.result
+      })
+      expect(await cli('diagnostics', '--no-start')).toMatchObject({ ok: true, result: { pid: application.process().pid } })
+      expect(await openWindow()).toMatchObject({ ok: false, error: expect.stringContaining(expectedError) })
+    }
     for (let route of ['open-url', 'second-instance-argv', 'second-instance-links', 'open-file']) {
       let before = await command('list-windows', { session: session.id })
       await application.evaluate(({ app }, { route, url, file }) => {
@@ -80,7 +89,7 @@ for (let protection of ['cooldown', 'warning', 'lease', 'unused']) test(`externa
         return window?.isVisible() && window.contentView.children.some(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === target && view.getBounds().height > 0)
       }, { nativeId, target })).toBe(true)
       expect(JSON.parse(await fs.readFile(ledgerFile, 'utf8'))).toEqual(ledger)
-      if (protection !== 'unused') expect(await cli()).toMatchObject({ ok: false, error: expect.stringContaining(expectedError) })
+      if (protection !== 'unused') expect(await openWindow()).toMatchObject({ ok: false, error: expect.stringContaining(expectedError) })
     }
   } finally {
     await closeTestApplication(application)
