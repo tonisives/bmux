@@ -88,6 +88,7 @@ try {
   let output = path.join(root, 'test-results', 'package-smoke', path.basename(data))
   await fs.mkdir(output, { recursive: true })
   await fs.writeFile(path.join(output, 'failure.txt'), error.stack ?? String(error))
+  await exec('/usr/sbin/screencapture', ['-x', path.join(output, 'desktop.png')], { timeout: 5000 }).catch(() => undefined)
   await fs.copyFile(path.join(data, 'server.log'), path.join(output, 'server.log')).catch(() => undefined)
   if (pid) await exec('/usr/bin/sample', [String(pid), '3', '-file', path.join(output, 'main-process.txt')], { timeout: 10000 }).catch(() => undefined)
   console.error(`Package smoke diagnostics: ${output}`)
