@@ -63,7 +63,10 @@ test('recovers failed tunnel panes on their retained connection without reloadin
     available = false
     await command('navigate', { pane: first.id, url: `https://first.localhost:${(destination.address() as net.AddressInfo).port}/first`, waitUntil: 'none' })
     await command('navigate', { pane: second.id, url: `https://second.localhost:${(destination.address() as net.AddressInfo).port}/second`, waitUntil: 'none' })
-    for (let pane of [first, second]) await expect.poll(async () => (await state()).crashes[pane.id]).toContain('ERR_TUNNEL_CONNECTION_FAILED')
+    for (let pane of [first, second]) {
+      await expect.poll(async () => (await state()).crashes[pane.id]).toContain('ERR_TUNNEL_CONNECTION_FAILED')
+      await expect.poll(async () => (await state()).loading[pane.id] ?? false).toBe(false)
+    }
     let before = probes
     releaseProbe()
     await expect.poll(() => probes, { timeout: 10000 }).toBeGreaterThan(before)
