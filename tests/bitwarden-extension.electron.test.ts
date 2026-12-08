@@ -7,23 +7,9 @@ import { installBitwardenExtension } from '../src/main/bitwarden-extension'
 
 for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${release} keeps login ports working across profiles and idle time`, async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-extension-probe-'))
+  await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
   let application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
-  if (process.env.BMUX_TEST_TRACE === '1') await application.evaluate(({ app, webContents }) => {
-    let events: unknown[] = []
-    let observe = (contents: Electron.WebContents) => {
-      let id = contents.id
-      let record = (event: string) => events.push({ id, event, url: contents.isDestroyed() ? '' : contents.getURL() })
-      contents.on('did-start-loading', () => record('did-start-loading'))
-      contents.on('dom-ready', () => record('dom-ready'))
-      contents.on('did-finish-load', () => record('did-finish-load'))
-      contents.on('did-stop-loading', () => record('did-stop-loading'))
-      contents.on('destroyed', () => record('destroyed'))
-    }
-    for (let contents of webContents.getAllWebContents()) observe(contents)
-    app.on('web-contents-created', (_event, contents) => observe(contents))
-    ;(globalThis as any).bitwardenPopupEvents = events
-  })
   try {
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
@@ -111,7 +97,6 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
       })
     }
   } finally {
-    if (process.env.BMUX_TEST_TRACE === '1') console.log('BITWARDEN_POPUP_STATE', await test.step('Read popup navigation state', () => application.evaluate(({ BrowserWindow }) => ({ events: (globalThis as any).bitwardenPopupEvents, windows: BrowserWindow.getAllWindows().map(window => ({ url: window.webContents.getURL(), loading: window.webContents.isLoadingMainFrame(), visible: window.isVisible() })) })), { timeout: 5000 }).catch(error => String(error)))
     await test.step('Close the disposable extension browser', () => closeTestApplication(application))
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
