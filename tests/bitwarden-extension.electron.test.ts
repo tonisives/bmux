@@ -9,6 +9,15 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-extension-probe-'))
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
   let application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  if (process.env.BMUX_TEST_TRACE === '1') await application.evaluate(({ app, webContents }) => {
+    let events: unknown[] = []
+    let observe = (contents: Electron.WebContents) => {
+      for (let event of ['did-start-loading', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'destroyed'] as const) contents.on(event, () => events.push({ id: contents.id, event, url: contents.isDestroyed() ? '' : contents.getURL() }))
+    }
+    for (let contents of webContents.getAllWebContents()) observe(contents)
+    app.on('web-contents-created', (_event, contents) => observe(contents))
+    ;(globalThis as any).bitwardenPopupEvents = events
+  })
   try {
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
@@ -96,6 +105,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
       })
     }
   } finally {
+    if (process.env.BMUX_TEST_TRACE === '1') console.log('BITWARDEN_POPUP_STATE', await test.step('Read popup navigation state', () => application.evaluate(({ BrowserWindow }) => ({ events: (globalThis as any).bitwardenPopupEvents, windows: BrowserWindow.getAllWindows().map(window => ({ url: window.webContents.getURL(), loading: window.webContents.isLoadingMainFrame(), visible: window.isVisible() })) })), { timeout: 5000 }).catch(error => String(error)))
     await test.step('Close the disposable extension browser', () => closeTestApplication(application))
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
