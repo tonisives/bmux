@@ -8,7 +8,11 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
   let [mode, setMode] = useState(initialMode)
   let [copied, setCopied] = useState<VimCopyRange>()
   let copyVersion = useRef(0), copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  let clearCopied = () => { copyVersion.current++; clearTimeout(copyTimer.current); setCopied(undefined) }
+  let clearCopied = () => {
+    copyVersion.current++
+    if (copyTimer.current === undefined) return
+    clearTimeout(copyTimer.current); copyTimer.current = undefined; setCopied(undefined)
+  }
   let copy = (input: HTMLInputElement, start: number, end: number) => {
     let value = input.value, version = copyVersion.current
     if (end <= start) return

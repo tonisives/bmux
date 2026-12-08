@@ -1244,6 +1244,9 @@ test('bookmark Vim character finds consume o/O targets and extend visual selecti
   await open('bookmarks')
   let group = chrome.getByRole('group', { name: 'Choose bookmark', exact: true }), search = group.getByRole('textbox', { name: 'Search bookmarks', exact: true })
   await search.focus(); await search.press('i'); await search.fill('oO voO xoO'); await search.press('Escape'); await search.press('0')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('oO voO xoO')
+  await expect(search).toHaveAttribute('data-vim-mode', 'NORMAL')
   let cursor = () => search.evaluate(element => (element as HTMLInputElement).selectionStart)
   await search.press('f'); await search.press('o'); await expect.poll(cursor).toBe(4)
   await search.press('f'); await search.press('Shift+O'); await expect.poll(cursor).toBe(5)
@@ -1939,6 +1942,7 @@ test('bookmark hover previews save URL parameter drafts before switching rows', 
   await open('bookmarks')
   let group = chrome.getByRole('group', { name: 'Choose bookmark', exact: true }), search = group.getByRole('textbox', { name: 'Search bookmarks', exact: true })
   await search.fill('search')
+  await expect(search).toHaveValue('search')
   await group.getByRole('button', { name: 'Parameterized search', exact: true }).hover()
   let input = group.getByRole('textbox', { name: 'q', exact: true }), previous = await input.inputValue()
   try {
