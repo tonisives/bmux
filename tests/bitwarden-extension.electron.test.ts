@@ -12,7 +12,13 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
   if (process.env.BMUX_TEST_TRACE === '1') await application.evaluate(({ app, webContents }) => {
     let events: unknown[] = []
     let observe = (contents: Electron.WebContents) => {
-      for (let event of ['did-start-loading', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'destroyed'] as const) contents.on(event, () => events.push({ id: contents.id, event, url: contents.isDestroyed() ? '' : contents.getURL() }))
+      let id = contents.id
+      let record = (event: string) => events.push({ id, event, url: contents.isDestroyed() ? '' : contents.getURL() })
+      contents.on('did-start-loading', () => record('did-start-loading'))
+      contents.on('dom-ready', () => record('dom-ready'))
+      contents.on('did-finish-load', () => record('did-finish-load'))
+      contents.on('did-stop-loading', () => record('did-stop-loading'))
+      contents.on('destroyed', () => record('destroyed'))
     }
     for (let contents of webContents.getAllWebContents()) observe(contents)
     app.on('web-contents-created', (_event, contents) => observe(contents))
