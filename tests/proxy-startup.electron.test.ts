@@ -141,6 +141,10 @@ for (let trigger of ['automatic', 'button', 'focus']) test(`recovers paused prox
     if (trigger === 'button') {
       // Existing panes retain their saved route after the default changes.
       await command(chrome, 'profile.proxy.clear', { profile: profile.id })
+      // Focus and finish laying out the restored window while probes still fail.
+      await application!.evaluate(({ BaseWindow }) => { BaseWindow.getAllWindows().find(window => window.isVisible())!.focus() })
+      await expect.poll(() => application!.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().some(window => window.isFocused()))).toBe(true)
+      await failure.getByRole('button', { name: 'Retry', exact: true }).click({ trial: true })
       unavailable = false
       await failure.getByRole('button', { name: 'Retry', exact: true }).click()
     } else if (trigger === 'focus') {
