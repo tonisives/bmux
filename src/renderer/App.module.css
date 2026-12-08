@@ -303,7 +303,7 @@
 .folder[open] > summary > .folderChevron { transform: rotate(90deg); }
 .folder > div { padding-left: 0; }
 .bookmarkToolbar { display: flex; align-items: center; gap: 12px; }
-.bookmarkSearch { position: relative; flex: 1; min-width: 0; }
+.bookmarkSearch { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .bookmarkToolbar label { flex: 0 0 auto; white-space: nowrap; cursor: pointer; }
 .panel .bookmarkReorder { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0; color: #8e98a4; cursor: pointer; }
 .bookmarkReorder svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

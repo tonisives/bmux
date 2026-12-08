@@ -7,6 +7,8 @@ import type { FieldSelection, TextField } from './field'
 import { matchesBinding } from '../shared/keyboard'
 import { createFieldHints } from './hints'
 import { mountInlineEditor } from './inline'
+import { copyHighlight, setCopyHighlight } from './copy-highlight'
+import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './editor.css?inline'
 
 type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform) => void }
@@ -26,10 +28,16 @@ let install = (): PageVim => {
   let clipboard = (operation: string, text?: string) => new Promise<string>(resolve => { let id = ++sequence; requests.set(id, resolve); clipboardScope.bmuxVimClipboard(JSON.stringify({ id, operation, text })) })
   let clipboardAuthorized = false
   let registers = Vim.getRegisterController(), pushText = registers.pushText.bind(registers)
-  registers.pushText = (...args) => { pushText(...args); if (clipboardAuthorized && args[0] !== '_' && args[1] === 'yank') void clipboard('write', registers.getRegister('"').toString()).catch(() => undefined) }
+  registers.pushText = (...args) => {
+    pushText(...args)
+    if (clipboardAuthorized && args[0] !== '_' && args[1] === 'yank') {
+      let confirm = active?.captureCopy()
+      void clipboard('write', registers.getRegister('"').toString()).then(() => confirm?.()).catch(() => undefined)
+    }
+  }
 
   let shortcuts: string[] = [], platform: NodeJS.Platform = 'darwin'
-  let enabled = true, active: { host: HTMLElement; close: (save: boolean) => void } | undefined
+  let enabled = true, active: { host: HTMLElement; close: (save: boolean) => void; captureCopy: () => () => void } | undefined
   let open = (field: TextField) => {
     if (!enabled || active) return
     hints.hide()
@@ -46,6 +54,7 @@ let install = (): PageVim => {
     let cursor = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.selectionStart ?? 0 : original.length
     let savedSelection = { anchor: cursor, head: cursor }
     let relativeNumbers = new Compartment(), closing = false, finishing = false, syncQueued = false, nativeWrite = false, syncing = Promise.resolve(true)
+    let copyVersion = 0, copyTimer: ReturnType<typeof setTimeout> | undefined
     let deferredInputs: (() => void)[] = []
     let scheduleSync = () => {
       if (syncQueued || closing || finishing) return
@@ -55,13 +64,25 @@ let install = (): PageVim => {
     let view = new EditorView({
       parent: container, root,
       state: EditorState.create({ doc: original, selection: { anchor: cursor }, extensions: [
-        vim(), drawSelection(), EditorView.updateListener.of(update => { if (update.docChanged || update.selectionSet && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) scheduleSync() }), history(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping,
+        vim(), drawSelection(), copyHighlight, EditorView.updateListener.of(update => { if (update.docChanged || update.selectionSet && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) scheduleSync() }), history(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping,
         relativeNumbers.of(lineNumbers({ formatNumber: relativeLineNumber })),
         EditorState.transactionExtender.of(transaction => transaction.selection || transaction.docChanged ? { effects: relativeNumbers.reconfigure(lineNumbers({ formatNumber: relativeLineNumber })) } : null),
         EditorView.contentAttributes.of({ 'aria-label': 'Vim text' }),
         EditorView.theme({ '&': { backgroundColor: 'var(--field-background)', color: 'var(--field-color)' }, '.cm-gutters': { backgroundColor: 'var(--field-background)', color: 'var(--field-color)', border: 'none', opacity: '.65' }, '.cm-cursor': { borderLeftColor: 'var(--field-color)' }, '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--field-color) 25%, transparent)' } }),
       ] }),
     })
+    let clearCopy = () => {
+      copyVersion++; clearTimeout(copyTimer)
+      if (!closing && view.state.field(copyHighlight).size) view.dispatch({ effects: setCopyHighlight.of([]) })
+    }
+    let captureCopy = () => {
+      let ranges = view.state.selection.ranges.map(range => ({ from: range.from, to: range.to })), doc = view.state.doc, version = copyVersion
+      return () => {
+        if (closing || finishing || copyVersion !== version || view.state.doc !== doc || !root.activeElement) return
+        view.dispatch({ effects: setCopyHighlight.of(ranges) })
+        copyTimer = setTimeout(clearCopy, vimCopyHighlightDuration)
+      }
+    }
     let write = async (value: string, selection: FieldSelection) => {
       // Regular fields can update while hidden, without blurring the Vim editor.
       let focused = root.activeElement as HTMLElement | null ?? view.contentDOM
@@ -118,7 +139,7 @@ let install = (): PageVim => {
     }
     let dispose = (focus: boolean) => {
       if (closing) return
-      closing = true; active = undefined; scope.bmuxVimEditing = false
+      clearCopy(); closing = true; active = undefined; scope.bmuxVimEditing = false
       window.removeEventListener('keydown', forwardKey, true)
       window.removeEventListener('beforeinput', forwardInput, true)
       window.removeEventListener('focusin', keepNativeFocus, true)
@@ -142,7 +163,7 @@ let install = (): PageVim => {
         if (!closing) view.focus()
       }
     }
-    active = { host, close }; scope.bmuxVimEditing = true
+    active = { host, close, captureCopy }; scope.bmuxVimEditing = true
     let editorFocus: HTMLElement = view.contentDOM
     root.addEventListener('focusin', event => {
       editorFocus = event.target as HTMLElement
@@ -200,6 +221,7 @@ let install = (): PageVim => {
     Vim.defineEx('wq', 'wq', () => queueMicrotask(() => close(true)))
     Vim.defineEx('xit', 'x', () => queueMicrotask(() => close(true)))
     root.addEventListener('keydown', event => {
+      clearCopy()
       let key = event as KeyboardEvent
       if (!key.isTrusted && !forwardedKeys.has(key)) return
       clipboardAuthorized = true; setTimeout(() => { clipboardAuthorized = false }, 0)
@@ -218,6 +240,7 @@ let install = (): PageVim => {
       // keyboard focus when that leaves the page body selected, while allowing
       // deliberate focus on another control and our native rich-text writes.
       queueMicrotask(() => {
+        if (!root.activeElement && !nativeWrite) clearCopy()
         if (!closing && !finishing && !nativeWrite && !root.activeElement && (document.activeElement === document.body || document.activeElement === field)) view.contentDOM.focus({ preventScroll: true })
       })
     })

@@ -45,6 +45,14 @@ describe('single-line Vim motions', () => {
   })
 })
 describe('Vim editing operators', () => {
+  test('yanks report the copied range for lines, motions, and text objects', () => {
+    expect(run('alpha bravo', 8, ['y', 'y'])).toEqual({ kind: 'copy', cursor: 0, start: 0, end: 11 })
+    expect(run('alpha bravo charlie', 0, ['2', 'y', 'w'])).toEqual({ kind: 'copy', cursor: 0, start: 0, end: 12 })
+    expect(run('alpha bravo', 8, ['y', 'i', 'w'])).toEqual({ kind: 'copy', cursor: 6, start: 6, end: 11 })
+    expect(run('alpha bravo', 8, ['y', '0'])).toEqual({ kind: 'copy', cursor: 0, start: 0, end: 8 })
+    expect(run('alpha bravo', 6, ['y', '$'])).toEqual({ kind: 'copy', cursor: 6, start: 6, end: 11 })
+    expect(run('alpha bravo', 0, ['y', 'f', 'z'])).toEqual({ kind: 'handled' })
+  })
   test('delete and change use counted and inclusive motion ranges', () => {
     expect(run('alpha bravo charlie', 0, ['d', 'w'])).toEqual({ kind: 'edit', start: 0, end: 6, text: '', insert: false })
     expect(run('alpha bravo charlie', 0, ['2', 'd', 'w'])).toEqual({ kind: 'edit', start: 0, end: 12, text: '', insert: false })
@@ -67,7 +75,7 @@ describe('Vim editing operators', () => {
   test('yank and deletion registers survive Escape and support paste', () => {
     let state = createVimInputState()
     vimInputKey(state, 'alpha bravo', 0, 'y')
-    expect(vimInputKey(state, 'alpha bravo', 0, 'w')).toEqual({ kind: 'move', cursor: 0 })
+    expect(vimInputKey(state, 'alpha bravo', 0, 'w')).toEqual({ kind: 'copy', cursor: 0, start: 0, end: 6 })
     expect(state.register).toBe('alpha ')
     resetVimInputState(state)
     expect(vimInputKey(state, 'bravo', 0, 'P')).toEqual({ kind: 'edit', start: 0, end: 0, text: 'alpha ', insert: false })

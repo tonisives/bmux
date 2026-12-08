@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
+import type { VimCopyRange } from '../shared/vim-input'
 import css from './VimCursor.module.css'
 
-export let VimCursor = ({ input, mode, value }: { input: RefObject<HTMLInputElement | null>; mode: string; value: string }) => {
-  let cursor = useRef<HTMLSpanElement>(null)
+export let VimCursor = ({ input, mode, value, copied }: { input: RefObject<HTMLInputElement | null>; mode: string; value: string; copied?: VimCopyRange }) => {
+  let cursor = useRef<HTMLSpanElement>(null), highlight = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     let field = input.current, block = cursor.current
     if (!field || !block) return
@@ -26,6 +27,13 @@ export let VimCursor = ({ input, mode, value }: { input: RefObject<HTMLInputElem
       block.style.setProperty('--vim-cursor-width', `${width}px`)
       block.style.setProperty('--vim-cursor-height', style.fontSize)
       block.textContent = character
+      if (copied && highlight.current) {
+        let start = context.measureText(field.value.slice(0, copied.start)).width
+        let end = context.measureText(field.value.slice(0, copied.end)).width
+        highlight.current.style.left = `${start + parseFloat(style.paddingLeft || '0') - field.scrollLeft}px`
+        highlight.current.style.width = `${Math.max(1, end - start)}px`
+        highlight.current.style.height = style.fontSize
+      }
     }
     let schedule = () => { update(); cancelAnimationFrame(frame); frame = requestAnimationFrame(update) }
     let observer = new ResizeObserver(schedule)
@@ -38,6 +46,6 @@ export let VimCursor = ({ input, mode, value }: { input: RefObject<HTMLInputElem
       for (let event of ['select', 'input', 'scroll', 'keyup', 'pointerup', 'focus']) field.removeEventListener(event, schedule)
       document.removeEventListener('selectionchange', schedule)
     }
-  }, [input, mode, value])
-  return <span ref={cursor} className={css.cursor} data-vim-cursor data-mode={mode} aria-hidden="true" />
+  }, [input, mode, value, copied])
+  return <>{copied && <span ref={highlight} className={css.copied} data-vim-copy data-start={copied.start} data-end={copied.end} aria-hidden="true" />}<span ref={cursor} className={css.cursor} data-vim-cursor data-mode={mode} aria-hidden="true" /></>
 }

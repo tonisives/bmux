@@ -345,10 +345,15 @@ test('website Vim edits update page counts and native selections before saving',
   await field.fill('alpha bravo\nchanged delta')
 })
 
-test('website Vim yanks share the system clipboard across editors and browser fields', async () => {
+test('website Vim yanks share the system clipboard across editors and browser fields', async ({}, info) => {
   await page.locator('#notes').fill('alpha bravo\ncharlie delta')
   let { overlay, editor } = await open(page.locator('#notes'))
   await editor.pressSequentially('gg0yy')
+  let highlight = overlay.locator('.bmux-vim-copy')
+  await expect(highlight).toHaveText('alpha bravo')
+  await expect(highlight).toBeVisible()
+  await overlay.screenshot({ path: info.outputPath('website-vim-copy.png') })
+  await expect(highlight).toHaveCount(0)
   await expect.poll(() => application.evaluate(({ clipboard }) => clipboard.readText())).toBe('alpha bravo\n')
   await editor.pressSequentially('dd')
   await expect(editor).not.toContainText('alpha bravo')
@@ -370,11 +375,46 @@ test('website Vim yanks share the system clipboard across editors and browser fi
   await editor.pressSequentially('gg0P')
   await expect(editor).toContainText('from browseralpha bravo')
   await editor.pressSequentially('gg0vey')
+  await expect(overlay.locator('.bmux-vim-copy')).toHaveText('from')
   await expect.poll(() => application.evaluate(({ clipboard }) => clipboard.readText())).toBe('from')
   await application.evaluate(({ clipboard }) => clipboard.writeText('outside '))
   await editor.pressSequentially('gg0P')
   await expect(editor).toContainText('outside from browseralpha bravo')
   await ex(editor, 'q')
+})
+
+test('Vim copy feedback waits for the clipboard and clears stale results', async () => {
+  let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+  await chrome.getByRole('button', { name: 'Address', exact: true }).click()
+  let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true }), highlight = address.locator('xpath=..').locator('[data-vim-copy]')
+  await address.press('i'); await address.fill('alpha bravo'); await address.press('Escape'); await address.press('0')
+  await application.evaluate(({ clipboard }) => {
+    let scope = globalThis as any
+    scope.originalClipboardWrite = clipboard.writeText
+    clipboard.writeText = () => { throw new Error('Clipboard fixture failure') }
+  })
+  try {
+    await address.pressSequentially('yy')
+    await chrome.evaluate(() => (window as any).bmux.clipboard())
+    await expect(highlight).toHaveCount(0)
+    await application.evaluate(({ clipboard }) => {
+      let scope = globalThis as any
+      clipboard.writeText = text => new Promise<void>(resolve => { scope.finishClipboardWrite = () => { scope.originalClipboardWrite(text); resolve() } }) as any
+    })
+    await address.pressSequentially('yw')
+    await expect.poll(() => application.evaluate(() => typeof (globalThis as any).finishClipboardWrite)).toBe('function')
+    await expect(highlight).toHaveCount(0)
+    await address.press('i'); await address.fill('new draft')
+    await application.evaluate(() => (globalThis as any).finishClipboardWrite())
+    await chrome.evaluate(() => (window as any).bmux.clipboard())
+    await expect(highlight).toHaveCount(0)
+  } finally {
+    await application.evaluate(({ clipboard }) => { let scope = globalThis as any; scope.finishClipboardWrite?.(); clipboard.writeText = scope.originalClipboardWrite; delete scope.originalClipboardWrite; delete scope.finishClipboardWrite })
+  }
+  await address.press('Escape'); await address.pressSequentially('yy')
+  await expect(highlight).toBeVisible()
+  await chrome.getByRole('button', { name: 'Close URL search', exact: true }).click()
+  await expect(highlight).toHaveCount(0)
 })
 
 test('website Vim skips OTP and short fields while preserving native code entry', async () => {

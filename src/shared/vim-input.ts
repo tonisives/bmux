@@ -1,5 +1,7 @@
 export type VimInputState = { count: string; operator?: 'd' | 'c' | 'y'; operatorCount: number; pending?: string; register: string; find?: { key: string; character: string } }
-export type VimInputAction = { kind: 'move'; cursor: number } | { kind: 'edit'; start: number; end: number; text: string; insert: boolean } | { kind: 'insert'; cursor: number } | { kind: 'suggestion'; direction: number } | { kind: 'undo' | 'redo' | 'handled' | 'pass' }
+export type VimCopyRange = { start: number; end: number }
+export let vimCopyHighlightDuration = 600
+export type VimInputAction = { kind: 'move'; cursor: number } | { kind: 'copy'; cursor: number; start: number; end: number } | { kind: 'edit'; start: number; end: number; text: string; insert: boolean } | { kind: 'insert'; cursor: number } | { kind: 'suggestion'; direction: number } | { kind: 'undo' | 'redo' | 'handled' | 'pass' }
 export let createVimInputState = (): VimInputState => ({ count: '', operatorCount: 1, register: '' })
 export let resetVimInputState = (state: VimInputState) => { state.count = ''; state.operator = undefined; state.operatorCount = 1; state.pending = undefined }
 let category = (character: string, big: boolean) => !character || /\s/u.test(character) ? 0 : big || /[\p{L}\p{N}_]/u.test(character) ? 1 : 2
@@ -53,7 +55,7 @@ export let vimWordRange = (text: string, cursor: number, big: boolean, around: b
 let operatorAction = (state: VimInputState, text: string, start: number, end: number): VimInputAction => {
   let operator = state.operator
   state.register = text.slice(start, end); resetVimInputState(state)
-  return operator === 'y' ? { kind: 'move', cursor: start } : { kind: 'edit', start, end, text: '', insert: operator === 'c' }
+  return operator === 'y' ? { kind: 'copy', cursor: start, start, end } : { kind: 'edit', start, end, text: '', insert: operator === 'c' }
 }
 let finishMotion = (state: VimInputState, text: string, cursor: number, destination: number, inclusive: boolean): VimInputAction => {
   if (state.operator) return operatorAction(state, text, Math.min(cursor, destination), Math.min(text.length, Math.max(cursor, destination) + (inclusive ? 1 : 0)))

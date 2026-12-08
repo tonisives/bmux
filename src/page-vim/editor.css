@@ -4,3 +4,4 @@
 .cm-editor { height: 100%; }
 .cm-scroller { overflow: auto; }
 .cm-content { font-family: ui-monospace, monospace; }
+.bmux-vim-copy { background: #84b56a73; }

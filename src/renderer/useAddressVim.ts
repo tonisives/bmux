@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { Bridge } from '../shared/types'
-import { createVimInputState, resetVimInputState, vimInputKey } from '../shared/vim-input'
+import { createVimInputState, resetVimInputState, vimCopyHighlightDuration, vimInputKey } from '../shared/vim-input'
+import type { VimCopyRange } from '../shared/vim-input'
 
 export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusVersion?: number, initialMode = 'NORMAL', enabled = true, inputRef?: RefObject<HTMLInputElement | null>, exit?: () => void) => {
   let [mode, setMode] = useState(initialMode)
+  let [copied, setCopied] = useState<VimCopyRange>()
+  let copyVersion = useRef(0), copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  let clearCopied = () => { copyVersion.current++; clearTimeout(copyTimer.current); setCopied(undefined) }
+  let copy = (input: HTMLInputElement, start: number, end: number) => {
+    let value = input.value, version = copyVersion.current
+    if (end <= start) return
+    void bridge.clipboard(value.slice(start, end)).then(() => {
+      if (version !== copyVersion.current || !input.isConnected || document.activeElement !== input || input.value !== value) return
+      setCopied({ start, end })
+      copyTimer.current = setTimeout(clearCopied, vimCopyHighlightDuration)
+    }).catch(() => undefined)
+  }
   let state = useRef(createVimInputState())
   let visual = useRef({ anchor: 0, cursor: 0 })
   let selectField = (input: HTMLInputElement) => {
@@ -16,9 +29,15 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
   let reset = (mode = 'NORMAL') => { setMode(mode); resetVimInputState(state.current) }
   let select = (event: MouseEvent<HTMLInputElement>) => { if (enabled && mode !== 'INSERT' && event.button === 0) selectField(event.currentTarget) }
   useEffect(() => {
+    clearCopied()
     reset(initialMode)
     let input = inputRef?.current
     if (enabled && initialMode === 'NORMAL' && input && input.selectionStart !== input.selectionEnd) selectField(input)
+    for (let event of ['input', 'blur', 'mousedown']) input?.addEventListener(event, clearCopied)
+    return () => {
+      copyVersion.current++; clearTimeout(copyTimer.current)
+      for (let event of ['input', 'blur', 'mousedown']) input?.removeEventListener(event, clearCopied)
+    }
   }, [focusVersion, enabled])
   useEffect(() => {
     let input = inputRef?.current, selecting = false
@@ -31,6 +50,7 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
   }, [inputRef, enabled, mode])
   let commandPending = () => !!state.current.pending || !!state.current.operator
   let keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    clearCopied()
     if (event.nativeEvent.isComposing) return false
     let input = event.currentTarget
     if (event.key === 'Escape') {
@@ -58,10 +78,9 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
     if (mode === 'VISUAL' && !commandPending() && event.key === 'y') {
       event.preventDefault(); event.stopPropagation()
       state.current.register = input.value.slice(start, end)
-      void bridge.clipboard(state.current.register).catch(() => undefined)
+      copy(input, start, end)
       input.setSelectionRange(start, start); reset(); return true
     }
-    let yanking = state.current.operator === 'y'
     if (!event.ctrlKey && !state.current.operator && !state.current.pending && ['p', 'P'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation()
       let count = Math.min(999, Number(state.current.count || 1)), key = event.key
@@ -78,10 +97,10 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
     let action = mode === 'VISUAL' && !commandPending() && ['x', 'd', 'c', 's', 'Backspace', 'Delete'].includes(event.key)
       ? { kind: 'edit' as const, start, end, text: '', insert: true }
       : event.ctrlKey ? { kind: 'redo' as const } : vimInputKey(state.current, input.value, cursor, event.key)
-    if (yanking && action.kind === 'move') void bridge.clipboard(state.current.register).catch(() => undefined)
+    if (action.kind === 'copy') copy(input, action.start, action.end)
     if (action.kind === 'pass') return false
     event.preventDefault(); event.stopPropagation()
-    if (action.kind === 'move' || action.kind === 'insert') {
+    if (action.kind === 'move' || action.kind === 'insert' || action.kind === 'copy') {
       if (mode === 'VISUAL' && action.kind === 'move') {
         visual.current.cursor = action.cursor
         let anchor = visual.current.anchor
@@ -102,7 +121,7 @@ export let useAddressVim = (moveSuggestion?: (direction: number) => void, focusV
     else if (action.kind === 'suggestion') moveSuggestion?.(action.direction)
     return true
   }
-  return { mode: enabled ? mode : 'INSERT', enabled, keys, reset, select, commandPending }
+  return { mode: enabled ? mode : 'INSERT', enabled, copied, keys, reset, select, commandPending }
 }
 
 let bridge = (window as unknown as { bmux: Bridge }).bmux
