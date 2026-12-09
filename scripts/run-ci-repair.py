@@ -74,14 +74,16 @@ def send_agent_message(directory, result):
     slug = os.environ.get("CLAWTAB_JOB_SLUG", "bmux/ci-repair")
     run = os.environ.get("CLAWTAB_RUN_ID", session)
     failed = result["status"] in {"blocked", "failed", "error"}
+    if not failed:
+        return
     body = result["explanation"]
     if result["failed_run_url"]:
         body += f"\n\n[Failed CI run]({result['failed_run_url']})"
     for url in result["verification_urls"]:
         body += f"\n\n[Verification]({url})"
     request = {
-        "title": f"{slug} agent {'needs attention' if failed else 'finished'}",
-        "body": body, "kind": "failed" if failed else "completed", "template": "update",
+        "title": f"{slug} agent needs attention",
+        "body": body, "kind": "failed", "template": "update",
         "source": {"provider": "codex", "session_id": session, "cwd": str(ROOT.parent),
                    "job_id": slug, "run_id": run, "group": slug.split("/")[0]},
         "actions": [{"id": "focus", "label": "Open agent", "kind": "focus"},

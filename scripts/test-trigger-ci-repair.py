@@ -162,6 +162,8 @@ class LocalRunnerTests(unittest.TestCase):
                 (root / "session.json").write_text(json.dumps({"session_id": self.session}))
                 with patch.dict(os.environ, {"CLAWTAB_JOB_SLUG": "bmux/ci-repair", "CLAWTAB_RUN_ID": "run-1"}):
                     runner.send_agent_message(root, self.result)
+                    send.assert_not_called()
+                    runner.send_agent_message(root, {**self.result, "status": "blocked"})
                 request = json.loads(send.call_args.kwargs["input"])
                 self.assertEqual(send.call_args.args[0], ["cwt", "message", "send", "--stdin"])
                 self.assertEqual(request["source"]["session_id"], self.session)
