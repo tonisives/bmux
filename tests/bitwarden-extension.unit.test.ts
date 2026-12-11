@@ -46,6 +46,23 @@ describe('Bitwarden passkey startup', () => {
     expect(fixture.openUnlock).not.toHaveBeenCalled()
   })
 
+  it('leaves security-key-only sign-in to Bitwarden\'s browser fallback while locked', async () => {
+    let fixture = passkeyFixture()
+    let request = { allowedCredentials: [{ transports: ['usb', 'nfc'] }, { transports: ['hybrid'] }] }
+    await expect(bitwardenPasskeyPreflight({ ...fixture, request })).resolves.toEqual({ id: 8, windowId: 0 })
+    expect(fixture.authStatus).not.toHaveBeenCalled()
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an internal key', [{ transports: ['usb'] }, { transports: ['internal'] }]],
+    ['a key without transports', [{ transports: ['usb'] }, {}]],
+  ])('still opens the unlock window when the request allows %s', async (_name, allowedCredentials) => {
+    let fixture = passkeyFixture()
+    await expect(bitwardenPasskeyPreflight({ ...fixture, request: { allowedCredentials } })).rejects.toMatchObject({ name: 'NotAllowedError' })
+    expect(fixture.openUnlock).toHaveBeenCalledOnce()
+  })
+
   it('keeps unlocked passkey signing available and corrects the native sender window', async () => {
     let fixture = passkeyFixture(2)
     await expect(bitwardenPasskeyPreflight(fixture)).resolves.toEqual({ id: 8, windowId: 4 })
@@ -136,6 +153,25 @@ describe('Bitwarden passkey startup', () => {
     let earlier = patched.replace(/openUnlock:tab=>\{if\(!this\.bmuxPasskeyUnlock\).*?return this\.bmuxPasskeyUnlock\}/, originalUnlock)
     expect(earlier).not.toBe(patched)
     expect(patchBitwardenPasskeys(earlier)).toBe(patched)
+    let older = patched.replace(/t=yield \(.*?\}\)\(\{request:n,/s, 't=yield (async ({ tab }) => tab)({request:n,')
+    expect(older).not.toBe(patched)
+    expect(patchBitwardenPasskeys(older)).toBe(patched)
+  })
+
+  it('sends a security-key-only request on to Bitwarden while the vault is locked', async () => {
+    let fixture = passkeyFixture()
+    let sign = vi.fn(async () => 'browser fallback')
+    let worker = vm.runInNewContext(`(function* (n,t,e,i) { ${patchBitwardenPasskeys(passkeySource)} })`, {
+      DOMException, setTimeout, clearTimeout,
+      ad: { Unlocked: 2 }, chrome: { tabs: { get: fixture.resolveTab } },
+      aN: { openPopout: fixture.openUnlock }, oN: 'auth_unlockExtension', YO: { focusTab: vi.fn(), focusWindow: vi.fn() },
+    })
+    let iterate = worker.call({ authService: { getAuthStatus: fixture.authStatus } }, { allowedCredentials: [{ id: 'key', transports: ['usb'] }] }, fixture.tab, {}, sign)
+    let step = iterate.next()
+    while (!step.done) step = iterate.next(await step.value)
+    expect(step.value).toBe('browser fallback')
+    expect(sign).toHaveBeenCalledOnce()
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
   })
 
   it('rejects an unknown pinned bundle instead of silently missing the patch', () => {
