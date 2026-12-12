@@ -90,8 +90,8 @@ application. It also skips non-macOS systems and never restarts a running app.
 the build through signing and installation queueing. Hyper-B waits for this
 marker, the pending installation, and the promotion lock before opening bmux.
 You can quit during the build and press Hyper-B immediately; launching waits
-for the finished bundle. A failed build leaves `.bmux-build-failed`, which the
-macro reports instead of opening the old app. A successful retry clears it.
+for the finished bundle. A failed build leaves `.bmux-build-failed`; the macro
+reports it and opens the previous app. A successful retry clears it.
 If a build is forcibly killed, confirm it has stopped and remove its leftover
 `.bmux-build.lock` directory before retrying.
 
