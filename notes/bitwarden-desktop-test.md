@@ -1,13 +1,12 @@
 # Disposable Bitwarden desktop check
 
-This optional live check runs through the serialized Tart GUI runner. It uses
+This optional live check runs on a disposable macOS desktop. It uses
 the official Bitwarden desktop app in the guest, a local Vaultwarden server,
 generated accounts, isolated desktop/bmux profiles, and a local login page.
 It does not use the Bitwarden CLI or an existing vault.
 
-The fixture expects the standard `bmux-tests` VM network: its host gateway is
-`192.168.64.1`. Install Bitwarden **2026.8.0** at `/Applications/Bitwarden.app`
-inside that VM from the [official release](https://github.com/bitwarden/clients/releases/tag/desktop-v2026.8.0).
+The guest reaches the host at `192.168.64.1`. Install Bitwarden **2026.8.0** at
+`/Applications/Bitwarden.app` in the guest from the [official release](https://github.com/bitwarden/clients/releases/tag/desktop-v2026.8.0).
 The universal DMG SHA-256 is
 `8180ae4bbb2c4686e19ebab897eb661bc4fffbfa3992779d4fb3d2251609f7d1`.
 Keep the signed desktop app and its native proxy unchanged.
@@ -27,7 +26,7 @@ docker run -d --name bmux-bitwarden-fixture \
 
 This pins Vaultwarden **1.37.2** with web vault **2026.7.0**. The larger burst
 limits permit repeated disposable account creation and sign-in. Start the bridge
-in a separate terminal; it listens only on the Tart host gateway:
+in a separate terminal; it listens only on the host gateway:
 
 ```sh
 node scripts/fixtures/bitwarden-proxy.mjs 192.168.64.1 18211 http://127.0.0.1:18210
@@ -57,5 +56,5 @@ with Ctrl+C and destroy the RAM-only vault when finished:
 docker rm -f bmux-bitwarden-fixture
 ```
 
-Leave Tart running for other agents. Never run this check directly on the working
-desktop or use a personal Bitwarden/DuckDuckGo profile for it.
+Never run this check directly on the working desktop or use a personal
+Bitwarden/DuckDuckGo profile for it.
