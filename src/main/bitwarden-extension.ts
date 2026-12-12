@@ -39,13 +39,17 @@ let targets = (release: string) => {
 
 // Serialized into the pinned extension's worker. Keep this function self-contained.
 export let bitwardenPasskeyPreflight = async ({ request, tab, authStatus, unlockedStatus, resolveTab, openUnlock }: {
-  request: { mediation?: string }
+  request: { mediation?: string; allowedCredentials?: { transports?: string[] }[] }
   tab: { id: number; windowId: number }
   authStatus: () => Promise<number>
   unlockedStatus: number
   resolveTab: (id: number) => Promise<{ id: number; windowId: number }>
   openUnlock: (tab: { id: number; windowId: number }) => Promise<unknown>
 }) => {
+  // Bitwarden hands security-key-only sign-in to the browser before it reads
+  // the vault. Keep that order so a locked vault does not block a YubiKey.
+  let keys = request.allowedCredentials ?? []
+  if (request.mediation !== 'conditional' && keys.length > 0 && keys.every(key => !!key.transports?.length && !key.transports.includes('internal'))) return tab
   // Bitwarden's worker copies enumerable error fields into its reply. An own
   // name survives that bridge and becomes a DOMException in the page script.
   let denied = (message: string) => Object.assign(new Error(message), { name: 'NotAllowedError' })
@@ -73,11 +77,16 @@ export let bitwardenPasskeyPreflight = async ({ request, tab, authStatus, unlock
 
 export let patchBitwardenPasskeys = (source: string, release = version) => {
   let target = targets(release)
-  if (!source.includes(passkeyPatch)) {
-    // Amazon can start overlapping requests from its account menu and sign-in
-    // button. Share window creation until its tab is visible to extension queries.
-    let preflight = `t=yield (${bitwardenPasskeyPreflight.toString()})({request:n,tab:t,authStatus:()=>this.authService.getAuthStatus(),unlockedStatus:${target.unlocked},resolveTab:id=>chrome.tabs.get(id),${target.sharedUnlock}});/* ${passkeyPatch} */`
-    source = source.replace(target.passkey, `${preflight}${target.passkey}`)
+  // Amazon can start overlapping requests from its account menu and sign-in
+  // button. Share window creation until its tab is visible to extension queries.
+  let preflight = `t=yield (${bitwardenPasskeyPreflight.toString()})({request:n,tab:t,authStatus:()=>this.authService.getAuthStatus(),unlockedStatus:${target.unlocked},resolveTab:id=>chrome.tabs.get(id),${target.sharedUnlock}});/* ${passkeyPatch} */`
+  let marker = source.indexOf(`/* ${passkeyPatch} */`)
+  if (marker < 0) source = source.replace(target.passkey, `${preflight}${target.passkey}`)
+  else {
+    // Packages patched by an earlier bmux carry an older preflight.
+    let start = source.lastIndexOf('t=yield (', marker)
+    if (start < 0) throw new Error('Bitwarden passkey compatibility target was not found')
+    source = source.slice(0, start) + preflight + source.slice(marker + `/* ${passkeyPatch} */`.length)
   }
   source = source.replace(target.unlock, target.sharedUnlock)
   if (source.includes(passkeyFocusPatch)) return source
