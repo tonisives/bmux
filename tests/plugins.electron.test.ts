@@ -898,16 +898,18 @@ test('four visible panes each retain a static plugin overlay zoom with independe
   let current = await state(), client = current.model.clients.find((item: any) => item.id === current.clientId)
   let previousWindow = client.windowId
   let window = await rpc('new-window', { client: client.id, session: client.sessionId, url: url + '/four-overlays' })
-  await rpc('wait', { pane: window.panes[0].id, selector: '#username' })
+  await rpc('wait', { pane: window.panes[0].id, selector: 'html[data-plugin-ready="yes"] #username' })
   let original = window.panes[0].id, panes = [original], ids: string[] = []
   let views = pluginViews
   try {
     for (let index = 1; index < 4; index++) {
       let pane = await rpc('split-window', { pane: original, url: url + '/overlay-' + index })
       panes.push(pane.id)
-      await rpc('wait', { pane: pane.id, selector: '#username' })
+      await rpc('wait', { pane: pane.id, selector: 'html[data-plugin-ready="yes"] #username' })
     }
     await rpc('select-layout', { window: window.id, layout: 'tiled' })
+    // Page hooks share the four plugin slots with the long-running overlays.
+    await expect.poll(async () => (await rpc('plugin.runs')).filter((run: any) => run.hook && ['queued', 'running'].includes(run.status))).toEqual([])
     for (let pane of panes) {
       await rpc('zoom', { pane, factor: .5 })
       ids.push(await run('overlay', { pane }))
