@@ -972,6 +972,12 @@ test('four visible panes each retain a static plugin overlay zoom with independe
     expect((await rpc('plugin.runs')).find((run: any) => run.id === ids[1]).status).toBe('running')
     await fs.mkdir(path.resolve('artifacts'), { recursive: true })
     await originalView.screenshot({ path: path.resolve('artifacts/plugin-overlay-scaled-pane.png') })
+  } catch (error) {
+    await test.info().attach('plugin-overlay-runs', {
+      body: JSON.stringify({ runs: await rpc('plugin.runs'), views: await views(), client: (await state()).model.clients.find((item: any) => item.id === client.id) }, null, 2),
+      contentType: 'application/json',
+    })
+    throw error
   } finally {
     for (let id of ids) await rpc('plugin.cancel', { id })
     await rpc('select-window', { client: client.id, window: previousWindow })
