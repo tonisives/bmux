@@ -3347,7 +3347,7 @@ let ProfilePaneSettings = () => {
     try { if (!await run('pane.keep-alive', { pane: pane.id, enabled: next })) setEnabled(savedEnabled) } finally { setBusy(false) }
   }
   return <div className={css.profileSections} role="tabpanel" aria-label="Pane settings"><ProfileSection title="Current pane">
-    <label className={css.profileControl}><span>Keep Page Loaded<small>Preserve this pane’s page state while inactive and load it on launch.</small></span><span className={css.profileToggleState}><span aria-hidden="true">{enabled ? 'On' : 'Off'}</span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Keep Page Loaded" checked={enabled} onChange={toggle} disabled={busy} /></span></label>
+    <label className={css.profileControl}><span>Keep Page Loaded<small>Keep this pane loaded after it is first opened.</small></span><span className={css.profileToggleState}><span aria-hidden="true">{enabled ? 'On' : 'Off'}</span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Keep Page Loaded" checked={enabled} onChange={toggle} disabled={busy} /></span></label>
   </ProfileSection></div>
 }
 

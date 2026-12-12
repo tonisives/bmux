@@ -4926,7 +4926,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       // Inactive restored panes need their icons before they have WebContents.
       let cachedIcon = faviconCache.get(pane.profileId, pane.url, session.private ? session.id : undefined)
       if (cachedIcon) favicons[pane.id] = cachedIcon
-      if (shouldDeferStartupPane({ lazyRestore: configuration.memory.lazyRestore, backgroundStartup: background, backgroundProfile: resolve(model.profiles, pane.profileId, 'Profile').background, keepAlive: pane.keepAlive, deferBackground: process.env.BMUX_LAZY_RESTORE_BACKGROUND === '1' })) deferredTabs.add(pane.id)
+      if (shouldDeferStartupPane({ lazyRestore: configuration.memory.lazyRestore, headless: background && process.env.BMUX_AUTOSTART !== '1', backgroundProfile: resolve(model.profiles, pane.profileId, 'Profile').background, keepAlive: pane.keepAlive, deferBackground: process.env.BMUX_LAZY_RESTORE_BACKGROUND === '1' })) deferredTabs.add(pane.id)
     }
     filters = createRequestFilters({ blocked: session => accountNetworkBlocks.has(session), resources: path.join(app.getAppPath(), 'resources'), directory: path.join(dataDirectory, 'filters'), settings: browserSettings, changed: publish, context: contentsId => {
       let entry = [...tabs].find(([, live]) => live.contents.id === contentsId)

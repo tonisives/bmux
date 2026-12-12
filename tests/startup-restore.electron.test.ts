@@ -65,8 +65,8 @@ let fixture = async (lazyRestore = true) => {
       } catch (error) { reject(error) }
     })
   })
-  let launch = async (optIn?: string, background = true, idleProfile = '') => {
-    application = await electron.launch({ args: [process.cwd(), ...(background ? ['--background'] : []), '--host-resolver-rules=MAP restore.bmux.org 127.0.0.1', '--no-proxy-server'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: background ? '1' : '0', BROWMUX_BACKGROUND: '0', BMUX_LAZY_RESTORE_BACKGROUND: optIn ?? '', BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE: idleProfile, BMUX_REMOTE_CONFIG: '', BMUX_REQUIRED_PROXY: '' } })
+  let launch = async (optIn?: string, background = true, idleProfile = '', autostart = false) => {
+    application = await electron.launch({ args: [process.cwd(), ...(background ? ['--background'] : []), '--host-resolver-rules=MAP restore.bmux.org 127.0.0.1', '--no-proxy-server'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: background ? '1' : '0', BROWMUX_BACKGROUND: '0', BMUX_AUTOSTART: autostart ? '1' : '0', BMUX_LAZY_RESTORE_BACKGROUND: optIn ?? '', BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE: idleProfile, BMUX_REMOTE_CONFIG: '', BMUX_REQUIRED_PROXY: '' } })
     child = application.process()
     await expect.poll(() => rpc('diagnostics').then(value => value.pid).catch(() => null), { timeout: 20000 }).toBe(child.pid)
     let state = await rpc('state')
@@ -178,14 +178,13 @@ test('headless background restore opt-in preserves state and wakes only addresse
 })
 
 for (let scenario of [
-  { name: 'legacy headless default', optIn: undefined, lazyRestore: true, background: true, ordinaryLive: false },
-  { name: 'non-opt-in value', optIn: 'true', lazyRestore: true, background: true, ordinaryLive: false },
-  { name: 'lazyRestore=false', optIn: '1', lazyRestore: false, background: true, ordinaryLive: true },
-  { name: 'foreground launch', optIn: '1', lazyRestore: true, background: false, ordinaryLive: true },
+  { name: 'legacy headless default', optIn: undefined, lazyRestore: true, ordinaryLive: false },
+  { name: 'non-opt-in value', optIn: 'true', lazyRestore: true, ordinaryLive: false },
+  { name: 'lazyRestore=false', optIn: '1', lazyRestore: false, ordinaryLive: true },
 ]) test(`background startup restore retains ${scenario.name}`, async () => {
   let f = await fixture(scenario.lazyRestore)
   try {
-    await f.launch(scenario.optIn, scenario.background)
+    await f.launch(scenario.optIn)
     for (let target of [f.first, f.sibling, f.kept, f.guard]) {
       await expect.poll(() => f.requests.get(new URL(target.pane.url).pathname) ?? 0).toBe(1)
       expect(await f.contents(target.pane.id)).not.toBeNull()
@@ -193,6 +192,25 @@ for (let scenario of [
     let ordinary = f.model.sessions[0].windows[0].panes[0]
     if (scenario.ordinaryLive) await expect.poll(() => f.requests.get('/ordinary') ?? 0).toBe(1)
     expect((await f.contents(ordinary.id)) !== null).toBe(scenario.ordinaryLive)
+  } finally { await f.cleanup() }
+})
+
+for (let scenario of [
+  { name: 'foreground launch', background: false },
+  { name: 'desktop autostart', background: true },
+]) test(`${scenario.name} loads only visible panes`, async () => {
+  let f = await fixture()
+  try {
+    await f.launch(undefined, scenario.background, '', scenario.background)
+    if (!scenario.background) await expect.poll(() => f.requests.get('/ordinary') ?? 0).toBe(1)
+    // Opening one hidden pane must not load the rest.
+    expect((await f.rpc('dom', { tab: f.kept.pane.id })).content).toContain('Restored fixture')
+    expect(f.requests.get('/kept')).toBe(1)
+    for (let target of [f.first, f.sibling, f.guard]) {
+      expect(await f.contents(target.pane.id)).toBeNull()
+      expect(f.requests.get(new URL(target.pane.url).pathname) ?? 0).toBe(0)
+    }
+    expect((await f.contents(f.model.sessions[0].windows[0].panes[0].id)) !== null).toBe(!scenario.background)
   } finally { await f.cleanup() }
 })
 
