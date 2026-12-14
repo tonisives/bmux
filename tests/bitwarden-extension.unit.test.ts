@@ -332,7 +332,7 @@ it('executes the preview passkey preflight with the preview worker symbols', asy
   let sign = vi.fn()
   let worker = vm.runInNewContext(`(function* (n,t,e,i) { ${patched} })`, {
     setTimeout, clearTimeout, Hu: { Unlocked: 2 },
-    chrome: { tabs: { get: fixture.resolveTab } },
+    chrome: { tabs: { get: fixture.resolveTab }, storage: { local: { set: async () => undefined } } },
     $U: { openPopout: fixture.openUnlock }, KU: 'auth_unlockExtension', PU: {},
   })
   let iterate = worker.call({ authService: { getAuthStatus: fixture.authStatus } }, {}, fixture.tab, {}, sign)
