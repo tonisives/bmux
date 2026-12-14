@@ -156,10 +156,10 @@ describe('Bitwarden passkey startup', () => {
     let patched = patchBitwardenPasskeys(passkeySource)
     expect(patchBitwardenPasskeys(patched)).toBe(patched)
     let fixture = passkeyFixture()
-    let sign = vi.fn(), focusTab = vi.fn(), focusWindow = vi.fn()
+    let sign = vi.fn(), focusTab = vi.fn(), focusWindow = vi.fn(), dismissIntro = vi.fn(async () => undefined)
     let worker = vm.runInNewContext(`(function* (n,t,e,i) { ${patched} })`, {
       DOMException, setTimeout, clearTimeout,
-      ad: { Unlocked: 2 }, chrome: { tabs: { get: fixture.resolveTab } },
+      ad: { Unlocked: 2 }, chrome: { tabs: { get: fixture.resolveTab }, storage: { local: { set: dismissIntro } } },
       aN: { openPopout: fixture.openUnlock }, oN: 'auth_unlockExtension', YO: { focusTab, focusWindow },
     })
     let background = { authService: { getAuthStatus: fixture.authStatus } }
@@ -180,6 +180,8 @@ describe('Bitwarden passkey startup', () => {
     expect(focusWindow).not.toHaveBeenCalled()
     expect(fixture.openUnlock).toHaveBeenCalledWith('popup/index.html#/login', { singleActionKey: 'auth_unlockExtension', senderWindowId: 4 })
     expect(fixture.openUnlock).toHaveBeenCalledOnce()
+    expect(dismissIntro).toHaveBeenCalledExactlyOnceWith({ global_vaultBrowserIntroCarousel_introCarouselDismissed: true })
+    expect(dismissIntro.mock.invocationCallOrder[0]).toBeLessThan(fixture.openUnlock.mock.invocationCallOrder[0])
     let originalUnlock = 'openUnlock:tab=>aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId})'
     let earlier = patched.replace(/openUnlock:tab=>\{if\(!this\.bmuxPasskeyUnlock\).*?return this\.bmuxPasskeyUnlock\}/, originalUnlock)
     expect(earlier).not.toBe(patched)

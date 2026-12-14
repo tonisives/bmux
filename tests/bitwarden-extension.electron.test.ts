@@ -163,8 +163,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
     await expect(status).toHaveText('NotAllowedError')
     await expect.poll(() => application.context().pages().some(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toBe(true)
     let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))!
-    // A profile that never signed in sees Bitwarden's welcome page first.
-    await popup.getByRole('button', { name: 'Log in', exact: true }).click({ timeout: 20000 })
+    // This profile never signed in. Bitwarden's welcome page must not block it.
     await expect(popup.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
   } finally {
     await closeTestApplication(application)

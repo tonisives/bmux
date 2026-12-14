@@ -20,7 +20,9 @@ let passkeyFocusPatch = 'bmux-passkey-reply-before-focus'
 let signedOutPasskeyPatch = 'bmux-signed-out-passkey-hook'
 let passkeyNeedle = 'try{return yield i(n,t,e)}finally{null!=t.id&&(yield YO.focusTab(t.id)),null!=t.windowId&&(yield YO.focusWindow(t.windowId))}'
 let unlockNeedle = 'openUnlock:tab=>aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId})'
-let unlockSource = 'openUnlock:tab=>{if(!this.bmuxPasskeyUnlock)this.bmuxPasskeyUnlock=aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId}).finally(()=>{this.bmuxPasskeyUnlock=void 0});return this.bmuxPasskeyUnlock}'
+// Bitwarden's first-run welcome page never finishes its Log in button in
+// Electron. Mark it as seen so a new profile opens the sign-in form.
+let unlockSource = 'openUnlock:tab=>{if(!this.bmuxPasskeyUnlock)this.bmuxPasskeyUnlock=chrome.storage.local.set({global_vaultBrowserIntroCarousel_introCarouselDismissed:true}).catch(()=>{}).then(()=>aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId})).finally(()=>{this.bmuxPasskeyUnlock=void 0});return this.bmuxPasskeyUnlock}'
 let vaultSyncPatch = 'bmux-vault-refresh'
 let vaultSyncCommand = 'bmuxRefreshVault'
 let passkeySavePatch = 'bmux-confirm-passkey-save'
