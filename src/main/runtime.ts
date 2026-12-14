@@ -76,6 +76,7 @@ import { sessionIsLocked, windowCloseBehavior } from '../shared/window-close'
 import { backOpener } from '../shared/opener-navigation'
 import { createExtensions } from './extensions'
 import { installBitwardenExtension } from './bitwarden-extension'
+import { createPasskeyChooser } from './passkey-choice'
 import { bookmarkById, createBookmarkFolder, moveBookmark, removeBookmark, reorderBookmark, saveBookmark, updateBookmark } from './bookmarks'
 import { bookmarkParametersAfterUrlChange, bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from './bookmark-parameters'
 import { createBookmarkPluginPages } from './bookmark-plugin-pages'
@@ -389,6 +390,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     },
     removeWindow: window => { if (extensionWindows.has(window as BrowserWindow)) window.close() },
     requestPermissions: async () => false,
+    choosePasskey: (contents, request) => choosePasskey(contents, request),
   }))
   let security: Record<string, SiteSecurity> = {}
   let previewCache = createPreviewCache(dataDirectory)
@@ -2265,11 +2267,21 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (!entry) return dialog.showMessageBox(options)
     return { response: await requestDialog(entry[0], options).result }
   }
+  let paneViewers = (tabId: string) => [...clients].filter(([id, owner]) => owner.window.isVisible() && !owner.window.isMinimized() && model.clients.some(client => client.id === id && visiblePaneIds(client).includes(tabId)))
+  let choosePasskey = createPasskeyChooser((contents, options) => {
+    let tabId = [...tabs].find(([, live]) => live.contents === contents)?.[0]
+    let viewers = tabId ? paneViewers(tabId) : []
+    let viewer = viewers.find(([id]) => id === focusedClientId) ?? viewers[0]
+    if (!viewer) return undefined
+    // A page must not replace another open question.
+    if (dialogPrompts.has(viewer[0])) return { result: Promise.resolve(options.cancelId ?? 0), cancel: () => undefined }
+    return requestDialog(viewer[0], options)
+  })
   let confirmUnload = (tabId: string) => {
     let live = tabs.get(tabId)
     // Address suggestions can park the page before its navigation is blocked.
     // Its logical viewer still owns the prompt while the native view is parked.
-    let viewers = [...clients].filter(([id, owner]) => owner.window.isVisible() && !owner.window.isMinimized() && model.clients.some(client => client.id === id && visiblePaneIds(client).includes(tabId)))
+    let viewers = paneViewers(tabId)
     let entry = [...clients].find(([, owner]) => owner.window === live?.parent && owner.window.isVisible())
       ?? viewers.find(([id]) => id === focusedClientId) ?? viewers[0]
     if (!entry) return { result: Promise.resolve(false), cancel: () => undefined }

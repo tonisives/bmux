@@ -3,6 +3,7 @@ import type { ChromeExtensionOptions } from 'electron-chrome-extensions'
 import type { BaseWindow, WebContents, Session, Extension } from 'electron'
 import { createExtensionSessionStorage } from './extension-session-storage'
 import { createHanzisizeCompatibility } from './hanzisize-extension'
+import type { PasskeyChoice, PasskeyRequest } from './passkey-choice'
 
 type ExtensionEvent = { extension: Extension; sender: { getURL?: () => string; scriptURL?: string } }
 type Internals = { ctx: {
@@ -10,8 +11,10 @@ type Internals = { ctx: {
   store: { tabs: Set<WebContents>; windows: Set<BaseWindow>; tabToWindow: WeakMap<WebContents, BaseWindow>; windowToActiveTab: WeakMap<BaseWindow, WebContents>; lastFocusedWindowId?: number; addWindow: (window: BaseWindow) => void; tabDetailsCache: Map<number, { active: boolean; windowId: number }>; windowDetailsCache: Map<number, unknown> }
 } }
 
+export type ExtensionHostOptions = Omit<ChromeExtensionOptions, 'license' | 'session'> & { choosePasskey?: (contents: WebContents, request: PasskeyRequest) => Promise<PasskeyChoice> | undefined }
+
 // Adapter for the pinned 4.9.0 package. The preload patch registers these API calls.
-export let createExtensionCompatibility = (session: Session, options: Omit<ChromeExtensionOptions, 'license' | 'session'>) => {
+export let createExtensionCompatibility = (session: Session, { choosePasskey, ...options }: ExtensionHostOptions) => {
   let syncing = false
   let api = new ElectronChromeExtensions({ ...options, selectTab: (tab, window) => { if (!syncing) options.selectTab?.(tab, window) }, session, license: 'GPL-3.0' })
   let dispose = createHanzisizeCompatibility(session)
@@ -36,9 +39,17 @@ export let createExtensionCompatibility = (session: Session, options: Omit<Chrom
     }
     return updateWindow(event, id, properties)
   })
-  let register = (name: string, callback: (id: string, ...args: any[]) => unknown) => handle(`storage.session.${name}`, (event, ...args) => {
+  let trusted = (event: ExtensionEvent) => {
     let url = new URL(event.sender.getURL?.() ?? event.sender.scriptURL ?? 'about:blank')
-    if (url.protocol !== 'chrome-extension:' || url.hostname !== event.extension.id) throw new Error('Session storage is restricted to trusted extension contexts')
+    return url.protocol === 'chrome-extension:' && url.hostname === event.extension.id
+  }
+  handle('bmux.choosePasskey', (event, tabId: number, { origin, create, signedOut, securityKey }: PasskeyRequest) => {
+    if (!trusted(event)) throw new Error('Passkey prompts are restricted to trusted extension contexts')
+    let contents = [...ctx.store.tabs].find(tab => !tab.isDestroyed() && tab.id === tabId)
+    return contents && choosePasskey?.(contents, { origin: typeof origin === 'string' ? origin : undefined, create: !!create, signedOut: !!signedOut, securityKey: !!securityKey })
+  })
+  let register = (name: string, callback: (id: string, ...args: any[]) => unknown) => handle(`storage.session.${name}`, (event, ...args) => {
+    if (!trusted(event)) throw new Error('Session storage is restricted to trusted extension contexts')
     return callback(event.extension.id, ...args)
   }, { permission: 'storage' })
   let changed = (id: string, changes: Record<string, unknown>) => {

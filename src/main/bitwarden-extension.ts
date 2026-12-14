@@ -17,6 +17,7 @@ let inlineNewItemPatch = 'bmux-inline-new-item-existing-popout-check'
 let inlineNewItemNeedle = 'const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})}'
 let passkeyPatch = 'bmux-passkey-unlock-preflight'
 let passkeyFocusPatch = 'bmux-passkey-reply-before-focus'
+let signedOutPasskeyPatch = 'bmux-signed-out-passkey-hook'
 let passkeyNeedle = 'try{return yield i(n,t,e)}finally{null!=t.id&&(yield YO.focusTab(t.id)),null!=t.windowId&&(yield YO.focusWindow(t.windowId))}'
 let unlockNeedle = 'openUnlock:tab=>aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId})'
 let unlockSource = 'openUnlock:tab=>{if(!this.bmuxPasskeyUnlock)this.bmuxPasskeyUnlock=aN.openPopout("popup/index.html#/login",{singleActionKey:oN,senderWindowId:tab.windowId}).finally(()=>{this.bmuxPasskeyUnlock=void 0});return this.bmuxPasskeyUnlock}'
@@ -38,18 +39,21 @@ let targets = (release: string) => {
 }
 
 // Serialized into the pinned extension's worker. Keep this function self-contained.
-export let bitwardenPasskeyPreflight = async ({ request, tab, authStatus, unlockedStatus, resolveTab, openUnlock }: {
-  request: { mediation?: string; allowedCredentials?: { transports?: string[] }[] }
+export let bitwardenPasskeyPreflight = async ({ request, tab, authStatus, unlockedStatus, resolveTab, choose, openUnlock }: {
+  request: { mediation?: string; origin?: string; rp?: unknown; fallbackSupported?: boolean; allowedCredentials?: { transports?: string[] }[] }
   tab: { id: number; windowId: number }
   authStatus: () => Promise<number>
   unlockedStatus: number
   resolveTab: (id: number) => Promise<{ id: number; windowId: number }>
+  choose: (tabId: number, request: { origin?: string; create: boolean; signedOut: boolean; securityKey: boolean }) => Promise<string | undefined> | undefined
   openUnlock: (tab: { id: number; windowId: number }) => Promise<unknown>
 }) => {
-  // Bitwarden hands security-key-only sign-in to the browser before it reads
-  // the vault. Keep that order so a locked vault does not block a YubiKey.
+  // Bitwarden's page script sends the request to the browser on this error.
+  let browser = () => Object.assign(new Error('FallbackRequested'), { fallbackRequested: true })
+  // A vault cannot answer security-key-only sign-in, so a locked or signed-out
+  // one must not block a YubiKey.
   let keys = request.allowedCredentials ?? []
-  if (request.mediation !== 'conditional' && keys.length > 0 && keys.every(key => !!key.transports?.length && !key.transports.includes('internal'))) return tab
+  if (request.mediation !== 'conditional' && keys.length > 0 && keys.every(key => !!key.transports?.length && !key.transports.includes('internal'))) throw browser()
   // Bitwarden's worker copies enumerable error fields into its reply. An own
   // name survives that bridge and becomes a DOMException in the page script.
   let denied = (message: string) => Object.assign(new Error(message), { name: 'NotAllowedError' })
@@ -68,18 +72,24 @@ export let bitwardenPasskeyPreflight = async ({ request, tab, authStatus, unlock
   let current = await bounded(() => resolveTab(tab.id), 'Bitwarden could not find the requesting page. Reload it and try again.')
   if (!current || current.id !== tab.id || !(current.windowId > 0)) throw denied('Bitwarden could not find the requesting page. Reload it and try again.')
   if (status === unlockedStatus) return { ...tab, ...current }
+  let retry = 'Unlock Bitwarden and try passkey sign-in again.'
   // Conditional autofill runs without a click and must not open a window.
-  if (request.mediation !== 'conditional') {
-    await bounded(() => openUnlock(current), 'Bitwarden could not open its unlock window. Open the extension and try again.')
-  }
-  throw denied('Unlock Bitwarden and try passkey sign-in again.')
+  if (request.mediation === 'conditional') throw denied(retry)
+  // This waits for a person, so it has no time limit. The answer is empty when
+  // no one is viewing the page.
+  let signedOut = status === 0, securityKey = request.fallbackSupported !== false
+  let choice = await choose(current.id, { origin: request.origin, create: !!request.rp, signedOut, securityKey })
+  if (choice === 'cancel') throw denied('The passkey request was cancelled.')
+  if (securityKey && (choice === 'security-key' || (!choice && signedOut))) throw browser()
+  await bounded(() => openUnlock(current), 'Bitwarden could not open its unlock window. Open the extension and try again.')
+  throw denied(retry)
 }
 
 export let patchBitwardenPasskeys = (source: string, release = version) => {
   let target = targets(release)
   // Amazon can start overlapping requests from its account menu and sign-in
   // button. Share window creation until its tab is visible to extension queries.
-  let preflight = `t=yield (${bitwardenPasskeyPreflight.toString()})({request:n,tab:t,authStatus:()=>this.authService.getAuthStatus(),unlockedStatus:${target.unlocked},resolveTab:id=>chrome.tabs.get(id),${target.sharedUnlock}});/* ${passkeyPatch} */`
+  let preflight = `t=yield (${bitwardenPasskeyPreflight.toString()})({request:n,tab:t,authStatus:()=>this.authService.getAuthStatus(),unlockedStatus:${target.unlocked},resolveTab:id=>chrome.tabs.get(id),choose:(id,request)=>chrome.bmux?.choosePasskey(id,request),${target.sharedUnlock}});/* ${passkeyPatch} */`
   let marker = source.indexOf(`/* ${passkeyPatch} */`)
   if (marker < 0) source = source.replace(target.passkey, `${preflight}${target.passkey}`)
   else {
@@ -95,6 +105,26 @@ export let patchBitwardenPasskeys = (source: string, release = version) => {
   // Bitwarden was open. Silent conditional requests do not change focus.
   let finish = `try{return yield i(n,t,e)}finally{if(n.mediation!=="conditional")setTimeout(()=>{void chrome.tabs.get(t.id).then(tab=>{if(tab?.windowId>0)return (${target.focus})(tab)}).catch(()=>{})},0)}/* ${passkeyFocusPatch} */`
   return source.replace(target.passkey, finish)
+}
+
+// A signed-out Bitwarden leaves passkeys to the browser, which can only ask for
+// a security key. Keep its page hook so the preflight can offer both.
+export let patchBitwardenSignedOutPasskeys = (source: string, release = version) => {
+  targets(release)
+  if (source.includes(signedOutPasskeyPatch)) return source
+  let [status, first] = release === '2026.10.0' ? ['Hu', 'je'] : ['ad', 'ze']
+  let replacements: [string, string][] = [
+    [`if(e===${status}.LoggedOut)return;const t=yield this.isPasskeySettingEnabled()`, 'const t=yield this.isPasskeySettingEnabled()'],
+    [`(yield this.getAuthStatus())!==${status}.LoggedOut&&void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager`, 'void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager'],
+    [`if((yield this.authService.getAuthStatus())===${status}.LoggedOut)return!1;const r=yield ${first}(this.domainSettingsService.blockedInteractionsUris$)`, `const bmuxSignedOut=(yield this.authService.getAuthStatus())===${status}.LoggedOut;const r=yield ${first}(this.domainSettingsService.blockedInteractionsUris$)`],
+    // The server settings may not be available before sign-in.
+    [`const a=yield ${first}(this.configService.serverConfig$);return!(t===`, `if(bmuxSignedOut)return!["https://vault.bitwarden.com","https://vault.bitwarden.eu"].includes(t)&&(yield ${first}(this.vaultSettingsService.enablePasskeys$));const a=yield ${first}(this.configService.serverConfig$);return!(t===`],
+  ]
+  for (let [needle, replacement] of replacements) {
+    if (source.split(needle).length !== 2) throw new Error('Bitwarden signed-out passkey compatibility target was not found')
+    source = source.replace(needle, () => replacement)
+  }
+  return source + `\n/* ${signedOutPasskeyPatch} */`
 }
 
 export let patchBitwardenConditionalAutofill = (source: string) => {
@@ -253,6 +283,7 @@ export let patchBitwardenPackage = async (directory: string, release = version) 
   let source = await fs.readFile(background, 'utf8')
   let patched = patchBitwardenInlineNewItem(source, release)
   patched = patchBitwardenPasskeys(patched, release)
+  patched = patchBitwardenSignedOutPasskeys(patched, release)
   patched = patchBitwardenLockedInline(patched, release)
   patched = patchBitwardenSuggestions(patched, release)
   patched = patchBitwardenVaultSync(patched, release)

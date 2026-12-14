@@ -1,5 +1,5 @@
 diff --git a/dist/chrome-extension-api.preload.js b/dist/chrome-extension-api.preload.js
-index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..2b80a3167dd888d765c447b9712453695f90feb2 100644
+index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..36f4c952e52b658d458a857e279f174793e955e7 100644
 --- a/dist/chrome-extension-api.preload.js
 +++ b/dist/chrome-extension-api.preload.js
 @@ -14,18 +14,21 @@
@@ -115,6 +115,17 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..2b80a3167dd888d765c447b971245369
                // TODO: provide a backend for browsers to opt-in to
                managed: local,
                sync: local
+@@ -553,6 +592,10 @@
+               onBoundsChanged: new ExtensionEvent("windows.onBoundsChanged")
+             };
+           }
++        },
++        // Added by bmux for the Bitwarden passkey prompt.
++        bmux: {
++          factory: () => ({ choosePasskey: invokeExtension2("bmux.choosePasskey") })
+         }
+       };
+       Object.keys(apiDefinitions).forEach((key) => {
 diff --git a/dist/cjs/index.js b/dist/cjs/index.js
 index b4242b0b847d33d8544832bfb2d8723a884a3072..9a4891df4cd41b68be81a7619b09e743870ae436 100644
 --- a/dist/cjs/index.js

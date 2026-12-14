@@ -100,11 +100,18 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     await address.fill(url); await address.press('Enter')
     await expect.poll(() => application.context().pages().some(page => page.url() === url)).toBe(true)
     let page = application.context().pages().find(page => page.url() === url)!
+    let prompt = chrome.getByRole('alertdialog', { name: 'Sign in to this site with a passkey', exact: true })
+    let choose = async (label: string) => {
+      await expect(prompt).toBeVisible()
+      await prompt.getByRole('button', { name: label }).click()
+      await expect(prompt).toHaveCount(0)
+    }
     await expect(page.locator('html')).toHaveAttribute('data-passkey-fixture', 'ready')
     await expect(page.locator('html')).toHaveAttribute('data-conditional-complete', 'true')
     expect(await page.evaluate(() => (window as any).nativePasskeyRequests)).toBe(0)
     expect(application.context().pages().filter(page => page.url().endsWith('/unlock.html'))).toHaveLength(0)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await choose('Bitwarden')
     await expect(page.locator('#status')).toHaveText('NotAllowedError: Unlock Bitwarden and try passkey sign-in again.')
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/unlock.html'))).toBe(true)
     let popup = application.context().pages().find(page => page.url().endsWith('/unlock.html'))!
@@ -112,10 +119,13 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     await expect.poll(() => application.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === url)?.isFocused(), popup.url())).toBe(true)
     await popup.screenshot({ path: testInfo.outputPath('passkey-unlock.png') })
     await popup.close()
-    expect(await page.evaluate(async () => Promise.all([1, 2].map(async () => {
+    // Overlapping requests share one question and one unlock window.
+    let overlapping = page.evaluate(async () => Promise.all([1, 2].map(async () => {
       try { await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) } }); return 'resolved' }
       catch (error) { return (error as DOMException).name }
-    })))).toEqual(['NotAllowedError', 'NotAllowedError'])
+    })))
+    await choose('Bitwarden')
+    expect(await overlapping).toEqual(['NotAllowedError', 'NotAllowedError'])
     expect(application.context().pages().filter(page => page.url().endsWith('/unlock.html'))).toHaveLength(1)
     popup = application.context().pages().find(page => page.url().endsWith('/unlock.html'))!
     await popup.close()
@@ -126,6 +136,7 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     expect(await page.evaluate(() => (window as any).nativePasskeyRequests)).toBe(0)
     expect(application.context().pages().filter(page => page.url().endsWith('/unlock.html'))).toHaveLength(0)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await choose('Bitwarden')
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/unlock.html'))).toBe(true)
     popup = application.context().pages().find(page => page.url().endsWith('/unlock.html'))!
     await popup.getByRole('button', { name: 'Unlock fixture' }).click()
@@ -134,10 +145,12 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page.locator('#status')).toHaveText('fixture-credential')
     expect(await page.evaluate(() => navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array([1]) } }))).toMatchObject({ id: 'fixture-credential' })
-    expect(await page.evaluate(async () => {
+    let failed = page.evaluate(async () => {
       try { await (navigator.credentials as any).get({ failOpen: true }); return 'resolved' }
       catch (error) { return { name: (error as DOMException).name, message: (error as DOMException).message } }
-    })).toEqual({ name: 'NotAllowedError', message: 'Bitwarden could not open its unlock window. Open the extension and try again.' })
+    })
+    await choose('Bitwarden')
+    expect(await failed).toEqual({ name: 'NotAllowedError', message: 'Bitwarden could not open its unlock window. Open the extension and try again.' })
     await page.getByRole('link', { name: 'Use normal sign-in' }).click()
     await expect(page.getByRole('heading')).toHaveText('Normal sign-in')
   } finally {

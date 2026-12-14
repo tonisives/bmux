@@ -2,6 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import http from 'node:http'
 import { closeTestApplication } from './electron-fixture'
 import { installBitwardenExtension } from '../src/main/bitwarden-extension'
 
@@ -98,6 +99,74 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
     }
   } finally {
     await test.step('Close the disposable extension browser', () => closeTestApplication(application))
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${release} offers itself or a security key for a passkey`, async ({}, testInfo) => {
+  let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-passkey-choice-'))
+  await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
+  let server = http.createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html')
+    response.end(`<!doctype html><h1>Passkey sign-in</h1><button id="any">Any passkey</button><button id="usb">USB key only</button><p id="status"></p><script>
+      let ask = async transports => {
+        let status = document.querySelector('#status'); status.textContent = 'Waiting'
+        try { status.textContent = await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), allowCredentials: [{ type: 'public-key', id: new Uint8Array(16), transports }] } }) }
+        catch (error) { status.textContent = error.name }
+      }
+      document.querySelector('#any').onclick = () => ask(['internal', 'hybrid'])
+      document.querySelector('#usb').onclick = () => ask(['usb'])
+    </script>`)
+  })
+  await new Promise<void>(resolve => server.listen(0, 'localhost', resolve))
+  let host = `localhost:${(server.address() as { port: number }).port}`, url = `http://${host}/`
+  let installed = process.env.BMUX_TEST_INSTALLED === '1'
+  let application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  try {
+    await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
+    await chrome.evaluate(path => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path } }), packagePath)
+    // Stand in for the browser's security key request before Bitwarden's page
+    // script captures it.
+    await application.context().addInitScript(() => {
+      if (!location.hostname.endsWith('localhost')) return
+      let native = async () => 'browser security key' as unknown as Credential
+      navigator.credentials.get = native
+      ;(window as any).hooked = () => navigator.credentials.get !== native
+    })
+    await chrome.getByRole('button', { name: 'Address', exact: true }).click()
+    let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
+    await address.fill(url); await address.press('Enter')
+    await expect.poll(() => application.context().pages().some(page => page.url() === url)).toBe(true)
+    let page = application.context().pages().find(page => page.url() === url)!
+    await expect.poll(() => page.evaluate(() => (window as any).hooked?.()), { timeout: 20000 }).toBe(true)
+    let prompt = chrome.getByRole('alertdialog', { name: `Sign in to ${host} with a passkey`, exact: true })
+    let status = page.locator('#status')
+    let choose = async (label: string) => {
+      await page.locator('#any').click()
+      await expect(prompt).toBeVisible()
+      await expect(prompt).toContainText('Bitwarden is signed out.')
+      if (label === 'Security key') await prompt.screenshot({ path: testInfo.outputPath('passkey-choice.png') })
+      await prompt.getByRole('button', { name: label }).click()
+      await expect(prompt).toHaveCount(0)
+    }
+    await choose('Security key')
+    await expect(status).toHaveText('browser security key')
+    await choose('Cancel')
+    await expect(status).toHaveText('NotAllowedError')
+    await page.locator('#usb').click()
+    await expect(status).toHaveText('browser security key')
+    await expect(prompt).toHaveCount(0)
+    expect(application.context().pages().filter(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toHaveLength(0)
+    await choose('Bitwarden')
+    await expect(status).toHaveText('NotAllowedError')
+    await expect.poll(() => application.context().pages().some(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toBe(true)
+    let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))!
+    await expect(popup.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
+  } finally {
+    await closeTestApplication(application)
+    await new Promise<void>(resolve => server.close(() => resolve()))
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

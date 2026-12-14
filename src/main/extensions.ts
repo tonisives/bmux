@@ -1,9 +1,9 @@
 import { BrowserWindow } from 'electron'
 import type { BaseWindow, Extension, Session, WebContents } from 'electron'
-import type { ChromeExtensionOptions } from 'electron-chrome-extensions'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createExtensionCompatibility } from './extension-compatibility'
+import type { ExtensionHostOptions } from './extension-compatibility'
 import { findExtension } from './extension-lookup'
 import { extensionDetails } from '../shared/extension-details'
 import { prepareBitwardenPackage } from './bitwarden-extension'
@@ -12,7 +12,7 @@ type Entry = { profile: string; path: string; id?: string; name?: string; versio
 type Manifest = { action?: { default_popup?: string }; browser_action?: { default_popup?: string }; options_ui?: { page?: string }; options_page?: string }
 type ActiveTab = { contents: WebContents; parent: BaseWindow }
 
-export let createExtensions = (directory: string, options: (profile: string) => Omit<ChromeExtensionOptions, 'license' | 'session'>) => {
+export let createExtensions = (directory: string, options: (profile: string) => ExtensionHostOptions) => {
   let file = path.join(directory, 'extensions.json')
   let entries: Entry[] = []
   let privateEntries = new Map<string, Entry[]>()

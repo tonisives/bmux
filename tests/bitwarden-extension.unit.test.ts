@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
+import { bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
 
 let source = 'before;const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})};after'
 
@@ -21,7 +21,9 @@ describe('Bitwarden inline New item compatibility', () => {
 
 let passkeySource = 'try{return yield i(n,t,e)}finally{null!=t.id&&(yield YO.focusTab(t.id)),null!=t.windowId&&(yield YO.focusWindow(t.windowId))}'
 let conditionalSource = 'const response = yield Promise.race([bitwardenResponse(internalAbortControllers[0]),browserResponse(internalAbortControllers[1]),]);'
-let passkeyFixture = (status = 1) => ({
+let signedOutSource = 'if(e===ad.LoggedOut)return;const t=yield this.isPasskeySettingEnabled();(yield this.getAuthStatus())!==ad.LoggedOut&&void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager.removeAllActiveRequests());if((yield this.authService.getAuthStatus())===ad.LoggedOut)return!1;const r=yield ze(this.domainSettingsService.blockedInteractionsUris$);const a=yield ze(this.configService.serverConfig$);return!(t===a.environment.vault)'
+let passkeyFixture = (status = 1, choice?: string) => ({
+  choose: vi.fn(async () => choice),
   request: {} as { mediation?: string }, tab: { id: 8, windowId: 0 }, unlockedStatus: 2,
   authStatus: vi.fn(async () => status), resolveTab: vi.fn(async () => ({ id: 8, windowId: 4 })), openUnlock: vi.fn(async () => undefined),
 })
@@ -33,10 +35,38 @@ describe('Bitwarden passkey startup', () => {
     expect(fixture.openUnlock).toHaveBeenCalledWith({ id: 8, windowId: 4 })
   })
 
-  it('opens the login window for a stale hook after sign-out too', async () => {
-    let fixture = passkeyFixture(0)
-    await expect(bitwardenPasskeyPreflight(fixture)).rejects.toMatchObject({ name: 'NotAllowedError' })
+  it.each([['locked', 1], ['signed out', 0]])('opens Bitwarden when it is %s and the user chooses it', async (_name, status) => {
+    let fixture = passkeyFixture(status, 'bitwarden')
+    await expect(bitwardenPasskeyPreflight({ ...fixture, request: { origin: 'https://example.com' } })).rejects.toMatchObject({ name: 'NotAllowedError' })
+    expect(fixture.choose).toHaveBeenCalledExactlyOnceWith(8, { origin: 'https://example.com', create: false, signedOut: status === 0, securityKey: true })
     expect(fixture.openUnlock).toHaveBeenCalledOnce()
+  })
+
+  it.each([['locked', 1], ['signed out', 0]])('sends the request to the browser when Bitwarden is %s and the user chooses a security key', async (_name, status) => {
+    let fixture = passkeyFixture(status, 'security-key')
+    await expect(bitwardenPasskeyPreflight(fixture)).rejects.toMatchObject({ fallbackRequested: true })
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
+  })
+
+  it('rejects the request when the user cancels the choice', async () => {
+    let fixture = passkeyFixture(1, 'cancel')
+    await expect(bitwardenPasskeyPreflight(fixture)).rejects.toMatchObject({ name: 'NotAllowedError', message: 'The passkey request was cancelled.' })
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a signed-out request to the browser when no one can answer', async () => {
+    let fixture = passkeyFixture(0)
+    await expect(bitwardenPasskeyPreflight(fixture)).rejects.toMatchObject({ fallbackRequested: true })
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
+  })
+
+  it('does not ask while the vault is unlocked or for background autofill', async () => {
+    let unlocked = passkeyFixture(2), background = passkeyFixture(0)
+    background.request.mediation = 'conditional'
+    await bitwardenPasskeyPreflight(unlocked)
+    await expect(bitwardenPasskeyPreflight(background)).rejects.toMatchObject({ name: 'NotAllowedError' })
+    expect(unlocked.choose).not.toHaveBeenCalled()
+    expect(background.choose).not.toHaveBeenCalled()
   })
 
   it('keeps background conditional autofill from opening the unlock window', async () => {
@@ -46,11 +76,11 @@ describe('Bitwarden passkey startup', () => {
     expect(fixture.openUnlock).not.toHaveBeenCalled()
   })
 
-  it('leaves security-key-only sign-in to Bitwarden\'s browser fallback while locked', async () => {
-    let fixture = passkeyFixture()
+  it.each([0, 1])('sends security-key-only sign-in to the browser without asking in status %i', async status => {
+    let fixture = passkeyFixture(status)
     let request = { allowedCredentials: [{ transports: ['usb', 'nfc'] }, { transports: ['hybrid'] }] }
-    await expect(bitwardenPasskeyPreflight({ ...fixture, request })).resolves.toEqual({ id: 8, windowId: 0 })
-    expect(fixture.authStatus).not.toHaveBeenCalled()
+    await expect(bitwardenPasskeyPreflight({ ...fixture, request })).rejects.toMatchObject({ fallbackRequested: true })
+    expect(fixture.choose).not.toHaveBeenCalled()
     expect(fixture.openUnlock).not.toHaveBeenCalled()
   })
 
@@ -100,7 +130,7 @@ describe('Bitwarden passkey startup', () => {
       for (let location of [managed, unpacked]) {
         await fs.mkdir(location, { recursive: true })
         await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ name: '__MSG_extName__', version: '2026.6.1' }))
-        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */${source};${passkeySource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
+        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
         await fs.mkdir(path.join(location, 'popup'))
         await fs.writeFile(path.join(location, 'popup', 'main.js'), '/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */')
         await fs.appendFile(path.join(location, 'background.js'), ';this.backgroundSyncService.register(()=>this.fullSync());function*(e=!1){const t=yield this.syncService.getLastSync();let i=21600001;null!=t&&(i=(new Date).getTime()-t.getTime()),(e||i>=216e5)&&(yield this.syncService.fullSync(e))} /* bmux-confirm-passkey-save */')
@@ -110,6 +140,7 @@ describe('Bitwarden passkey startup', () => {
       }
       let upgraded = await fs.readFile(path.join(managed, 'background.js'), 'utf8')
       expect(upgraded).toContain('bmux-passkey-unlock-preflight')
+      expect(upgraded).toContain('bmux-signed-out-passkey-hook')
       expect(upgraded).toContain('bmux-vault-refresh')
       expect(await fs.readFile(path.join(managed, 'popup', 'main.js'), 'utf8')).toContain('bmuxRefreshVault')
       expect(await fs.readFile(path.join(managed, 'content', 'fido2-page-script.js'), 'utf8')).toContain('bmux-conditional-passkeys-no-native-probe')
@@ -158,20 +189,47 @@ describe('Bitwarden passkey startup', () => {
     expect(patchBitwardenPasskeys(older)).toBe(patched)
   })
 
-  it('sends a security-key-only request on to Bitwarden while the vault is locked', async () => {
-    let fixture = passkeyFixture()
-    let sign = vi.fn(async () => 'browser fallback')
+  it.each([
+    ['a security-key-only request', { allowedCredentials: [{ id: 'key', transports: ['usb'] }] }, 0],
+    ['the security key choice', { allowedCredentials: [{ id: 'key' }] }, 1],
+  ])('returns a browser fallback from the injected worker for %s', async (_name, request, asked) => {
+    let fixture = passkeyFixture(0, 'security-key')
+    let sign = vi.fn()
     let worker = vm.runInNewContext(`(function* (n,t,e,i) { ${patchBitwardenPasskeys(passkeySource)} })`, {
       DOMException, setTimeout, clearTimeout,
-      ad: { Unlocked: 2 }, chrome: { tabs: { get: fixture.resolveTab } },
+      ad: { Unlocked: 2 }, chrome: { tabs: { get: fixture.resolveTab }, bmux: { choosePasskey: fixture.choose } },
       aN: { openPopout: fixture.openUnlock }, oN: 'auth_unlockExtension', YO: { focusTab: vi.fn(), focusWindow: vi.fn() },
     })
-    let iterate = worker.call({ authService: { getAuthStatus: fixture.authStatus } }, { allowedCredentials: [{ id: 'key', transports: ['usb'] }] }, fixture.tab, {}, sign)
+    let iterate = worker.call({ authService: { getAuthStatus: fixture.authStatus } }, request, fixture.tab, {}, sign)
+    let step = iterate.next(), result: unknown
+    try {
+      while (!step.done) {
+        let value
+        try { value = await step.value }
+        catch (error) { step = iterate.throw(error); continue }
+        step = iterate.next(value)
+      }
+    } catch (error) { result = Object.assign({}, error) }
+    expect(result).toEqual({ fallbackRequested: true })
+    expect(fixture.choose).toHaveBeenCalledTimes(asked)
+    expect(sign).not.toHaveBeenCalled()
+    expect(fixture.openUnlock).not.toHaveBeenCalled()
+  })
+
+  it.each([[0, 'https://example.com', true], [0, 'https://vault.bitwarden.com', false], [2, 'https://vault.example', false], [2, 'https://example.com', true]])('keeps the page hook in status %i for %s: %s', async (status, origin, enabled) => {
+    let feature = `(function* (e, t) { ${signedOutSource.slice(signedOutSource.indexOf('if((yield'))}&&(yield ze(this.vaultSettingsService.enablePasskeys$)) })`
+    let patched = patchBitwardenSignedOutPasskeys(signedOutSource)
+    expect(patchBitwardenSignedOutPasskeys(patched)).toBe(patched)
+    expect(patched).toContain('const t=yield this.isPasskeySettingEnabled();void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager')
+    let hook = vm.runInNewContext(feature.replace(signedOutSource.slice(signedOutSource.indexOf('if((yield')), () => patched.slice(patched.indexOf('const bmuxSignedOut'), patched.indexOf('\n/*'))), { ad: { LoggedOut: 0 }, ze: async (value: unknown) => value })
+    let iterate = hook.call({ authService: { getAuthStatus: async () => status }, domainSettingsService: {}, configService: { serverConfig$: { environment: { vault: 'https://vault.example' } } }, vaultSettingsService: { enablePasskeys$: true } }, new URL(origin).hostname, origin)
     let step = iterate.next()
     while (!step.done) step = iterate.next(await step.value)
-    expect(step.value).toBe('browser fallback')
-    expect(sign).toHaveBeenCalledOnce()
-    expect(fixture.openUnlock).not.toHaveBeenCalled()
+    expect(step.value).toBe(enabled)
+  })
+
+  it('rejects a signed-out check that no longer matches', () => {
+    expect(() => patchBitwardenSignedOutPasskeys('changed bundle')).toThrow('signed-out passkey compatibility target was not found')
   })
 
   it('rejects an unknown pinned bundle instead of silently missing the patch', () => {

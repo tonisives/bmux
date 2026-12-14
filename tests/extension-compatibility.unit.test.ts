@@ -4,7 +4,7 @@ import { createExtensionCompatibility } from '../src/main/extension-compatibilit
 vi.mock('../src/main/hanzisize-extension', () => ({ createHanzisizeCompatibility: () => vi.fn() }))
 
 let fixture = vi.hoisted(() => ({ store: {
-  tabToWindow: new WeakMap(), windowToActiveTab: new WeakMap(),
+  tabs: new Set<unknown>(), tabToWindow: new WeakMap(), windowToActiveTab: new WeakMap(),
   windowDetailsCache: new Map(), tabDetailsCache: new Map(),
   addWindow: vi.fn(), lastFocusedWindowId: undefined as number | undefined,
 }, selectTab: vi.fn(), handle: vi.fn(), queryTabs: vi.fn() }))
@@ -62,4 +62,18 @@ test('moving the selected page while an extension popup is focused preserves act
   expect(fixture.store.lastFocusedWindowId).toBe(parent.id)
   expect(fixture.store.tabDetailsCache.get(previous.id)).toEqual({ active: false })
   expect(fixture.selectTab).not.toHaveBeenCalled()
+})
+
+test('passkey prompts reach the requesting page only from the extension itself', async () => {
+  fixture.handle.mockClear()
+  let contents = { id: 9, isDestroyed: () => false }
+  fixture.store.tabs.add(contents)
+  let choosePasskey = vi.fn(async () => 'security-key' as const)
+  createExtensionCompatibility({ extensions: { on: vi.fn() } } as unknown as Session, { choosePasskey })
+  let choose = fixture.handle.mock.calls.find(([name]) => name === 'bmux.choosePasskey')![1]
+  let event = (scriptURL: string) => ({ extension: { id: 'vault' }, sender: { scriptURL } })
+  expect(await choose(event('chrome-extension://vault/background.js'), 9, { origin: 'https://example.com', signedOut: true, securityKey: true })).toBe('security-key')
+  expect(choosePasskey).toHaveBeenCalledExactlyOnceWith(contents, { origin: 'https://example.com', create: false, signedOut: true, securityKey: true })
+  expect(choose(event('chrome-extension://vault/background.js'), 10, {})).toBeUndefined()
+  expect(() => choose(event('https://example.com/'), 9, {})).toThrow('trusted extension contexts')
 })

@@ -81,13 +81,19 @@ The unlocked vault checks for changes when you open Bitwarden and about every
 five minutes in the background. Use **Settings → Vault options → Sync vault now**
 to refresh immediately.
 
-If the vault locks while a website still has Bitwarden's passkey hook, clicking
-passkey sign-in opens Bitwarden's unlock window. The current request rejects
-with `NotAllowedError`, allowing the website to offer its normal sign-in flow.
-Unlock Bitwarden and retry passkey sign-in. Background conditional autofill does
-not open a window. Sites that accept only hardware keys, such as npm's YubiKey
-2FA, skip Bitwarden and wait for a key touch, even while the vault is locked. Startup checks and opening the unlock window each have a
-five-second bound and return an actionable error if the extension does not respond.
+When a site asks for a passkey while Bitwarden is locked or signed out, bmux asks
+whether to use **Bitwarden** or a **Security key**. Security key waits for a touch.
+Bitwarden opens its unlock or sign-in window and rejects the current request with
+`NotAllowedError`; unlock it and try again. An unlocked vault shows its own passkey
+window, which also has an option for a device or hardware key.
+
+Each proxy connection in a profile has its own Bitwarden sign-in. Sign in once on
+each connection whose sites use Bitwarden passkeys.
+
+Sites that accept only hardware keys, such as npm's YubiKey 2FA, skip the question
+and wait for a key touch. Background conditional autofill does not ask or open a
+window. Startup checks and opening the unlock window each have a five-second bound
+and return an actionable error if the extension does not respond.
 Existing bmux-managed 2026.6.1 packages receive this compatibility patch when loaded.
 
 Bitwarden's popup reconnects its memory-storage ports after a disconnect and
