@@ -211,7 +211,7 @@ for (let axis of ['horizontal', 'vertical']) test(`dragging a ${axis} split resi
     let gutter = chrome.getByRole('separator', { name: 'Resize split' })
     await expect(gutter).toBeVisible()
     let horizontal = axis === 'horizontal'
-    let dimension = horizontal ? 'width' : 'height'
+    let dimension: 'width' | 'height' = horizontal ? 'width' : 'height'
     let sizes = async () => {
       let { children } = (await views())[0]
       return urls.map(url => children.find(view => view.visible && view.url === url)?.bounds[dimension] ?? 0)
