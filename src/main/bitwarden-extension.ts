@@ -312,8 +312,9 @@ export let patchBitwardenPackage = async (directory: string, release = version) 
   }
 }
 
-let preparingPackages = new Map<string, Promise<void>>()
+let preparingPackages = new Map<string, Promise<string | undefined>>()
 
+// Returns a hash of the worker file for packages managed by bmux.
 export let prepareBitwardenPackage = async (directory: string, location: string) => {
   // Only upgrade packages managed by bmux; leave unpacked user extensions alone.
   let canonical = path.resolve(location)
@@ -322,11 +323,13 @@ export let prepareBitwardenPackage = async (directory: string, location: string)
   if (existing) return existing
   let preparation = fs.readFile(path.join(canonical, 'manifest.json'), 'utf8').then(async text => {
     let manifest = JSON.parse(text)
-    if (Object.hasOwn(releases, manifest.version) && manifest.name === '__MSG_extName__') await patchBitwardenPackage(canonical, manifest.version)
+    if (!Object.hasOwn(releases, manifest.version) || manifest.name !== '__MSG_extName__') return
+    await patchBitwardenPackage(canonical, manifest.version)
+    return createHash('sha256').update(await fs.readFile(path.join(canonical, 'background.js'))).digest('hex')
   })
   // Profiles can start together and share the same installed files.
   preparingPackages.set(canonical, preparation)
-  try { await preparation }
+  try { return await preparation }
   finally { preparingPackages.delete(canonical) }
 }
 

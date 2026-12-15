@@ -136,7 +136,9 @@ describe('Bitwarden passkey startup', () => {
         await fs.appendFile(path.join(location, 'background.js'), ';this.backgroundSyncService.register(()=>this.fullSync());function*(e=!1){const t=yield this.syncService.getLastSync();let i=21600001;null!=t&&(i=(new Date).getTime()-t.getTime()),(e||i>=216e5)&&(yield this.syncService.fullSync(e))} /* bmux-confirm-passkey-save */')
         await fs.mkdir(path.join(location, 'content'))
         await fs.writeFile(path.join(location, 'content', 'fido2-page-script.js'), conditionalSource)
-        await prepareBitwardenPackage(directory, location)
+        let worker = await prepareBitwardenPackage(directory, location)
+        if (location === managed) expect(worker).toMatch(/^[0-9a-f]{64}$/)
+        else expect(worker).toBeUndefined()
       }
       let upgraded = await fs.readFile(path.join(managed, 'background.js'), 'utf8')
       expect(upgraded).toContain('bmux-passkey-unlock-preflight')

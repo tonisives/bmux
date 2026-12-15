@@ -8,7 +8,7 @@ import { findExtension } from './extension-lookup'
 import { extensionDetails } from '../shared/extension-details'
 import { prepareBitwardenPackage } from './bitwarden-extension'
 
-type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; enabled?: boolean; error?: string }
+type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; error?: string }
 type Manifest = { action?: { default_popup?: string }; browser_action?: { default_popup?: string }; options_ui?: { page?: string }; options_page?: string }
 type ActiveTab = { contents: WebContents; parent: BaseWindow }
 
@@ -38,8 +38,8 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   let queue: Promise<unknown> = Promise.resolve()
   let ready = fs.readFile(file, 'utf8').then(text => {
     let value: unknown = JSON.parse(text)
-    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || ['id', 'name', 'version'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
-    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, enabled: item.enabled !== false }))
+    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || ['id', 'name', 'version', 'worker'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
+    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, worker: item.worker, enabled: item.enabled !== false }))
   }).catch(error => { if (error.code !== 'ENOENT') registryError = 'Could not read extensions.json; repair or remove it before changing installed extensions' })
   let serial = <T>(operation: () => Promise<T>) => {
     let next = queue.then(operation)
@@ -48,8 +48,19 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   }
   let persist = async () => {
     await fs.mkdir(directory, { recursive: true })
-    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, enabled }) => ({ profile, path, id, name, version, enabled: enabled !== false })), null, 2), { mode: 0o600 })
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, worker, enabled }) => ({ profile, path, id, name, version, worker, enabled: enabled !== false })), null, 2), { mode: 0o600 })
     await fs.rename(`${file}.tmp`, file)
+  }
+  let loadInstalled = async (session: Session, location: string, previous?: Entry) => {
+    let worker = await prepareBitwardenPackage(directory, location)
+    let extension = await session.extensions.loadExtension(location)
+    // Chromium keeps running its stored copy of a worker until the extension's
+    // version changes. Removing the extension drops that copy, not its data.
+    if (previous && previous.worker !== worker) {
+      session.extensions.removeExtension(extension.id)
+      extension = await session.extensions.loadExtension(location)
+    }
+    return { extension, worker }
   }
   let attach = (profile: string, session: Session, sourceProfile?: string) => {
     let existing = pending.get(profile)
@@ -62,14 +73,17 @@ export let createExtensions = (directory: string, options: (profile: string) => 
         if (inherited.length) { entries.push(...inherited); await persist() }
       })
       if (entries.some(entry => entry.profile === profile && entry.enabled !== false)) ensureCompatibility(profile, session)
+      let workersChanged = false
       for (let entry of entries.filter(entry => entry.profile === profile && entry.enabled !== false)) {
         try {
-          await prepareBitwardenPackage(directory, entry.path)
-          let extension = await session.extensions.loadExtension(entry.path)
-          Object.assign(entry, { id: extension.id, name: extension.name, version: extension.version })
+          let { extension, worker } = await loadInstalled(session, entry.path, entry)
+          if (entry.worker !== worker) workersChanged = true
+          Object.assign(entry, { id: extension.id, name: extension.name, version: extension.version, worker })
         }
         catch (error) { entry.error = error instanceof Error ? error.message : 'Extension could not be loaded' }
       }
+      // Queued changes can be waiting for this attach, so do not wait for them.
+      if (workersChanged) void serial(persist).catch(() => undefined)
     })
     pending.set(profile, loading)
     return loading
@@ -184,9 +198,8 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       let extension = session.extensions.getExtension(previous.id)
       if (extension) return describe(extension)
     }
-    await prepareBitwardenPackage(directory, canonical)
-    let extension = await session.extensions.loadExtension(canonical)
-    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, enabled: true }
+    let { extension, worker } = await loadInstalled(session, canonical, previous)
+    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, worker, enabled: true }
     let before = entries.slice()
     entries = entries.filter(item => item !== previous)
     entries.push(entry)
@@ -214,10 +227,9 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let loaded = entry.id ? session.extensions.getExtension(entry.id) : undefined
     if (loaded) return describe(loaded)
     ensureCompatibility(profile, session)
-    await prepareBitwardenPackage(directory, entry.path)
-    let extension = await session.extensions.loadExtension(entry.path)
+    let { extension, worker } = await loadInstalled(session, entry.path, entry)
     let before = { ...entry }
-    Object.assign(entry, { enabled: true, id: extension.id, name: extension.name, version: extension.version, error: undefined })
+    Object.assign(entry, { enabled: true, id: extension.id, name: extension.name, version: extension.version, worker, error: undefined })
     try { await persist() } catch (error) { entries[entries.indexOf(entry)] = before; unload(session, { ...entry, id: extension.id }); throw error }
     return describe(extension)
   })

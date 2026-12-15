@@ -6,9 +6,11 @@ import path from 'node:path'
 import { createExtensions } from '../src/main/extensions'
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
+let workers = new Map<string, string>()
+vi.mock('../src/main/bitwarden-extension', () => ({ prepareBitwardenPackage: async (_directory: string, location: string) => workers.get(location) }))
 vi.mock('../src/main/extension-compatibility', () => ({ createExtensionCompatibility: () => ({ track: vi.fn() }) }))
 let directories: string[] = []
-afterEach(async () => { vi.restoreAllMocks(); await Promise.all(directories.map(directory => fs.rm(directory, { recursive: true, force: true }))); directories = [] })
+afterEach(async () => { vi.restoreAllMocks(); workers.clear(); await Promise.all(directories.map(directory => fs.rm(directory, { recursive: true, force: true }))); directories = [] })
 let fixture = async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-extension-management-'))
   directories.push(directory)
@@ -102,4 +104,27 @@ it('keeps details available while disabled and reports a missing manifest', asyn
   expect((await manager.list('first')).extensions[0]).toMatchObject({ enabled: false, description: 'Localized description', manifestVersion: 3, permissions: ['storage'], hostPermissions: ['https://example.com/*'], manifestAvailable: true })
   await fs.rm(location, { recursive: true })
   expect((await manager.list('first')).extensions[0]).toMatchObject({ name: 'Fixture extension', version: '1.0', manifestAvailable: false })
+})
+
+it('reloads an extension once after bmux changes its worker', async () => {
+  let { directory, location } = await fixture()
+  let start = async () => {
+    let browser = session(), manager = createExtensions(directory, () => ({}))
+    await manager.attach('first', browser)
+    return { browser, manager }
+  }
+  let stored = async () => JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8'))[0].worker
+  workers.set(location, 'old')
+  let { browser, manager } = await start()
+  await manager.load('first', location)
+  expect(browser.extensions.removeExtension).not.toHaveBeenCalled()
+  expect(await stored()).toBe('old')
+  workers.set(location, 'new')
+  browser = (await start()).browser
+  expect(browser.extensions.removeExtension).toHaveBeenCalledTimes(1)
+  expect(browser.extensions.loadExtension).toHaveBeenCalledTimes(2)
+  expect(browser.extensions.getAllExtensions()).toHaveLength(1)
+  await expect.poll(stored).toBe('new')
+  browser = (await start()).browser
+  expect(browser.extensions.removeExtension).not.toHaveBeenCalled()
 })
