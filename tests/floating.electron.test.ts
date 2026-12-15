@@ -199,6 +199,49 @@ test('floating frame border stays visible around square composited pages after r
   await rpc('kill-pane', { pane: floating.id, confirm: true })
 })
 
+for (let axis of ['horizontal', 'vertical']) test(`dragging a ${axis} split resizes both live pages before release`, async () => {
+  let client = (await state()).model.clients[0]
+  let urls = [`${url}/first-${axis}`, `${url}/second-${axis}`]
+  let tiled = await rpc('new-window', { session: client.sessionId, client: client.id, url: urls[0] })
+  try {
+    let first = tiled.panes[0], second = await rpc('split-window', { pane: first.id, axis, url: urls[1] })
+    await rpc('activate-client', { client: client.id })
+    await rpc('select-pane', { client: client.id, pane: first.id })
+    for (let pane of [first, second]) await rpc('wait', { tab: pane.id, selector: '#counter' })
+    let gutter = chrome.getByRole('separator', { name: 'Resize split' })
+    await expect(gutter).toBeVisible()
+    let horizontal = axis === 'horizontal'
+    let dimension = horizontal ? 'width' : 'height'
+    let sizes = async () => {
+      let { children } = (await views())[0]
+      return urls.map(url => children.find(view => view.visible && view.url === url)?.bounds[dimension] ?? 0)
+    }
+    await expect.poll(async () => Math.min(...(await sizes()))).toBeGreaterThan(100)
+    let [a, b] = await sizes()
+    let bounds = (await views())[0].bounds, handle = (await gutter.boundingBox())!
+    let x = bounds.x + Math.floor(handle.x + handle.width / 2), y = bounds.y + Math.floor(handle.y + handle.height / 2)
+    let target = { x: x + (horizontal ? 80 : 0), y: y + (horizontal ? 0 : 80) }
+    let resized = async () => {
+      let [first, second] = await sizes()
+      return Math.abs(first - a - 80) <= 1 && Math.abs(second - b + 80) <= 1
+    }
+    let layout = async () => (await rpc('list-windows', { session: client.sessionId })).find((item: any) => item.id === tiled.id).layout
+    await nativeMouse([{ type: 5, x, y }, { type: 1, x, y }, { type: 6, ...target }])
+    try {
+      await expect.poll(resized).toBe(true)
+      await rpc('rename-window', { window: tiled.id, name: 'during-drag' })
+      await expect(chrome.locator(`[data-window-id="${tiled.id}"]`)).toHaveAttribute('title', 'during-drag')
+      expect((await layout()).ratio).toBe(.5)
+      expect(await resized()).toBe(true)
+    } finally { await nativeMouse([{ type: 2, ...target }]) }
+    await expect.poll(async () => (await layout()).ratio).toBeGreaterThan(.5)
+    await expect.poll(resized).toBe(true)
+  } finally {
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: tiled.id, confirm: true })
+  }
+})
+
 test('floating panes preserve live pages, stack, drag, resize, dock and restore', async ({}, info) => {
   test.setTimeout(180_000)
   let initial = await state(), client = initial.model.clients[0], window = initial.model.sessions[0].windows[0], tiled = window.panes[0]
