@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEVICE_PRESETS, deviceUserAgent, deviceUserAgentMetadata, deviceViewport, fittedDeviceBounds, parseDevicePersona } from '../src/main/device-persona'
+import { desktopUserAgent } from '../src/shared/device-persona'
 
 let persona = (overrides: Record<string, unknown> = {}) => parseDevicePersona({ preset: 'iphone-15-pro', orientation: 'portrait', locale: 'en-US', timezone: 'America/New_York', ...overrides })
 
@@ -16,6 +17,12 @@ describe('device personas', () => {
   it('uses the maintained Safari 27 frozen iOS token', () => {
     expect(deviceUserAgent(persona())).toBe('Mozilla/5.0 (iPhone; CPU iPhone OS 18_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1')
     expect(deviceUserAgentMetadata(persona())).toBeUndefined()
+  })
+
+  it('removes the app and Electron tokens from the desktop user agent', () => {
+    let chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.78 Safari/537.36'
+    expect(desktopUserAgent(chrome.replace('Chrome/', 'bmux/0.1.18 Chrome/').replace(' Safari/', ' Electron/44.3.0 Safari/'))).toBe(chrome)
+    expect(desktopUserAgent(chrome)).toBe(chrome)
   })
 
   it('canonicalizes identity fields and validates custom bounds', () => {
