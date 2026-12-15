@@ -176,41 +176,34 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} runs a
   // Only packages inside the data directory's real path are managed by bmux.
   let directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-worker-update-')))
   await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
+  // The worker reports itself. Opening any Bitwarden page would make Chromium
+  // check for a new worker and hide a stale one.
+  let reports: string[] = []
+  let server = http.createServer((request, response) => { reports.push(request.url!); response.end() })
+  await new Promise<void>(resolve => server.listen(0, 'localhost', resolve))
+  let report = `http://localhost:${(server.address() as { port: number }).port}`
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
   let application: Awaited<ReturnType<typeof electron.launch>> | undefined
   let start = async () => {
     application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
-    let pages = () => application!.context().pages()
-    await expect.poll(() => pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
-    let chrome = pages().find(page => page.url().endsWith('/renderer/index.html'))!
-    let rpc = (method: string, args: Record<string, unknown>) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args: { profile: 'profile_default', ...args } }), { method, args })
-    let popup = async () => {
-      await rpc('extension.open', { id: 'Bitwarden' })
-      await expect.poll(() => pages().some(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toBe(true)
-      let page = pages().find(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))!
-      await expect(page.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
-      return page
-    }
-    return { rpc, popup }
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    return application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   }
   try {
     let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
     let background = path.join(packagePath, 'background.js'), source = await fs.readFile(background, 'utf8')
-    let revision = (value: string) => fs.writeFile(background, `${source}\n;chrome.storage.local.set({ bmuxTestWorker: '${value}' });`)
-    await revision('first')
-    let browser = await start()
-    await browser.rpc('extension.load', { path: packagePath })
-    let popup = await browser.popup()
-    await expect.poll(() => popup.evaluate(() => (window as any).chrome.storage.local.get('bmuxTestWorker'))).toEqual({ bmuxTestWorker: 'first' })
-    await popup.evaluate(() => (window as any).chrome.storage.local.set({ bmuxTestSignIn: 'kept' }))
+    await fs.writeFile(background, `${source}\n;chrome.storage.local.set({ bmuxTestSignIn: 'kept' }).then(() => fetch('${report}/first'));`)
+    let chrome = await start()
+    await chrome.evaluate(path => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path } }), packagePath)
+    await expect.poll(() => reports, { timeout: 20000 }).toContain('/first')
     await closeTestApplication(application)
     application = undefined
-    await revision('second')
-    browser = await start()
-    popup = await browser.popup()
-    await expect.poll(() => popup.evaluate(() => (window as any).chrome.storage.local.get(['bmuxTestWorker', 'bmuxTestSignIn'])), { timeout: 20000 }).toEqual({ bmuxTestWorker: 'second', bmuxTestSignIn: 'kept' })
+    await fs.writeFile(background, `${source}\n;chrome.storage.local.get('bmuxTestSignIn').then(values => fetch('${report}/second/' + values.bmuxTestSignIn));`)
+    await start()
+    await expect.poll(() => reports, { timeout: 20000 }).toContain('/second/kept')
   } finally {
     await closeTestApplication(application)
+    await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() })
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
