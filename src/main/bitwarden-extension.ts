@@ -276,6 +276,22 @@ export let patchBitwardenSuggestions = (source: string, release = version) => {
   return source + `\n/* ${marker} */`
 }
 
+// Bitwarden turns on its field icon when Chrome reports a new installation.
+// Electron never does, so treat a missing setting as on. A saved choice stays.
+export let patchBitwardenFieldIcon = (source: string) => {
+  let marker = 'bmux-field-icon-default'
+  if (source.includes(marker)) return source
+  let defaults = [
+    /("inlineMenuVisibility",\{deserializer:e=>null!=e\?e:)[\w$]+(?=\})/,
+    /(this\.inlineMenuVisibilityState\.state\$\.pipe\([\w$.(),]*e=>null!=e\?e:)[\w$]+(?=\))/,
+  ]
+  for (let value of defaults) {
+    if (!value.test(source)) throw new Error('Bitwarden field icon compatibility target was not found')
+    source = source.replace(value, (_match, before: string) => `${before}2`)
+  }
+  return source + `\n/* ${marker} */`
+}
+
 export let patchBitwardenPackage = async (directory: string, release = version) => {
   let fido = path.join(directory, 'content', 'fido2-page-script.js')
   let fidoSource = await fs.readFile(fido, 'utf8')
@@ -290,10 +306,11 @@ export let patchBitwardenPackage = async (directory: string, release = version) 
   patched = patchBitwardenSuggestions(patched, release)
   patched = patchBitwardenVaultSync(patched, release)
   patched = patchBitwardenPasskeySave(patched)
+  patched = patchBitwardenFieldIcon(patched)
   if (patched !== source) await fs.writeFile(background, patched)
   let popup = path.join(directory, 'popup', 'main.js')
   let popupSource = await fs.readFile(popup, 'utf8')
-  let popupPatched = filterPasskeyItems(patchBitwardenMemoryPort(popupSource, release))
+  let popupPatched = patchBitwardenFieldIcon(filterPasskeyItems(patchBitwardenMemoryPort(popupSource, release)))
   if (!popupPatched.includes(vaultSyncPatch)) {
     popupPatched += `\n/* ${vaultSyncPatch} */\nif(!new URL(location.href).searchParams.has("uilocation"))void chrome.runtime.sendMessage({command:${JSON.stringify(vaultSyncCommand)}}).catch(()=>{});\n`
   }
