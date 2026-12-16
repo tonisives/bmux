@@ -145,23 +145,29 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
     let status = page.locator('#status')
     let focusedUrl = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
     let choose = async (label: string) => {
-      await expect.poll(focusedUrl).toBe(url)
-      await page.locator('#any').click()
-      await expect(prompt).toBeVisible()
-      await expect(prompt).toContainText('Bitwarden is signed out.')
-      // The dialog can render before Electron raises and focuses the chrome view.
-      await expect.poll(focusedUrl).toBe(chrome.url())
-      if (label === 'Security key') await prompt.screenshot({ path: testInfo.outputPath('passkey-choice.png') })
-      await prompt.getByRole('button', { name: label }).click()
-      await expect(prompt).toHaveCount(0)
+      await test.step(`Ask for a passkey before choosing ${label}`, async () => {
+        await expect.poll(focusedUrl).toBe(url)
+        await page.locator('#any').click()
+        await expect(prompt).toBeVisible()
+        await expect(prompt).toContainText('Bitwarden is signed out.')
+        // The dialog can render before Electron raises and focuses the chrome view.
+        await expect.poll(focusedUrl).toBe(chrome.url())
+      })
+      if (label === 'Security key') await test.step('Capture the dialog', () => prompt.screenshot({ path: testInfo.outputPath('passkey-choice.png') }))
+      await test.step(`Choose ${label}`, async () => {
+        await prompt.getByRole('button', { name: label }).click()
+        await expect(prompt).toHaveCount(0)
+      })
     }
     await choose('Security key')
-    await expect(status).toHaveText('browser security key')
+    await test.step('The browser answers', () => expect(status).toHaveText('browser security key'))
     await choose('Cancel')
-    await expect(status).toHaveText('NotAllowedError')
-    await page.locator('#usb').click()
-    await expect(status).toHaveText('browser security key')
-    await expect(prompt).toHaveCount(0)
+    await test.step('The page sees the cancellation', () => expect(status).toHaveText('NotAllowedError'))
+    await test.step('A USB-only request skips the dialog', async () => {
+      await page.locator('#usb').click()
+      await expect(status).toHaveText('browser security key')
+      await expect(prompt).toHaveCount(0)
+    })
     expect(application.context().pages().filter(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toHaveLength(0)
     await choose('Bitwarden')
     // Opening the sign-in window has its own five-second limit.
@@ -171,8 +177,8 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
     // This profile never signed in. Bitwarden's welcome page must not block it.
     await expect(popup.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
   } finally {
-    await closeTestApplication(application)
-    await new Promise<void>(resolve => server.close(() => resolve()))
+    await test.step('Close the browser', () => closeTestApplication(application))
+    await test.step('Close the fixture server', () => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() }))
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
