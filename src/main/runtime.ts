@@ -1366,7 +1366,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined; pendingFollowUp = undefined
     return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE)
   }
-  let repeatFind = (action: string) => action === 'find-next' || action === 'find-previous'
+  let isFindRepeat = (action: string) => action === 'find-next' || action === 'find-previous'
   let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>, key?: string) => {
     let client = model.clients.find(client => client.id === focusedClientId)
     if (!client || automatedContents.has(webContents.getFocusedWebContents()?.id ?? -1)) return
@@ -1387,7 +1387,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
     if (action === 'find' && key === '/') { control('vim-find'); return }
-    if (repeatFind(action) && tab) {
+    if (isFindRepeat(action) && tab) {
       let result = findResults[tab]
       if (result?.clientId === client.id) invoke({ method: 'find', args: { tab, text: result.text, next: true, forward: action === 'find-next' } })
       return
@@ -1479,7 +1479,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = client ? clients.get(client.id) : undefined
     let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
     let live = pane?.id ? tabs.get(pane.id) : undefined
-    if (repeatFind(shortcutAction(binding)) && (!pane || findResults[pane.id]?.clientId !== client?.id)) return false
+    if (isFindRepeat(shortcutAction(binding)) && (!pane || findResults[pane.id]?.clientId !== client?.id)) return false
     let inputLocked = live?.inputLock?.contents === contents
     let paneFocused = !!owner?.window.isFocused() && contents.isFocused() && (live?.contents === contents || inputLocked) && live?.parent === owner.window && !overlays.has(client!.id)
     return shortcutMatchesContext(binding, paneFocused, inputLocked ? false : paneFocused ? pageTools?.editing(pane!.id!) : undefined)
@@ -1597,7 +1597,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       let entry = Object.entries(keyboard.shortcuts).find(([key]) => matchesBinding(key, input))
       if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
-      if (input.isComposing && repeatFind(shortcutAction(entry[1]))) return
+      if (input.isComposing && isFindRepeat(shortcutAction(entry[1]))) return
       // Escape must also reach websites so they can dismiss dialogs and overlays.
       if (input.key !== 'Escape' || shortcutAction(entry[1]) !== 'stop') event.preventDefault()
       dispatchBinding(entry[1], entry[0])

@@ -1129,7 +1129,8 @@ let FindPrompt = () => {
   let current = result?.text === text ? result : undefined
   let searching = !!current
   let ref = useRef<HTMLInputElement>(null)
-  useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
+  useEffect(() => { ref.current?.focus() }, [])
+  let select = () => ref.current?.select()
   useEffect(() => {
     if (!tab || loading || searching) return
     void run('find', { tab: tab.id, text })
@@ -1157,9 +1158,9 @@ let FindPrompt = () => {
     else if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
   }
-  let hint = control === 'vim-find' ? 'Enter then n / N · Esc close' : 'Enter next · Shift+Enter previous · Ctrl+Enter for n / N'
+  let hint = control === 'vim-find' ? 'Enter then n/N · Esc close' : 'Enter next · Shift+Enter previous · Ctrl+Enter for n/N'
   let summary = !text ? hint : current?.matches ? `${current.activeMatchOrdinal || 1} / ${current.matches}${current.finalUpdate ? '' : '…'}` : current?.finalUpdate ? 'No matches' : 'Searching…'
-  return <form className={css.prompt} onSubmit={submit}><label htmlFor="find">/</label><input id="find" ref={ref} aria-label="Find in page" onFocus={event => event.currentTarget.select()} value={text} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} /><span className={message ? css.error : undefined} role="status" aria-label="Find results">{message || summary}</span><button type="button" onClick={previous} disabled={!text} aria-label="Previous match">Previous</button><button type="button" onClick={next} disabled={!text} aria-label="Next match">Next</button></form>
+  return <form className={css.prompt} onSubmit={submit}><label htmlFor="find">/</label><input id="find" ref={ref} aria-label="Find in page" onFocus={select} value={text} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} /><span className={message ? css.error : undefined} role="status" aria-label="Find results">{message || summary}</span><button type="button" onClick={previous} disabled={!text} aria-label="Previous match">Previous</button><button type="button" onClick={next} disabled={!text} aria-label="Next match">Next</button></form>
 }
 
 let ManagementPrompt = ({ mode, message }: { mode: ManagementControl; message: string }) => {
