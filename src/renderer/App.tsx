@@ -1361,23 +1361,38 @@ let LocalPaneAddress = ({ paneId }: { paneId?: string }) => {
 let Branch = ({ node }: { node: Layout }) => {
   let { state, run } = useUI()
   let ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { if (node.kind === 'split') ref.current?.style.setProperty('--ratio', String(node.ratio)) }, [node])
+  let split = node.kind === 'split' ? node : null
+  // Publishing new pane bounds also returns a fresh copy of the saved layout.
+  useLayoutEffect(() => { if (split) ref.current?.style.setProperty('--ratio', String(split.ratio)) }, [split?.id, split?.ratio])
   let startDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (selection(state).session?.remote || node.kind !== 'split' || !ref.current) return
+    let { client, session } = selection(state)
+    let branch = ref.current
+    if (event.button !== 0 || !event.isPrimary || session?.remote || !client || !split || !branch) return
     event.preventDefault()
-    let { client } = selection(state)
-    let bounds = ref.current.getBoundingClientRect(), ratio = node.ratio, gutter = event.currentTarget
-    gutter.setPointerCapture(event.pointerId)
-    void run('client.overlay', { client: client!.id, visible: true })
-    let move = (event: globalThis.PointerEvent) => { ratio = Math.max(.1, Math.min(.9, node.axis === 'horizontal' ? (event.clientX - bounds.x) / bounds.width : (event.clientY - bounds.y) / bounds.height)); ref.current?.style.setProperty('--ratio', String(ratio)) }
-    let end = () => {
-      gutter.removeEventListener('pointermove', move); gutter.removeEventListener('pointerup', end); gutter.removeEventListener('pointercancel', end)
-      void run('resize-pane', { window: client!.windowId, split: node.id, ratio }).then(() => run('client.overlay', { client: client!.id, visible: false }))
+    let gutter = event.currentTarget, pointer = event.pointerId
+    let horizontal = split.axis === 'horizontal'
+    let start = horizontal ? event.clientX : event.clientY
+    let size = horizontal ? branch.clientWidth - gutter.offsetWidth : branch.clientHeight - gutter.offsetHeight
+    if (size <= 0) return
+    let ratio = split.ratio
+    let move = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointer) return
+      let delta = (horizontal ? event.clientX : event.clientY) - start
+      ratio = Math.max(.1, Math.min(.9, split.ratio + delta / size))
+      branch.style.setProperty('--ratio', String(ratio))
     }
-    gutter.addEventListener('pointermove', move); gutter.addEventListener('pointerup', end); gutter.addEventListener('pointercancel', end)
+    let end = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointer) return
+      gutter.removeEventListener('pointermove', move)
+      gutter.removeEventListener('lostpointercapture', end)
+      if (ratio !== split.ratio) void run('resize-pane', { window: client.windowId, split: split.id, ratio })
+    }
+    gutter.setPointerCapture(pointer)
+    gutter.addEventListener('pointermove', move)
+    gutter.addEventListener('lostpointercapture', end)
   }
   if (node.kind === 'pane') return <BrowserPane paneId={node.paneId} />
-  return <div ref={ref} className={css.branch} data-axis={node.axis}><div className={css.first}><Branch node={node.first} /></div><div className={css.gutter} role="separator" aria-disabled={!!selection(state).session?.remote} aria-label="Resize split" onPointerDown={startDrag} /><div className={css.second}><Branch node={node.second} /></div></div>
+  return <div ref={ref} className={css.branch} data-axis={node.axis}><div className={css.first}><Branch node={node.first} /></div><div key={node.id} className={css.gutter} role="separator" aria-disabled={!!selection(state).session?.remote} aria-label="Resize split" onPointerDown={startDrag} /><div className={css.second}><Branch node={node.second} /></div></div>
 }
 let FloatingPreview = ({ paneId }: { paneId: string }) => {
   let { state } = useUI()
@@ -1393,6 +1408,19 @@ let FloatingPreview = ({ paneId }: { paneId: string }) => {
   }, [placement, client?.width, client?.height])
   return <div ref={ref} className={css.floatingPreview} aria-hidden="true"><div>{tab?.url}</div>{tab && state.snapshots[tab.id] && <img src={state.snapshots[tab.id].image} alt="" />}</div>
 }
+let publishPaneBounds = () => bridge.bounds([...document.querySelectorAll<HTMLElement>('[data-browser-content]')].map(element => {
+  let rect = element.getBoundingClientRect(), pane = element.closest('[data-pane-content]')!.getBoundingClientRect()
+  let remote = element.hasAttribute('data-remote-viewport')
+  let scroll = remote ? viewportPanScroll(element) : { x: 0, y: 0 }
+  return {
+    paneId: element.dataset.contentPaneId!, x: rect.x, y: rect.y,
+    width: remote ? element.clientWidth : rect.width, height: remote ? element.clientHeight : rect.height,
+    scrollX: scroll.x, scrollY: scroll.y,
+    paneBounds: { x: pane.x, y: pane.y, width: pane.width, height: pane.height },
+  }
+}))
+// A split can resize several panes in one frame. Send their bounds together once.
+let paneResizeObserver = new ResizeObserver(publishPaneBounds)
 let BrowserPane = ({ paneId }: { paneId: string }) => {
   let { state, run, control } = useUI()
   let { client, window: selectedWindow } = selection(state)
@@ -1406,15 +1434,18 @@ let BrowserPane = ({ paneId }: { paneId: string }) => {
   useViewportPan(ref, paneId, !!remoteSize, state.viewportPanModes?.includes(paneId), client?.id)
   let frame = pane.device ? frameGeometry(pane.device, deviceSize) : null
   useLayoutEffect(() => {
-    let publish = () => bridge.bounds([...document.querySelectorAll<HTMLElement>('[data-browser-content]')].map(element => { let rect = element.getBoundingClientRect(), pane = element.closest('[data-pane-content]')!.getBoundingClientRect(), remote = element.hasAttribute('data-remote-viewport'); return { paneId: element.dataset.contentPaneId!, x: rect.x, y: rect.y, width: remote ? element.clientWidth : rect.width, height: remote ? element.clientHeight : rect.height, scrollX: remote ? viewportPanScroll(element).x : 0, scrollY: remote ? viewportPanScroll(element).y : 0, paneBounds: { x: pane.x, y: pane.y, width: pane.width, height: pane.height } } }))
-    let observer = new ResizeObserver(publish)
-    if (ref.current) observer.observe(ref.current)
-    let screen = ref.current?.querySelector<HTMLElement>('[data-browser-content]')
-    if (screen && screen !== ref.current) observer.observe(screen)
-    if (ref.current) ref.current.addEventListener('scroll', publish)
     let element = ref.current
-    publish()
-    return () => { observer.disconnect(); element?.removeEventListener('scroll', publish) }
+    if (!element) return
+    let screen = element.querySelector<HTMLElement>('[data-browser-content]')
+    paneResizeObserver.observe(element)
+    if (screen) paneResizeObserver.observe(screen)
+    element.addEventListener('scroll', publishPaneBounds)
+    publishPaneBounds()
+    return () => {
+      paneResizeObserver.unobserve(element)
+      if (screen) paneResizeObserver.unobserve(screen)
+      element.removeEventListener('scroll', publishPaneBounds)
+    }
   }, [tab.id, client!.windowId, state.statusBar, pane.device, remoteSize?.width, remoteSize?.height])
   useLayoutEffect(() => {
     if (!pane.device || !ref.current) return
@@ -1562,7 +1593,7 @@ let Panel = ({ type, hidden = false, inactive = false, closeToParent = false }: 
   return <PanelBackContext.Provider value={setDetailBack}>{content}</PanelBackContext.Provider>
 }
 let AgentInformation = () => {
-  let { agentDetails, setAgentDetails, state, run, show } = useUI()
+  let { agentDetails, setAgentDetails, state, run, show, dismiss } = useUI()
   let panes = state.model.sessions.filter(session => !('sessionId' in agentDetails) || session.id === agentDetails.sessionId).flatMap(session => session.windows.filter(window => !('windowId' in agentDetails) || window.id === agentDetails.windowId).flatMap(window => window.panes))
   let actors = 'paneId' in agentDetails ? panes.filter(pane => pane.id === agentDetails.paneId).flatMap(pane => lastPaneAgent(pane, state.activeAgents) ?? []) : 'actors' in agentDetails ? agentDetails.actors : paneAgents(panes, state.activeAgents)
   let [busy, setBusy] = useState<string | null>(null)
@@ -1576,8 +1607,12 @@ let AgentInformation = () => {
     try { await run('agent.cursor.set', { pane: actor.paneId, agentId: actor.agentId, hidden: !state.hiddenAgentCursors?.includes(actor.paneId) }) } finally { setBusy(null) }
   }
   let toggleLock = async (actor: AutomationActor) => {
+    let enabled = !state.agentLockOverrides?.[actor.paneId]
     setBusy(actor.paneId)
-    try { await run('agent.input-lock.override', { pane: actor.paneId, enabled: !state.agentLockOverrides?.[actor.paneId] }) } finally { setBusy(null) }
+    try {
+      let result = await run('agent.input-lock.override', { pane: actor.paneId, enabled })
+      if (enabled && result) dismiss()
+    } finally { setBusy(null) }
   }
   let settings = () => show('anti-bot-settings')
   return <div className={css.agentInformation}>{!actors.length && <p>No agent interaction in this pane.</p>}{actors.map(actor => {

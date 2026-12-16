@@ -224,6 +224,12 @@ test('unified extensions controls and virtual mouse clicks respect profile prote
     await expect(dock.getByRole('tab', { name: 'Agent control', exact: true })).toBeVisible()
     await dock.getByRole('tab', { name: 'Agent control', exact: true }).click()
     await expect(dock.getByRole('status')).toHaveText('Agent controlling · input locked')
+    await dock.getByRole('button', { name: 'Allow page input (5 min)', exact: true }).click()
+    await expect(dock.getByRole('tab', { name: 'Agent control', exact: true })).toHaveAttribute('aria-selected', 'false')
+    await expect.poll(async () => (await chrome.evaluate(() => (window as any).bmux.state())).lockedAgentPanes).not.toContain(pane)
+    await dock.getByRole('tab', { name: 'Agent control', exact: true }).click()
+    await dock.getByRole('button', { name: 'Restore agent lock', exact: true }).click()
+    await expect(dock.getByRole('status')).toHaveText('Agent controlling · input locked')
     let nativeClick = async (target = page.locator('input'), typeText = true) => {
       let point = await target.evaluate(element => { let r = element.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
       let location = await application!.evaluate(({ BaseWindow }, { url, point }) => {
@@ -252,9 +258,9 @@ test('unified extensions controls and virtual mouse clicks respect profile prote
       let expiry = (await chrome.evaluate(() => (window as any).bmux.state())).agentLockOverrides[pane]
       expect(expiry).toBeGreaterThanOrEqual(beforeOverride + 5 * 60_000)
       expect(expiry).toBeLessThanOrEqual(Date.now() + 5 * 60_000)
-      await expect(agentDialog.getByRole('button', { name: 'Restore agent lock', exact: true })).toBeVisible()
+      await expect(agentDialog).toBeHidden()
+      await expect(dock.getByRole('tab', { name: 'Agent control', exact: true })).toHaveAttribute('aria-selected', 'false')
       await chrome.screenshot({ path: 'artifacts/agent-input-lock-override.png' })
-      await agentDialog.getByRole('button', { name: 'Close', exact: true }).click()
       await expect.poll(() => application!.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(page.url())
       await nativeClick()
       await expect(page.locator('input')).toHaveValue('a')

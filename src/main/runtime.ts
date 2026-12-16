@@ -97,7 +97,7 @@ import { createControlLeases } from '../shared/remote'
 import { createRemoteCapture } from './remote-capture'
 import { assertFrameCapture, capturePageFrame, frameCaptureError } from './frame-capture'
 import { fitPluginOverlay, pluginOverlayHeight } from '../shared/plugin-overlay'
-import type { PluginOverlayBounds, PluginOverlayContent } from '../shared/plugin-overlay'
+import type { PaneOverlayAgent, PluginOverlayBounds, PluginOverlayContent } from '../shared/plugin-overlay'
 import { captureViewportScreenshot } from './viewport-screenshot'
 import { deviceUserAgent, deviceUserAgentMetadata, deviceViewport, fittedDeviceBounds, parseDevicePersona, deviceLabel } from './device-persona'
 import { dockPane, forgetPlacement, layoutPaneIds, liftPane, raisePane, rememberPlacement } from './floating'
@@ -564,7 +564,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let trackActivity = (paneId: string, agentId: string, method: string, actor?: AgentInfo) => { let { pane, session } = paneById(model, paneId); return activity.begin({ ...agentInfo(actor ?? pane), paneId, sessionId: session.id, profileId: pane.profileId, agentId }, method) }
   let agentRegistry = createAgentRegistry(model.sessions.flatMap(session => session.windows.flatMap(window => window.panes)))
   let agentFeedback = () => configuration?.agentFeedback ?? DEFAULT_AGENT_FEEDBACK
-  let virtualMouse = createVirtualMouse(undefined, undefined, paneId => resolveAgentFeedback(agentFeedback(), currentPane(paneId)?.profileId))
+  let virtualMouse = createVirtualMouse(undefined, undefined, paneId => resolveAgentFeedback(agentFeedback(), currentPane(paneId)?.profileId), () => publishOverlay())
   let agentActions = createAgentActions(undefined, undefined, agentFeedback)
   let agentUnlockTimers = new Map<string, () => void>()
   let agentInputOverrides = createAgentInputOverrides(paneId => { refreshAgentInputLock(paneId); publish() })
@@ -643,6 +643,26 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let pluginOverlayBounds = new Map<string, PluginOverlayBounds>(), pluginOverlayZoom = new Map<string, number>()
   let pluginOverlayAreas = new Map<string, Bounds>()
   let dismissedPluginOverlays = new Set<string>(), pluginOverlayRuns = new Map<string, { id: string; ended: boolean; failed: boolean }>()
+  let collapseAgentOverlay = (key: string) => {
+    let bounds = pluginOverlayBounds.get(key)
+    if (selectedOverlayTabs.get(key) === 'agent' && bounds && !bounds.collapsed) pluginOverlayBounds.set(key, { ...bounds, collapsed: true, compact: false })
+  }
+  let setAgentInputOverride = (clientId: string, pane: Pane, enabled: boolean) => {
+    let expiresAt = agentInputOverrides.set(pane, enabled)
+    if (enabled) collapseAgentOverlay(clientId + ':' + pane.id)
+    return expiresAt
+  }
+  let overlayAgent = (pane: Pane): PaneOverlayAgent | undefined => {
+    let active = activeAgents.get(pane.id)
+    let visible = virtualMouse.isVisible(pane.id)
+    if (!visible && !(active && (agentInputDue(pane.id) || Date.now() - active.lastUsed < 60_000))) return
+    let actor = active ?? pane.lastAgentInteraction ?? pane
+    return {
+      agentId: pane.agentId, name: actor.agentName || actor.agentId || 'Agent', purpose: actor.agentPurpose || '',
+      locked: agentInputLocked(pane.id), overridden: agentInputOverrides.has(pane),
+      cursor: visible ? 'visible' : virtualMouse.hiddenTabs.has(pane.id) ? 'hidden' : undefined
+    }
+  }
   let overlayForClient = (clientId: string, paneId = model.clients.find(client => client.id === clientId)?.paneId) => {
     let client = model.clients.find(client => client.id === clientId), owner = clients.get(clientId)
     if (!client || !paneId || !owner || !visiblePaneIds(client).includes(paneId)) return
@@ -650,15 +670,15 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let area = owner.bounds.find(bounds => bounds.paneId === paneId)
     if (!area || area.width < 1 || area.height < 1) return
     let pane = paneById(model, paneId).pane
-    let actor = activeAgents.get(paneId)
-    let agent = actor && (actor.pending > 0 || agentInputDue(paneId) || Date.now() - actor.lastUsed < 60_000) ? { name: actor.agentName || actor.agentId || 'Agent', purpose: actor.agentPurpose || '', locked: agentInputLocked(paneId), overridden: agentInputOverrides.has(pane) } : undefined
+    let key = clientId + ':' + paneId
+    let agent = overlayAgent(pane)
+    if (!agent) collapseAgentOverlay(key)
     let size = fixedViewport(paneId)
     let viewport = size ? { ...size, zoom: pane.zoom || 1, panning: viewportPanModes.has(paneId), recent: model.recentViewports ?? [] } : undefined
     let tabs: NonNullable<import('../shared/plugin-overlay').PluginOverlayState['tabs']> = values.map(value => ({ id: value.runId, title: value.content.decision ? 'BMUX Accounts' : value.content.title, icon: value.content.icon ?? (value.content.decision ? 'accounts' : 'plugin') }))
     if (agent) tabs.push({ id: 'agent', title: 'Agent control', icon: 'agent' })
     if (viewport) tabs.push({ id: 'viewport', title: 'Locked viewport', icon: 'viewport' })
     if (!tabs.length) return
-    let key = clientId + ':' + paneId
     let newest = values[0]?.runId
     if (newest && newestOverlayRuns.get(key) !== newest) selectedOverlayTabs.set(key, newest)
     if (newest) newestOverlayRuns.set(key, newest)
@@ -1747,6 +1767,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       catch { event.preventDefault() }
     })
     contents.on('did-navigate', (_event, url) => {
+      virtualMouse.clearVisibility(tabId)
       completeAutomatedNavigation(pane, url)
       lastCountedUrl = url
       if (!automation || !tabAutomation.has(tabId)) return
@@ -1801,7 +1822,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (tab.openerPaneId && window.panes.length === 1) void execute({ method: 'kill-window', args: { window: window.id, confirm: true } }).catch(reportError)
       else void execute({ method: 'tab.close', args: { tab: tab.id } }).catch(reportError)
     })
-    contents.on('render-process-gone', () => { invalidate() })
+    contents.on('render-process-gone', () => { virtualMouse.clearVisibility(tabId); invalidate() })
     contents.setZoomMode('isolated')
     contents.setZoomFactor(lockedViewport(tabId) ? 1 : tab.zoom || 1)
     installKeys(contents)
@@ -3172,7 +3193,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (!sourceClientId) throw new Error('Override agent locks in the bmux UI')
       let { pane } = paneById(model, required(args, 'pane'))
       if (typeof args.enabled !== 'boolean') throw new Error('enabled must be true or false')
-      return { expiresAt: agentInputOverrides.set(pane, args.enabled) ?? null }
+      return { expiresAt: setAgentInputOverride(sourceClientId, pane, args.enabled) ?? null }
     }
     if (method === 'agent.cursor.set') {
       if (!sourceClientId) throw new Error('Change agent cursor visibility in the bmux UI')
@@ -3635,7 +3656,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         pluginOverlayBounds.set(key, { x: Number(args.x), y: Number(args.y), width: args.width === current.bounds.width ? preferred.width : Number(args.width), height: args.height === current.bounds.height ? preferred.height : Number(args.height), collapsed: args.collapsed, compact: args.compact === true })
       } else if (method === 'pane.overlay.agent-override') {
         if (!current.agent || typeof args.enabled !== 'boolean') throw new Error('Agent control unavailable')
-        agentInputOverrides.set(paneById(model, paneId).pane, args.enabled)
+        setAgentInputOverride(sourceClientId, paneById(model, paneId).pane, args.enabled)
+        if (args.enabled && owner.window.isFocused() && owner.pluginOverlays.get(paneId)?.webContents.isFocused()) tabs.get(paneId)?.contents.focus()
       } else if (method === 'pane.overlay.agent-info') {
         owner.chrome.webContents.focus(); owner.chrome.webContents.send('focus-control', 'agent-info', paneId)
       } else if (method === 'pane.overlay.pan') {
@@ -4940,7 +4962,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (cachedIcon) favicons[pane.id] = cachedIcon
       if (shouldDeferStartupPane({ lazyRestore: configuration.memory.lazyRestore, headless: background && process.env.BMUX_AUTOSTART !== '1', backgroundProfile: resolve(model.profiles, pane.profileId, 'Profile').background, keepAlive: pane.keepAlive, deferBackground: process.env.BMUX_LAZY_RESTORE_BACKGROUND === '1' })) deferredTabs.add(pane.id)
     }
-    filters = createRequestFilters({ blocked: session => accountNetworkBlocks.has(session), resources: path.join(app.getAppPath(), 'resources'), directory: path.join(dataDirectory, 'filters'), settings: browserSettings, changed: publish, context: contentsId => {
+    // EasyList closes each connection. Node's fetch can throw outside its promise
+    // when that happens mid-read, which opens Electron's blocking error alert.
+    filters = createRequestFilters({ fetch: (url, options) => net.fetch(url, { ...options, credentials: 'omit', bypassCustomProtocolHandlers: true }), blocked: session => accountNetworkBlocks.has(session), resources: path.join(app.getAppPath(), 'resources'), directory: path.join(dataDirectory, 'filters'), settings: browserSettings, changed: publish, context: contentsId => {
       let entry = [...tabs].find(([, live]) => live.contents.id === contentsId)
       if (!entry || entry[1].contents.isDestroyed()) return undefined
       let url = entry[1].pendingUrl ?? entry[1].contents.getURL()

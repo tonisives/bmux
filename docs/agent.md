@@ -237,13 +237,15 @@ needed for these defaults:
 - A pink wedge cursor appears on pointer actions, scrolling, and automated navigation.
   Every pane keeps its own cursor, including background panes.
   It tilts while idle, leaves a brief pink trail while moving, and shows a large
-  pink halo on clicks. It hides after 20
-  seconds without pointer or navigation activity. **Hide agent cursor** in Agent
-  information keeps it hidden for that pane until **Show agent cursor** is chosen.
+  pink halo on clicks. By default it hides after 20 seconds without pointer or
+  navigation activity. The **Agent control** icon stays on the page while the
+  cursor is visible. Choose **Hide agent cursor** there to hide it for that pane.
+  To bring it back, choose **Show agent cursor** in **Agent information**.
   Agent activity locks human mouse and keyboard input to that page; a lock badge
   appears over the pane and in its toolbar. Input unlocks after commands finish
   and 20 seconds pass without activity. Browser controls and shortcuts remain
-  available. Hiding the agent cursor does not release the input lock. The agent
+  available. **Allow page input (5 min)** collapses the popup and lets you
+  interact with the page. Hiding the cursor leaves the lock in place. The agent
   sends browser input events without moving the system mouse cursor.
   Before each click it follows a varied curve with small deviations,
   changing speed and timing, and lands exactly on the target.

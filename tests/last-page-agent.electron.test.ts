@@ -18,7 +18,7 @@ test('page agent button keeps the last interaction after inactivity, manual brow
   try {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     let url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`
-    await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ vimEditing: false, keyboard: {}, browser: { adblock: false, autoUpdateFilters: false }, agentFeedback: { inputUnlockMs: 0 }, automation: { safety: { enabled: false } } }))
+    await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ vimEditing: false, keyboard: {}, browser: { adblock: false, autoUpdateFilters: false }, agentFeedback: { inputUnlockMs: 0, cursorHideMs: 0 }, automation: { safety: { enabled: false } } }))
     let launch = async () => {
       application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
       await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -37,11 +37,15 @@ test('page agent button keeps the last interaction after inactivity, manual brow
     let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
     await address.pressSequentially(url); await address.press('Enter')
     await expect.poll(() => application!.context().pages().some(page => page.url() === url)).toBe(true)
-    await expect(application!.context().pages().find(page => page.url() === url)!.getByRole('main')).toHaveText('Last page agent fixture')
+    let page = application!.context().pages().find(page => page.url() === url)!
+    await expect(page.getByRole('main')).toHaveText('Last page agent fixture')
     let bar = () => chrome.locator(`[data-pane-id="${paneId}"]`).getByRole('group', { name: 'Pane address', exact: true })
     await expect(bar().getByRole('button', { name: /^(Active|Last) agent$/ })).toHaveCount(0)
     await cli('status')
     await expect(bar().getByRole('button', { name: /^(Active|Last) agent$/ })).toHaveCount(0)
+    await cli('click', { x: 80, y: 120 })
+    let pointer = page.locator('#bmux-virtual-mouse')
+    await expect(pointer).toBeVisible()
     await cli('dom', { agentName: 'Research agent', agentPurpose: 'Review this page', agentType: 'tmux', agentData: { sessionId: '$7', sessionName: 'research', windowId: '@52', windowIndex: '0', paneId: '%42' } })
     let saved = (await pane()).lastAgentInteraction
     expect(saved).toMatchObject({ agentId: 'research', agentName: 'Research agent', agentPurpose: 'Review this page', agentData: { paneId: '%42' } })
@@ -51,7 +55,7 @@ test('page agent button keeps the last interaction after inactivity, manual brow
     await expect(active.locator('time')).toHaveAttribute('datetime', new Date(saved.lastUsed).toISOString())
     await expect(active.locator('time')).toHaveAttribute('data-age', 'recent')
     await expect(active.locator('time')).toHaveCSS('color', 'rgb(167, 200, 141)')
-    await chrome.evaluate(args => (window as any).bmux.command({ method: 'navigate', args }), { pane: paneId, url: `${url}manual` })
+    await chrome.evaluate(args => (window as any).bmux.command({ method: 'navigate', args }), { pane: paneId, url: `${url}#manual` })
     await expect.poll(async () => (await pane()).lastUsedBy).toBe('human')
     expect((await pane()).lastAgentInteraction).toEqual(saved)
     await expect(active).toBeVisible()
@@ -61,6 +65,18 @@ test('page agent button keeps the last interaction after inactivity, manual brow
     await expect(previous.locator('time')).toHaveText('1m')
     await fs.mkdir(testInfo.outputDir, { recursive: true })
     await chrome.screenshot({ path: testInfo.outputPath('last-page-agent.png') })
+    await expect(pointer).toBeVisible()
+    let dock = application!.context().pages().find(item => item.url().endsWith('#plugin-overlay'))!
+    let dockVisible = () => application!.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().some(window => window.contentView.children.some((view: any) => view.getVisible() && view.webContents?.getURL().endsWith('#plugin-overlay'))))
+    await expect.poll(dockVisible).toBe(true)
+    await dock.getByRole('tab', { name: 'Agent control', exact: true }).click()
+    await expect(dock.getByRole('status')).toHaveText('Agent idle')
+    await expect(dock.getByRole('heading', { name: 'Research agent' })).toBeVisible()
+    await dock.screenshot({ path: testInfo.outputPath('idle-agent-cursor.png') })
+    await dock.getByRole('button', { name: 'Hide agent cursor', exact: true }).click()
+    await expect(pointer).toBeHidden()
+    await expect.poll(dockVisible).toBe(false)
+    await chrome.evaluate(args => (window as any).bmux.command({ method: 'navigate', args }), { pane: paneId, url: `${url}manual` })
     await previous.click()
     let details = chrome.getByRole('dialog', { name: 'Agent information', exact: true })
     for (let text of ['Research agent', 'Review this page', '%42', 'Last interaction']) await expect(details).toContainText(text)

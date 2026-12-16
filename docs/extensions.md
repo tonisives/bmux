@@ -104,6 +104,8 @@ Writes are never replayed: an interrupted write reports an error so it can be re
 explicitly. Requests time out rather than waiting indefinitely. These changes keep
 Bitwarden's original per-profile memory storage; they do not persist vault keys.
 Existing managed packages receive the patch when loaded by an updated bmux.
+Chromium keeps a stored copy of the worker until the extension's version changes, so
+bmux reloads Bitwarden once in each connection after its patch changes. Saved data stays.
 
 If the background process remains unavailable, disable and re-enable Bitwarden
 in the affected pane's profile, then reopen its popup. This retains its saved
