@@ -1593,7 +1593,7 @@ let Panel = ({ type, hidden = false, inactive = false, closeToParent = false }: 
   return <PanelBackContext.Provider value={setDetailBack}>{content}</PanelBackContext.Provider>
 }
 let AgentInformation = () => {
-  let { agentDetails, setAgentDetails, state, run, show } = useUI()
+  let { agentDetails, setAgentDetails, state, run, show, dismiss } = useUI()
   let panes = state.model.sessions.filter(session => !('sessionId' in agentDetails) || session.id === agentDetails.sessionId).flatMap(session => session.windows.filter(window => !('windowId' in agentDetails) || window.id === agentDetails.windowId).flatMap(window => window.panes))
   let actors = 'paneId' in agentDetails ? panes.filter(pane => pane.id === agentDetails.paneId).flatMap(pane => lastPaneAgent(pane, state.activeAgents) ?? []) : 'actors' in agentDetails ? agentDetails.actors : paneAgents(panes, state.activeAgents)
   let [busy, setBusy] = useState<string | null>(null)
@@ -1607,8 +1607,12 @@ let AgentInformation = () => {
     try { await run('agent.cursor.set', { pane: actor.paneId, agentId: actor.agentId, hidden: !state.hiddenAgentCursors?.includes(actor.paneId) }) } finally { setBusy(null) }
   }
   let toggleLock = async (actor: AutomationActor) => {
+    let enabled = !state.agentLockOverrides?.[actor.paneId]
     setBusy(actor.paneId)
-    try { await run('agent.input-lock.override', { pane: actor.paneId, enabled: !state.agentLockOverrides?.[actor.paneId] }) } finally { setBusy(null) }
+    try {
+      let result = await run('agent.input-lock.override', { pane: actor.paneId, enabled })
+      if (enabled && result) dismiss()
+    } finally { setBusy(null) }
   }
   let settings = () => show('anti-bot-settings')
   return <div className={css.agentInformation}>{!actors.length && <p>No agent interaction in this pane.</p>}{actors.map(actor => {

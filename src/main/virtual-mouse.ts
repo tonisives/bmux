@@ -115,11 +115,36 @@ let pointerScript = (configuration: AgentFeedbackSettings) => `(() => {
   });
 })()`
 
-export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)), random = Math.random, settings = (_tab: string) => resolveAgentFeedback(DEFAULT_AGENT_FEEDBACK)) => {
+export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)), random = Math.random, settings = (_tab: string) => resolveAgentFeedback(DEFAULT_AGENT_FEEDBACK), visibilityChanged = () => {}) => {
   let positions = new Map<string, Point>()
   let hiddenTabs = new Set<string>()
-  let update = async (tab: string, send: Send, detail: Record<string, unknown> = {}) => {
-    await send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor',{detail:${JSON.stringify({ ...detail, hidden: hiddenTabs.has(tab) })}}))` })
+  // The page hides its own cursor. Mirror that deadline for the native pane overlay.
+  let visible = new Map<string, { lastActivity: number; timer?: ReturnType<typeof setTimeout> }>()
+  let clearVisibility = (tab: string) => {
+    clearTimeout(visible.get(tab)?.timer)
+    if (visible.delete(tab)) visibilityChanged()
+  }
+  let scheduleHide = (tab: string) => {
+    let cursor = visible.get(tab)
+    if (!cursor) return
+    clearTimeout(cursor.timer)
+    let { cursorHideMs } = settings(tab)
+    if (!cursorHideMs) return
+    let remaining = cursor.lastActivity + cursorHideMs - Date.now()
+    if (remaining <= 0) { clearVisibility(tab); return }
+    cursor.timer = setTimeout(() => scheduleHide(tab), remaining)
+    cursor.timer.unref()
+  }
+  let update = async (tab: string, send: Send, detail: Record<string, unknown> = {}, validate?: () => void) => {
+    let hidden = hiddenTabs.has(tab)
+    let result = await send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor',{detail:${JSON.stringify({ ...detail, hidden })}}))` })
+    validate?.()
+    if (hidden || hiddenTabs.has(tab) || result?.result?.value !== true) return
+    let cursor = visible.get(tab)
+    if (cursor) { cursor.lastActivity = Date.now(); return }
+    visible.set(tab, { lastActivity: Date.now() })
+    scheduleHide(tab)
+    visibilityChanged()
   }
   let startPoint = async (tab: string, send: Send, validate: () => void) => {
     validate()
@@ -134,8 +159,7 @@ export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resol
     if (target && Number.isFinite(target.x) && Number.isFinite(target.y)) point = { x: Math.max(0, Math.min(width - 1, target.x)), y: Math.max(0, Math.min(height - 1, target.y)) }
     await send('Runtime.evaluate', { expression: pointerScript(settings(tab)) })
     validate()
-    await update(tab, send, point)
-    validate()
+    await update(tab, send, point, validate)
     positions.set(tab, point)
   }
   let move = async (tab: string, target: Record<string, unknown>, send: Send, validate: () => void) => {
@@ -162,8 +186,7 @@ export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resol
       let wobble = Math.sin(Math.PI * t) ** 2 * Math.sin(phase + t * Math.PI * 2 * waves) * jitter
       let x = step === steps ? end.x : Math.max(0, Math.min(width - 1, (1 - t) ** 3 * start.x + 3 * (1 - t) ** 2 * t * first.x + 3 * (1 - t) * t ** 2 * second.x + t ** 3 * end.x + normal.x * wobble))
       let y = step === steps ? end.y : Math.max(0, Math.min(height - 1, (1 - t) ** 3 * start.y + 3 * (1 - t) ** 2 * t * first.y + 3 * (1 - t) * t ** 2 * second.y + t ** 3 * end.y + normal.y * wobble))
-      await update(tab, send, { x, y, moving: true })
-      validate()
+      await update(tab, send, { x, y, moving: true }, validate)
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' })
       positions.set(tab, { x, y })
       if (step < steps) { await sleep(waits[step]); elapsed += waits[step] }
@@ -172,8 +195,13 @@ export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resol
   }
   let setHidden = async (tab: string, hidden: boolean, send: Send) => {
     if (hidden) hiddenTabs.add(tab); else hiddenTabs.delete(tab)
-    if (hidden) await update(tab, send)
+    if (hidden) { clearVisibility(tab); await update(tab, send) }
   }
-  return { show, move, configure: (tab: string, send: Send) => send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor-settings',{detail:${JSON.stringify(settings(tab))}}))` }), click: (tab: string, send: Send) => update(tab, send, { click: true }), setHidden, hiddenTabs,
-    forget: (tab: string) => { positions.delete(tab); hiddenTabs.delete(tab) } }
+  let configure = (tab: string, send: Send) => {
+    scheduleHide(tab)
+    return send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor-settings',{detail:${JSON.stringify(settings(tab))}}))` })
+  }
+  return { show, move, configure, click: (tab: string, send: Send) => update(tab, send, { click: true }), setHidden, hiddenTabs,
+    isVisible: (tab: string) => visible.has(tab), clearVisibility,
+    forget: (tab: string) => { clearVisibility(tab); positions.delete(tab); hiddenTabs.delete(tab) } }
 }

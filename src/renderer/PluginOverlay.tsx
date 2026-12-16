@@ -89,10 +89,16 @@ let AgentPanel = () => {
   let { overlay, command } = useOverlay(), agent = overlay.agent
   if (!agent) return null
   let override = () => void command('pane.overlay.agent-override', { enabled: !agent.overridden })
+  let toggleCursor = () => void command('agent.cursor.set', { agentId: agent.agentId, hidden: agent.cursor === 'visible' })
   let info = () => void command('pane.overlay.agent-info')
   return <section aria-label="Agent control" className={css.body}>
     <h2>{agent.name}</h2><p role="status">{agent.locked ? 'Agent controlling · input locked' : agent.overridden ? 'Page input allowed for 5 minutes' : 'Agent idle'}</p>
-    {agent.purpose && <p>{agent.purpose}</p>}<div className={css.controls}>{(agent.locked || agent.overridden) && <button onClick={override}>{agent.overridden ? 'Restore agent lock' : 'Allow page input (5 min)'}</button>}<button onClick={info}>Agent information</button></div>
+    {agent.purpose && <p>{agent.purpose}</p>}
+    <div className={css.controls}>
+      {(agent.locked || agent.overridden) && <button onClick={override}>{agent.overridden ? 'Restore agent lock' : 'Allow page input (5 min)'}</button>}
+      {agent.cursor && <button onClick={toggleCursor}>{agent.cursor === 'visible' ? 'Hide agent cursor' : 'Show agent cursor'}</button>}
+      <button onClick={info}>Agent information</button>
+    </div>
   </section>
 }
 let ViewportPanel = () => {
