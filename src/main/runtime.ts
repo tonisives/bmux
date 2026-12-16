@@ -1366,6 +1366,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined; pendingFollowUp = undefined
     return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE)
   }
+  let clearFind = (tabId: string) => {
+    let contents = tabs.get(tabId)?.contents
+    if (contents && !contents.isDestroyed()) contents.stopFindInPage('clearSelection')
+    delete findResults[tabId]
+  }
   let isFindRepeat = (action: string) => action === 'find-next' || action === 'find-previous'
   let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>, key?: string) => {
     let client = model.clients.find(client => client.id === focusedClientId)
@@ -2458,6 +2463,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let window = model.sessions.flatMap(session => session.windows).find(window => window.id === client.windowId)
     let visible = client.zoomedPaneId ? [] : window?.floating ?? []
     for (let [paneId, frame] of live.floats) if (!visible.some(item => item.paneId === paneId)) {
+      if (findResults[paneId]?.clientId === client.id) clearFind(paneId)
       live.window.contentView.removeChildView(frame); frame.webContents.close(); live.floats.delete(paneId); live.floatingBounds.delete(paneId)
     }
     for (let placement of visible) {
@@ -4703,9 +4709,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (method === 'quit') { setTimeout(() => app.quit(), 100); return { quitting: true } }
     if (method === 'find') {
       let tabId = required(args, 'tab'); tabById(model, tabId)
-      let contents = (await ensureLiveTab(tabId)).contents
       let text = String(args.text ?? '')
-      if (!text) { contents.stopFindInPage('clearSelection'); delete findResults[tabId]; publish(); return { text } }
+      if (!text) { clearFind(tabId); publish(); return { text } }
+      let contents = (await ensureLiveTab(tabId)).contents
       let current = findResults[tabId], repeat = args.next === true && current?.text === text
       // Electron's findNext option starts a new session when true.
       let requestId = contents.findInPage(text, { findNext: !repeat, forward: args.forward !== false })

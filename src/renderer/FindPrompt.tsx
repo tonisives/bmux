@@ -4,8 +4,6 @@ import type { Bridge, PublicState } from '../shared/types'
 import { CloseButton } from './CloseButton'
 import css from './FindPrompt.module.css'
 
-let bridge = (window as unknown as { bmux: Bridge }).bmux
-
 type FindPromptProps = { state: PublicState; paneId: string; vim: boolean; dismiss: () => void }
 
 export let FindPrompt = ({ state, paneId, vim, dismiss }: FindPromptProps) => {
@@ -55,3 +53,5 @@ export let FindPrompt = ({ state, paneId, vim, dismiss }: FindPromptProps) => {
     <CloseButton label="Close find" onClick={dismiss} />
   </form>
 }
+
+let bridge = (window as unknown as { bmux: Bridge }).bmux
