@@ -1,3 +1,4 @@
+import { FindPrompt } from './FindPrompt'
 import { PaneTools } from './PaneTools'
 import type { PaneToolControl } from './PaneTools'
 import { VimMode } from './VimMode'
@@ -22,6 +23,8 @@ export let FloatingPane = () => {
   let [state, setState] = useState<PublicState | null>(null)
   let [error, setError] = useState('')
   let [address, setAddress] = useState('')
+  let [find, setFind] = useState<'find' | 'vim-find' | null>(null)
+  let [addressFocus, setAddressFocus] = useState(0)
   let input = useRef<HTMLInputElement>(null)
   let editing = useRef(false)
   let vim = useAddressVim(undefined, undefined, address ? 'NORMAL' : 'INSERT', state?.vimEditing !== false, input, () => { input.current?.blur(); void run('focus-page') })
@@ -45,13 +48,17 @@ export let FloatingPane = () => {
     return unsubscribe
   }, [])
   useEffect(() => bridge.controls(control => {
-    if (control !== 'address' || !input.current) return
+    setFind(control === 'find' || control === 'vim-find' ? control : null)
+    if (control === 'address') setAddressFocus(version => version + 1)
+  }), [])
+  useLayoutEffect(() => {
+    if (!addressFocus || !input.current) return
     editing.current = true
     vim.reset(input.current.value ? 'NORMAL' : 'INSERT')
     input.current.focus()
     if (vim.enabled) input.current.setSelectionRange(0, 0)
     else input.current.select()
-  }), [vim.enabled])
+  }, [addressFocus])
   useEffect(() => { if (!editing.current) setAddress(tab?.url === 'about:blank' ? '' : tab?.url ?? '') }, [tab?.url, tab?.id])
   useEffect(() => {
     if (!remote && tab?.url === 'about:blank' && state?.focusedClientId === state?.clientId && state?.model.clients.find(client => client.id === state.clientId)?.paneId === paneId) input.current?.focus()
@@ -82,7 +89,10 @@ export let FloatingPane = () => {
   let focusPage = () => { void run('select-pane') }
   let navigation = tab && state?.navigation[tab.id]
   let client = state?.model.clients.find(client => client.id === state.clientId)
+  useEffect(() => { if (client?.paneId !== paneId) setFind(null) }, [client?.paneId])
+  let dismissFind = () => { setFind(null); void run('focus-page') }
   return <section className={css.frame} data-floating-pane={paneId} data-focused={client?.paneId === paneId}>
+    {find && state ? <div className={css.findBar}><FindPrompt state={state} paneId={paneId} vim={find === 'vim-find'} dismiss={dismissFind} /></div> :
     <form className={css.address} onSubmit={submit} onContextMenu={menu}>
       <button className={css.knob} type="button" disabled={!!remote} onPointerDown={drag} data-drag-handle aria-label="Move floating pane" />
       <button type="button" onClick={back} aria-label="Back" disabled={remote ? !remote.controlling : !navigation || navigation.activeIndex <= 0}>←</button>
@@ -98,7 +108,7 @@ export let FloatingPane = () => {
       {!remote && state && <div className={css.tools}><PaneTools state={state} paneId={paneId} show={showTool} run={run} inlineProfilePicker={false} /></div>}
       <div className={css.dragAbove} onPointerDown={drag} data-drag-above aria-hidden="true" />
       {remote ? <RemotePaneControls remote={remote} paneId={paneId} focused={client?.paneId === paneId} run={run} onError={setError} /> : <CloseButton label="Close floating pane" onClick={close} />}
-    </form>
+    </form>}
     <div className={css.content} onMouseDown={focusPage} onContextMenu={menu}>
       <div ref={viewport} className={`${css.viewport} ${fixedSize ? css.fixedViewport : ''}`} data-remote-viewport={fixedSize ? true : undefined} data-native-page={state?.nativePagePanes?.includes(paneId) || undefined}>
         <div className={fixedSize ? css.canvas : css.page}>

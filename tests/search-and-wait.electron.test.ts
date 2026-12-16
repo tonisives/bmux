@@ -2216,7 +2216,7 @@ test('find accepts a slash search and repeats with n and Shift+N only on the pag
     await expect(page).toHaveTitle('Search fixture')
     let field = page.locator('input')
     await field.focus()
-    await field.press('n'); await field.press('Shift+n')
+    await field.press('n'); await field.press('Shift+KeyN')
     await expect(field).toHaveValue('nN')
     await expect(counts).toHaveText('1 / 3')
     await field.blur()

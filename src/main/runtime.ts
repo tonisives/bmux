@@ -1382,7 +1382,14 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let invoke = (command: Command) => { void execute(command, client.id).catch(onError) }
     let pane = client.paneId ? paneById(model, client.paneId).pane : undefined
     let tab = pane?.id
-    let control = (name: string) => { pointerTarget = undefined; let chrome = name === 'address' && pane && !client.zoomedPaneId ? focused.floats.get(pane.id) ?? focused.chrome : focused.chrome; chrome.webContents.focus(); chrome.webContents.send('focus-control', name) }
+    let control = (name: string) => {
+      pointerTarget = undefined
+      let frame = pane && !client.zoomedPaneId ? focused.floats.get(pane.id) : undefined
+      let chrome = frame && ['address', 'find', 'vim-find'].includes(name) ? frame : focused.chrome
+      if (frame && chrome !== frame) frame.webContents.send('focus-control', 'dismiss')
+      chrome.webContents.focus()
+      chrome.webContents.send('focus-control', name)
+    }
     if (action === 'prefix') { prefixUntil = Date.now() + (configuration?.keyboard.prefixTimeoutMs ?? 1600); return }
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
@@ -1574,7 +1581,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (!ordinaryKeyDown) return
       // The page can regain focus while a renderer control remains open. Let the
       // website receive Escape, but also give the renderer a chance to dismiss it.
-      if (input.key === 'Escape' && contents !== focused.chrome.webContents) focused.chrome.webContents.send('focus-control', 'dismiss')
+      if (input.key === 'Escape' && contents !== focused.chrome.webContents) {
+        focused.chrome.webContents.send('focus-control', 'dismiss')
+        if (selected && contents === selectedContents) focused.floats.get(selected)?.webContents.send('focus-control', 'dismiss')
+      }
       if (matchesBinding(keyboard.prefix, input)) { event.preventDefault(); dispatchShortcut('prefix'); return }
       if (Date.now() < prefixUntil) {
         prefixUntil = 0
@@ -1935,7 +1945,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     contents.on('before-mouse-event', (_event, mouse) => {
       if (mouse.type === 'mouseDown') {
         let owner = [...clients.values()].find(client => client.window === live.parent)
-        if (owner) { owner.chrome.webContents.send('focus-control', 'dismiss') }
+        owner?.chrome.webContents.send('focus-control', 'dismiss')
+        owner?.floats.get(tabId)?.webContents.send('focus-control', 'dismiss')
       }
     })
     contents.on('focus', () => { syncPageSelection(contents, true) })

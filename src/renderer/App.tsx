@@ -1,3 +1,4 @@
+import { FindPrompt } from './FindPrompt'
 import { SocialHooksPanel } from './SocialHooksPanel'
 import { usePluginAI, usesIncludedAI } from './plugin-ai'
 import { PluginConfigurationProfiles } from './PluginConfigurationProfiles'
@@ -180,7 +181,7 @@ export let App = () => {
   let respondToDialog = (response: number) => run('dialog.respond', { id: state.dialogPrompt?.id, response })
   let context = { panelBack, settingsTarget, setSettingsTarget, agentDetails, setAgentDetails, initialPlugin, settingsMemory, state, control, historyPopup, setHistoryPopup, bookmarkDestination, addressFocusVersion, setAddressSuggestionsVisible, message, onMessage: setMessage, run, show, dismiss, revealPage, allBookmarkProfiles, setAllBookmarkProfiles, bookmarkSearches, rememberBookmarkSearch, bookmarkSelections, rememberBookmarkSelection, bookmarkViews, rememberBookmarkView, acknowledgeDownload, acknowledgedDownloads }
   return <Context.Provider value={context}><div className={css.app} data-page-overlay={!!state.dialogPrompt || keepPages || undefined} data-status-bar={state.statusBar ?? 'top'}>
-    <main className={css.workspace}>{layout ? <Branch node={layout} /> : !window.floating?.length && <EmptyWorkspace />}{!client.zoomedPaneId && window.floating?.map(item => <FloatingPreview key={item.paneId} paneId={item.paneId} />)}{panel === 'profiles' && !sessionsBehind && <Panel key={panel} type={panel} hidden={!!state.pluginPrompt} />}{control === 'command' && !client.zoomedPaneId && window.floating?.some(item => item.paneId === client.paneId) && <CommandPrompt key={`${client.windowId}:${client.paneId}`} />}</main>
+    <main className={css.workspace}>{layout ? <Branch node={layout} /> : !window.floating?.length && <EmptyWorkspace />}{!client.zoomedPaneId && window.floating?.map(item => <FloatingPreview key={item.paneId} paneId={item.paneId} />)}{panel === 'profiles' && !sessionsBehind && <Panel key={panel} type={panel} hidden={!!state.pluginPrompt} />}{control === 'command' && <CommandPrompt key={client.windowId} />}</main>
     <BrowserStatus collapsedAlerts={alertsCollapsed ? agentAlerts : []} expandAlerts={() => setAlertsCollapsed(false)} />
     {notices.length > 0 && <Notifications notices={notices} collapseAlerts={collapseAlerts} />}
     {(panel === 'sessions' || sessionsBehind) && <Panel key="sessions" type="sessions" inactive={sessionsBehind} hidden={!!state.pluginPrompt} />}
@@ -226,11 +227,11 @@ let useOverlayFocus = (state: PublicState | null, control: Control | null, panel
 }
 
 let BrowserStatus = ({ collapsedAlerts, expandAlerts }: { collapsedAlerts: Notification[]; expandAlerts: () => void }) => {
-  let { state, control, message, run, show } = useUI()
-  let { client, pane } = selection(state)
+  let { state, control, message } = useUI()
+  let { client } = selection(state)
   if (!client) return null
   return <footer className={css.status} aria-label="Browser status">
-    {control === 'rename-window' || control === 'rename-session' || control === 'move-window' || control === 'select-window' || control === 'close-pane' || control === 'close-window' ? <ManagementPrompt key={`${control}:${client.windowId}:${client.paneId}`} mode={control} message={message} /> : control === 'find' || control === 'vim-find' ? <FindPrompt key={`${client.windowId}:${client.paneId}`} /> : <Status />}
+    {control === 'rename-window' || control === 'rename-session' || control === 'move-window' || control === 'select-window' || control === 'close-pane' || control === 'close-window' ? <ManagementPrompt key={`${control}:${client.windowId}:${client.paneId}`} mode={control} message={message} /> : <Status />}
     {collapsedAlerts.length > 0 && <button type="button" className={css.agentAlertsButton} aria-label="Show agent alerts" aria-expanded="false" title={collapsedAlerts.map(notice => notice.text).join('\n')} onClick={expandAlerts}><AgentStatusIcon /><span>{collapsedAlerts.length} {collapsedAlerts.length === 1 ? 'alert' : 'alerts'}</span><AlertChevron collapsed /></button>}
     <BuildId />
   </footer>
@@ -1120,49 +1121,6 @@ let AddressSuggestionIcon = ({ kind }: { kind: string }) => <svg className={css.
   {kind === 'bookmark' ? <path d="M4 2.5h8v11l-4-2.7-4 2.7z" /> : kind === 'history' ? <><circle cx="8" cy="8" r="5.5" /><path d="M8 4.5V8l2.5 1.5" /></> : <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>}
 </svg>
 
-let FindPrompt = () => {
-  let { state, control, run, message, onMessage, dismiss } = useUI()
-  let { tab } = selection(state)
-  let loading = !!(tab && state.loading[tab.id])
-  let [text, setText] = useState('')
-  let result = tab ? state.findResults?.[tab.id] : undefined
-  let current = result?.text === text ? result : undefined
-  let searching = !!current
-  let ref = useRef<HTMLInputElement>(null)
-  useEffect(() => { ref.current?.focus() }, [])
-  let select = () => ref.current?.select()
-  useEffect(() => {
-    if (!tab || loading || searching) return
-    void run('find', { tab: tab.id, text })
-  }, [text, tab?.id, loading, searching, run])
-  useEffect(() => () => {
-    if (tab) void bridge.command({ method: 'find', args: { tab: tab.id, text: '' } }).catch(() => undefined)
-  }, [tab?.id])
-  let change = (event: ChangeEvent<HTMLInputElement>) => { onMessage(''); setText(event.target.value) }
-  let search = (forward = true) => {
-    if (tab && text) void run('find', { tab: tab.id, text, next: current !== undefined, forward })
-    ref.current?.focus()
-  }
-  let next = () => search(), previous = () => search(false)
-  let accept = () => {
-    if (tab && text) void run('focus-page', { client: state.clientId })
-  }
-  let submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (control === 'vim-find') accept()
-    else search()
-  }
-  let keys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); accept() }
-    else if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
-  }
-  let hint = control === 'vim-find' ? 'Enter then n/N · Esc close' : 'Enter next · Shift+Enter previous · Ctrl+Enter for n/N'
-  let summary = !text ? hint : current?.matches ? `${current.activeMatchOrdinal || 1} / ${current.matches}${current.finalUpdate ? '' : '…'}` : current?.finalUpdate ? 'No matches' : 'Searching…'
-  return <form className={css.prompt} onSubmit={submit}><label htmlFor="find">/</label><input id="find" ref={ref} aria-label="Find in page" onFocus={select} value={text} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} /><span className={message ? css.error : undefined} role="status" aria-label="Find results">{message || summary}</span><button type="button" onClick={previous} disabled={!text} aria-label="Previous match">Previous</button><button type="button" onClick={next} disabled={!text} aria-label="Next match">Next</button></form>
-}
-
 let ManagementPrompt = ({ mode, message }: { mode: ManagementControl; message: string }) => {
   let { state, run, dismiss } = useUI()
   let { client, session, window, pane } = selection(state)
@@ -1202,10 +1160,7 @@ let ManagementPrompt = ({ mode, message }: { mode: ManagementControl; message: s
   return <form className={css.prompt} onSubmit={submit}><label htmlFor="manage">{label}</label>{renaming && vim.enabled && <VimMode mode={vim.mode} label="Name editing mode" />}<div className={css.addressInput}><input id="manage" ref={ref} inputMode={selecting ? 'numeric' : undefined} pattern={selecting ? '[0-9]+' : undefined} data-vim-mode={renaming ? vim.mode : undefined} aria-label={closingPane ? 'Close pane confirmation' : closingWindow ? 'Close window confirmation' : label} value={text} onChange={change} onKeyDown={keys} onMouseUp={selectName} autoComplete="off" spellCheck={false} readOnly={busy} />{renaming && <VimCursor copied={vim.copied} input={ref} mode={vim.mode} value={text} />}</div><span className={message ? css.error : undefined} role="status">{message || (renaming ? '' : 'esc')}</span>{renaming && <CloseButton label="Cancel rename" onClick={finish} />}<button type="submit" className={css.submit} aria-label="Submit">Enter</button></form>
 }
 
-let EmptyWorkspace = () => {
-  let { control } = useUI()
-  return <section className={css.pane}><PaneAddress /><div className={css.content}><EmptyPane />{control === 'command' && <CommandPrompt />}</div></section>
-}
+let EmptyWorkspace = () => <section className={css.pane}><PaneAddress /><div className={css.content}><EmptyPane /></div></section>
 let EmptyPane = ({ paneId }: { paneId?: string }) => {
   let { show } = useUI()
   let open = () => show('address', paneId)
@@ -1286,7 +1241,10 @@ let useDisplayedAddressSelection = (open: () => void) => {
 }
 
 let PaneAddress = ({ paneId }: { paneId?: string }) => {
-  let { state } = useUI()
+  let { state, control, dismiss } = useUI()
+  if (paneId && (control === 'find' || control === 'vim-find') && selection(state).client?.paneId === paneId) {
+    return <div className={css.addressBar}><FindPrompt key={paneId} state={state} paneId={paneId} vim={control === 'vim-find'} dismiss={dismiss} /></div>
+  }
   let remote = paneId ? state.remoteViews?.[paneId] : undefined
   return remote ? <RemoteAddress paneId={paneId!} remote={remote} /> : <LocalPaneAddress paneId={paneId} />
 }
@@ -1432,7 +1390,7 @@ let publishPaneBounds = () => bridge.bounds([...document.querySelectorAll<HTMLEl
 // A split can resize several panes in one frame. Send their bounds together once.
 let paneResizeObserver = new ResizeObserver(publishPaneBounds)
 let BrowserPane = ({ paneId }: { paneId: string }) => {
-  let { state, run, control } = useUI()
+  let { state, run } = useUI()
   let { client, window: selectedWindow } = selection(state)
   let pane = state.model.sessions.flatMap(session => session.windows.flatMap(window => window.panes)).find(pane => pane.id === paneId)!
   let tab = pane
@@ -1478,7 +1436,6 @@ let BrowserPane = ({ paneId }: { paneId: string }) => {
   let snapshot = state.snapshots[tab.id]
   let fallback = state.crashes[tab.id] ? <NavigationFailure error={state.crashes[tab.id]} hint={state.navigationProxyHints?.[tab.id]} reload={reload} /> : tab.url === 'about:blank' && !remote ? <EmptyPane paneId={pane.id} /> : !pane.device && snapshot ? <img className={css.preview} src={snapshot.image} alt="Page preview" /> : <div className={css.empty} />
   return <section className={css.pane} data-pane-id={pane.id} data-focused-pane={client!.paneId === pane.id} onContextMenu={menu}><PaneAddress paneId={pane.id} /><div className={`${css.content} ${remoteSize ? css.remoteViewport : ''}`} ref={ref} data-remote-viewport={remoteSize ? true : undefined} data-live-page={tab.url !== 'about:blank' && !state.crashes[tab.id] || undefined} data-native-page={state.nativePagePanes?.includes(pane.id) || undefined} data-pane-content data-browser-content={!remoteSize && pane.device ? undefined : true} data-content-pane-id={!remoteSize && pane.device ? undefined : pane.id} onMouseDown={focus}>
-    {control === 'command' && client!.paneId === pane.id && <CommandPrompt key={`${client!.windowId}:${pane.id}`} />}
     {remoteSize ? <div className={css.remoteCanvas}>{fallback}</div> : pane.device && frame ? <div className={css.deviceFrame} data-platform={pane.device.platform} data-preset={pane.device.preset} data-orientation={pane.device.orientation} style={{ width: frame.width, height: frame.height }}><img className={css.deviceFrameImage} src={frameAsset(pane.device).image} alt="" draggable={false} style={{ width: pane.device.orientation === 'portrait' ? frame.width : frame.height, height: pane.device.orientation === 'portrait' ? frame.height : frame.width, transform: `translate(-50%, -50%)${pane.device.orientation === 'landscape' ? ' rotate(90deg)' : ''}` }} /><div className={css.deviceScreen} data-browser-content data-content-pane-id={pane.id} style={{ left: frame.screenLeft, top: frame.screenTop, width: deviceSize.width, height: deviceSize.height, borderRadius: deviceScreenShape(pane.device, deviceSize).radius }}>{fallback}</div></div> : fallback}
   </div></section>
 }
