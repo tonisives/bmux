@@ -41,7 +41,7 @@ test('offline filter fallback, custom exceptions, and profile isolation use one 
   let settings = { ...structuredClone(DEFAULT_BROWSER), autoUpdateFilters: false, rules: ['||ads.example.test^', '@@||allowed.ads.example.test^'] }
   fs.writeFileSync(path.join(directory, 'adblock.bin.gz'), 'invalid cache')
   let blocked = false
-  let filters = createRequestFilters({ blocked: () => blocked, resources: path.resolve('resources'), directory, settings: () => settings, changed: () => undefined, context: () => ({ tabId: 'tab', url: 'https://page.example.test/' }) })
+  let filters = createRequestFilters({ fetch: async () => { throw new Error('offline') }, blocked: () => blocked, resources: path.resolve('resources'), directory, settings: () => settings, changed: () => undefined, context: () => ({ tabId: 'tab', url: 'https://page.example.test/' }) })
   try {
     expect(filters.status().network).toBeGreaterThan(10000)
     expect(filters.match({ url: 'https://ads.example.test/script.js', resourceType: 'script', referrer: 'https://page.example.test/' })).toBe(true)

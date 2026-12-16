@@ -459,10 +459,10 @@ test('bundled form actions save encrypted data and reject profile, document, and
 })
 
 test('filter updates compile off-thread and retain working filters after a failed download', async () => {
-  await application.evaluate(() => {
+  await application.evaluate(({ net }) => {
     let runtime = globalThis as any
-    runtime.fixtureOriginalFetch = runtime.fetch
-    runtime.fetch = async () => new Response('[Adblock Plus 2.0]\n||updated.example.test^\n' + '! fixture padding\n'.repeat(1000))
+    runtime.fixtureOriginalFetch = net.fetch
+    net.fetch = async () => new Response('[Adblock Plus 2.0]\n||updated.example.test^\n' + '! fixture padding\n'.repeat(1000))
   })
   try {
     let before = (await rpc('browser.status')).filters.updatedAt
@@ -471,10 +471,10 @@ test('filter updates compile off-thread and retain working filters after a faile
     let updated = (await rpc('browser.status')).filters
     expect(updated.error).toBeUndefined(); expect(updated.updatedAt).toBeGreaterThan(before); expect(updated.network).toBeGreaterThan(0)
     expect(await fs.stat(path.join(directory, 'filters/adblock.bin.gz'))).toBeTruthy()
-    await application.evaluate(() => { (globalThis as any).fetch = async () => new Response('Unavailable', { status: 503 }) })
+    await application.evaluate(({ net }) => { net.fetch = async () => new Response('Unavailable', { status: 503 }) })
     await rpc('browser.update-filters')
     await expect.poll(async () => (await rpc('browser.status')).filters.updating).toBe(false)
     let failed = (await rpc('browser.status')).filters
     expect(failed.error).toContain('Keeping the last working lists'); expect(failed.updatedAt).toBe(updated.updatedAt)
-  } finally { await application.evaluate(() => { let runtime = globalThis as any; runtime.fetch = runtime.fixtureOriginalFetch; delete runtime.fixtureOriginalFetch }) }
+  } finally { await application.evaluate(({ net }) => { let runtime = globalThis as any; net.fetch = runtime.fixtureOriginalFetch; delete runtime.fixtureOriginalFetch }) }
 })

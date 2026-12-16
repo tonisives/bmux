@@ -8,7 +8,7 @@ import { pageOrigin, siteSettings } from '../shared/browser-tools'
 import type { BlockedRequest, BrowserSettings, BrowserToolsState } from '../shared/browser-tools'
 
 export let FILTER_SOURCES = ['https://easylist.to/easylist/easylist.txt', 'https://easylist.to/easylist/easyprivacy.txt']
-type Options = { resources: string; directory: string; settings: () => BrowserSettings; changed: () => void; blocked?: (session: Session) => boolean; context: (contentsId: number) => { tabId: string; url: string; adblock?: boolean } | undefined }
+type Options = { fetch: (url: string, options: { signal: AbortSignal }) => Promise<Response>; resources: string; directory: string; settings: () => BrowserSettings; changed: () => void; blocked?: (session: Session) => boolean; context: (contentsId: number) => { tabId: string; url: string; adblock?: boolean } | undefined }
 export let createRequestFilters = (options: Options) => {
   let engine = FiltersEngine.empty(), custom = FiltersEngine.empty(), rules = ''
   let updatedAt = 0, updating = false, error: string | undefined, closed = false
@@ -68,7 +68,7 @@ export let createRequestFilters = (options: Options) => {
     let timeout = setTimeout(() => { controller?.abort(); void worker?.terminate() }, 45000)
     try {
       let texts = await Promise.all(FILTER_SOURCES.map(async url => {
-        let response = await fetch(url, { signal: controller!.signal })
+        let response = await options.fetch(url, { signal: controller!.signal })
         if (!response.ok) throw new Error('Filter download failed')
         let chunks: Uint8Array[] = [], size = 0
         for await (let chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
