@@ -227,7 +227,9 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
   await fs.writeFile(path.join(directory, 'config.yaml'), config)
   let reports: string[] = []
   let server = http.createServer((request, response) => {
-    if (request.url !== '/login') { reports.push(request.url!); return response.end() }
+    if (/^\/(saved|setting)/.test(request.url!)) { reports.push(request.url!); return response.end() }
+    // Bitwarden also uses this address as its server. Leave it unavailable.
+    if (request.url !== '/login') { response.statusCode = 503; return response.end() }
     response.setHeader('Content-Type', 'text/html')
     response.end('<!doctype html><form><label>Email <input id="email" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>')
   })
@@ -243,10 +245,18 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
   try {
     let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
     let background = path.join(packagePath, 'background.js'), source = await fs.readFile(background, 'utf8')
-    // Bitwarden offers its icon only when it has an account. Save one without
-    // signing in, after Bitwarden has prepared its storage.
+    // Bitwarden offers its icon only to a signed-in account. Save a locked one
+    // after Bitwarden has prepared its storage.
     let user = '00000000-0000-4000-8000-000000000001'
-    let account = { global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } }, global_account_activeAccountId: user }
+    let token = [{ alg: 'none', typ: 'JWT' }, { sub: user, email: 'fixture@example.test', exp: 4102444800 }].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.fixture'
+    let environment = { region: 'Self-hosted', urls: { base: origin } }
+    let account = {
+      global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } },
+      global_account_activeAccountId: user,
+      global_environment_environment: environment,
+      [`user_${user}_environment_environment`]: environment,
+      [`user_${user}_token_accessToken`]: token,
+    }
     let saved = Object.fromEntries(Object.entries(account).map(([key, value]) => [key, { __json__: true, value: JSON.stringify(value) }]))
     await fs.writeFile(background, `${source}\n;(async () => { while ((await chrome.storage.local.get('stateVersion')).stateVersion == null) await new Promise(resolve => setTimeout(resolve, 100)); await chrome.storage.local.set(${JSON.stringify(saved)}); await fetch('${origin}/saved') })();`)
     let chrome = await start()
