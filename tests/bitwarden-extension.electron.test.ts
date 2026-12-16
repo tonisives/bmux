@@ -160,7 +160,8 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
     await expect(prompt).toHaveCount(0)
     expect(application.context().pages().filter(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toHaveLength(0)
     await choose('Bitwarden')
-    await expect(status).toHaveText('NotAllowedError')
+    // Opening the sign-in window has its own five-second limit.
+    await expect(status).toHaveText('NotAllowedError', { timeout: 15000 })
     await expect.poll(() => application.context().pages().some(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))).toBe(true)
     let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/'))!
     // This profile never signed in. Bitwarden's welcome page must not block it.
