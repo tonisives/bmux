@@ -264,10 +264,12 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
     await address.fill(url); await address.press('Enter')
     await expect.poll(() => application!.context().pages().some(page => page.url() === url)).toBe(true)
     let page = application!.context().pages().find(page => page.url() === url)!
+    // The icon is an extension frame in its own process; ask Electron for it.
+    let frames = () => application!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.mainFrame.framesInSubtree.map(frame => frame.url), url)
     await expect(async () => {
       await page.locator('#email').click()
       await page.locator('#password').click()
-      expect(page.frames().some(frame => frame.url().includes('/overlay/menu-button.html'))).toBe(true)
+      await expect.poll(async () => (await frames()).some(frame => frame.includes('/overlay/menu-button.html')), { timeout: 3000 }).toBe(true)
     }).toPass({ timeout: 30000 })
     await page.screenshot({ path: testInfo.outputPath('field-icon.png') })
   } finally {
