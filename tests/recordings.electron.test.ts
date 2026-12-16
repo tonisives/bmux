@@ -16,7 +16,7 @@ test('recordings built-in plugin opens its folder and preserves playable session
   try{
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
     let url=`http://127.0.0.1:${(server.address() as {port:number}).port}`,output=path.join(directory,'movies'),config=path.join(directory,'config.yaml')
-    await fs.writeFile(config,'vimEditing: false\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+    await fs.writeFile(config,'keyboard: {}\nvimEditing: false\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
     let launch=async()=>{application=await electron.launch({args:[process.cwd()],env:{...process.env,BMUX_DATA_DIR:directory,BMUX_CONFIG:config,BMUX_BACKGROUND:'0'}});await expect.poll(()=>application!.context().pages().some(page=>page.url().endsWith('/renderer/index.html'))).toBe(true);return application.context().pages().find(page=>page.url().endsWith('/renderer/index.html'))!}
     for (let [id,name] of [['bmux.x','X fixture'],['bmux.tiktok','TikTok fixture']]) {
       let folder=path.join(directory,'plugins',id);await fs.mkdir(folder,{recursive:true})
@@ -24,6 +24,7 @@ test('recordings built-in plugin opens its folder and preserves playable session
     }
     let chrome=await launch(),rpc=(method:string,args:Record<string,unknown>={})=>chrome.evaluate(({method,args})=>(window as any).bmux.command({method,args}),{method,args})
     let state=await chrome.evaluate(()=>(window as any).bmux.state()),client=state.model.clients.find((item:any)=>item.id===state.clientId),pane=client.paneId
+    expect(state.configError).toBeNull()
     let openRecordings=async()=>{
       await rpc('activate-client',{client:(await chrome.evaluate(()=>(window as any).bmux.state())).clientId})
       await chrome.getByRole('button',{name:'Command prompt'}).click()

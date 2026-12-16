@@ -6,9 +6,11 @@ import http from 'node:http'
 import { closeTestApplication } from './electron-fixture'
 import { installBitwardenExtension } from '../src/main/bitwarden-extension'
 
+let config = 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n'
+
 for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${release} keeps login ports working across profiles and idle time`, async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-extension-probe-'))
-  await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
+  await fs.writeFile(path.join(directory, 'config.yaml'), config)
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
   let application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
   try {
@@ -105,7 +107,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
 
 for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${release} offers itself or a security key for a passkey`, async ({}, testInfo) => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-passkey-choice-'))
-  await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
+  await fs.writeFile(path.join(directory, 'config.yaml'), config)
   let server = http.createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html')
     response.end(`<!doctype html><h1>Passkey sign-in</h1><button id="any">Any passkey</button><button id="usb">USB key only</button><p id="status"></p><script>
@@ -125,6 +127,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
   try {
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    expect((await chrome.evaluate(() => (window as any).bmux.state())).configError).toBeNull()
     let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
     await chrome.evaluate(path => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path } }), packagePath)
     // Stand in for the browser's security key request before Bitwarden's page
@@ -186,7 +189,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
 for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} runs a changed bmux patch after restart and keeps its data`, async () => {
   // Only packages inside the data directory's real path are managed by bmux.
   let directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-worker-update-')))
-  await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  autoUpdateFilters: false\n')
+  await fs.writeFile(path.join(directory, 'config.yaml'), config)
   // The worker reports itself. Opening any Bitwarden page would make Chromium
   // check for a new worker and hide a stale one.
   let reports: string[] = []
