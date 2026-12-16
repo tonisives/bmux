@@ -81,7 +81,7 @@ import type { PluginProxyProvider, PluginProxyRegion } from '../shared/plugins'
 import type { ExtensionDetails } from '../shared/extension-details'
 
 type ManagementControl = 'rename-window' | 'rename-session' | 'move-window' | 'select-window' | 'close-pane' | 'close-window'
-type Control = ManagementControl | MediaControl | 'address' | 'command' | 'find' | 'help' | 'sessions' | 'bookmark' | 'bookmarks' | 'history' | 'activity' | 'downloads' | 'extensions' | 'profiles' | 'proxy' | 'settings' | 'plugins' | 'plugin-dialog' | 'site-info' | 'site-permissions' | 'adblock-popup' | 'dark-mode-popup' | 'agent-info' | 'anti-bot-settings' | 'bot-limits'
+type Control = ManagementControl | MediaControl | 'address' | 'command' | 'find' | 'vim-find' | 'help' | 'sessions' | 'bookmark' | 'bookmarks' | 'history' | 'activity' | 'downloads' | 'extensions' | 'profiles' | 'proxy' | 'settings' | 'plugins' | 'plugin-dialog' | 'site-info' | 'site-permissions' | 'adblock-popup' | 'dark-mode-popup' | 'agent-info' | 'anti-bot-settings' | 'bot-limits'
 type PanelLocation = { control: Control | null; initialPlugin: BuiltinTool | null; bookmarkDestination: BookmarkDestination | null; agentDetails: AgentDetails }
 type AgentDetails = { profileId: string; host: string; jobs: string[] } | { paneId: string } | { actors: AutomationActor[] } | { windowId: string } | { sessionId: string }
 type HistoryPopup = { tabId: string; direction: 'back' | 'forward' }
@@ -193,7 +193,7 @@ export let App = () => {
 }
 
 let mediaControlDevice = (control: Control | null): MediaDevice | undefined => control === mediaControls.video ? 'video' : control === mediaControls.audio ? 'audio' : undefined
-let isPanel = (control: Control | null) => !!control && !mediaControlDevice(control) && !['address', 'command', 'find', 'rename-window', 'rename-session', 'move-window', 'select-window', 'close-pane', 'close-window'].includes(control)
+let isPanel = (control: Control | null) => !!control && !mediaControlDevice(control) && !['address', 'command', 'find', 'vim-find', 'rename-window', 'rename-session', 'move-window', 'select-window', 'close-pane', 'close-window'].includes(control)
 
 let usePanelHistory = (current: PanelLocation, restore: (parent: PanelLocation) => void) => {
   let [history, setPanelHistory] = useState<PanelLocation[]>([])
@@ -212,7 +212,7 @@ let useOverlayFocus = (state: PublicState | null, control: Control | null, panel
   let previousControl = useRef<Control | null>(null), previousHistoryPopup = useRef(false), previousDialogPrompt = useRef(false), previousPluginPrompt = useRef(false)
   useEffect(() => {
     if (!state?.clientId) return
-    let restoreFocus = previousDialogPrompt.current || previousPluginPrompt.current || previousHistoryPopup.current || ['command', 'agent-info', 'anti-bot-settings', 'adblock-popup', 'dark-mode-popup', 'plugins', 'site-info', 'site-permissions', 'sessions', 'bookmark', 'bookmarks', 'history', 'find', 'downloads', 'extensions', 'activity', 'profiles', 'proxy'].includes(previousControl.current ?? '')
+    let restoreFocus = previousDialogPrompt.current || previousPluginPrompt.current || previousHistoryPopup.current || ['command', 'agent-info', 'anti-bot-settings', 'adblock-popup', 'dark-mode-popup', 'plugins', 'site-info', 'site-permissions', 'sessions', 'bookmark', 'bookmarks', 'history', 'find', 'vim-find', 'downloads', 'extensions', 'activity', 'profiles', 'proxy'].includes(previousControl.current ?? '')
     previousDialogPrompt.current = !!state.dialogPrompt || !!mediaRequestId; previousPluginPrompt.current = !!state.pluginPrompt
     previousControl.current = control
     previousHistoryPopup.current = !!historyPopup
@@ -230,7 +230,7 @@ let BrowserStatus = ({ collapsedAlerts, expandAlerts }: { collapsedAlerts: Notif
   let { client, pane } = selection(state)
   if (!client) return null
   return <footer className={css.status} aria-label="Browser status">
-    {control === 'rename-window' || control === 'rename-session' || control === 'move-window' || control === 'select-window' || control === 'close-pane' || control === 'close-window' ? <ManagementPrompt key={`${control}:${client.windowId}:${client.paneId}`} mode={control} message={message} /> : control === 'find' ? <FindPrompt key={`${client.windowId}:${client.paneId}`} /> : <Status />}
+    {control === 'rename-window' || control === 'rename-session' || control === 'move-window' || control === 'select-window' || control === 'close-pane' || control === 'close-window' ? <ManagementPrompt key={`${control}:${client.windowId}:${client.paneId}`} mode={control} message={message} /> : control === 'find' || control === 'vim-find' ? <FindPrompt key={`${client.windowId}:${client.paneId}`} /> : <Status />}
     {collapsedAlerts.length > 0 && <button type="button" className={css.agentAlertsButton} aria-label="Show agent alerts" aria-expanded="false" title={collapsedAlerts.map(notice => notice.text).join('\n')} onClick={expandAlerts}><AgentStatusIcon /><span>{collapsedAlerts.length} {collapsedAlerts.length === 1 ? 'alert' : 'alerts'}</span><AlertChevron collapsed /></button>}
     <BuildId />
   </footer>
@@ -1121,7 +1121,7 @@ let AddressSuggestionIcon = ({ kind }: { kind: string }) => <svg className={css.
 </svg>
 
 let FindPrompt = () => {
-  let { state, run, message, onMessage, dismiss } = useUI()
+  let { state, control, run, message, onMessage, dismiss } = useUI()
   let { tab } = selection(state)
   let loading = !!(tab && state.loading[tab.id])
   let [text, setText] = useState('')
@@ -1143,14 +1143,23 @@ let FindPrompt = () => {
     ref.current?.focus()
   }
   let next = () => search(), previous = () => search(false)
-  let submit = (event: FormEvent) => { event.preventDefault(); search() }
+  let accept = () => {
+    if (tab && text) void run('focus-page', { client: state.clientId })
+  }
+  let submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (control === 'vim-find') accept()
+    else search()
+  }
   let keys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
+    if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); accept() }
+    else if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
   }
-  let summary = !text ? 'Enter next · Shift+Enter previous · Esc close' : current?.matches ? `${current.activeMatchOrdinal || 1} / ${current.matches}${current.finalUpdate ? '' : '…'}` : current?.finalUpdate ? 'No matches' : 'Searching…'
-  return <form className={css.prompt} onSubmit={submit}><label htmlFor="find">/</label><input id="find" ref={ref} aria-label="Find in page" value={text} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} /><span className={message ? css.error : undefined} role="status" aria-label="Find results">{message || summary}</span><button type="button" onClick={previous} disabled={!text} aria-label="Previous match">Previous</button><button type="button" onClick={next} disabled={!text} aria-label="Next match">Next</button></form>
+  let hint = control === 'vim-find' ? 'Enter then n / N · Esc close' : 'Enter next · Shift+Enter previous · Ctrl+Enter for n / N'
+  let summary = !text ? hint : current?.matches ? `${current.activeMatchOrdinal || 1} / ${current.matches}${current.finalUpdate ? '' : '…'}` : current?.finalUpdate ? 'No matches' : 'Searching…'
+  return <form className={css.prompt} onSubmit={submit}><label htmlFor="find">/</label><input id="find" ref={ref} aria-label="Find in page" onFocus={event => event.currentTarget.select()} value={text} onChange={change} onKeyDown={keys} autoComplete="off" spellCheck={false} /><span className={message ? css.error : undefined} role="status" aria-label="Find results">{message || summary}</span><button type="button" onClick={previous} disabled={!text} aria-label="Previous match">Previous</button><button type="button" onClick={next} disabled={!text} aria-label="Next match">Next</button></form>
 }
 
 let ManagementPrompt = ({ mode, message }: { mode: ManagementControl; message: string }) => {

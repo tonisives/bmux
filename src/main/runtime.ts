@@ -412,7 +412,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let favicons: Record<string, string> = {}
   let faviconCache = createFaviconCache(dataDirectory)
   let faviconRevisions = new Map<string, number>()
-  let findResults: Record<string, FindResult> = {}
+  let findResults: Record<string, FindResult & { clientId?: string }> = {}
   let permissions = new Map<string, PendingPermission>()
   let permissionGrants = new Map<string, boolean>()
   let mediaTabs = new Set<string>()
@@ -1366,7 +1366,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined; pendingFollowUp = undefined
     return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE)
   }
-  let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>) => {
+  let repeatFind = (action: string) => action === 'find-next' || action === 'find-previous'
+  let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>, key?: string) => {
     let client = model.clients.find(client => client.id === focusedClientId)
     if (!client || automatedContents.has(webContents.getFocusedWebContents()?.id ?? -1)) return
     if (model.sessions.find(session => session.id === client.sessionId)?.remote && remoteWorkspaceShortcut(action)) return
@@ -1385,6 +1386,12 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (action === 'prefix') { prefixUntil = Date.now() + (configuration?.keyboard.prefixTimeoutMs ?? 1600); return }
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
+    if (action === 'find' && key === '/') { control('vim-find'); return }
+    if (repeatFind(action) && tab) {
+      let result = findResults[tab]
+      if (result?.clientId === client.id) invoke({ method: 'find', args: { tab, text: result.text, next: true, forward: action === 'find-next' } })
+      return
+    }
     if ((action === 'toggle-dark' || action === 'toggle-adblock') && tab) { invoke({ method: 'browser.set', args: { tab, setting: action === 'toggle-dark' ? 'darkMode' : 'adblock', value: 'toggle', ...(action === 'toggle-dark' ? { scope: 'profile' } : {}) } }); return }
     if (action.startsWith('plugin:')) { try { plugins?.run(action.slice(7), { clientId: client.id }, {}, true) } catch (error) { onError(error) }; return }
     let session = model.sessions.find(session => session.id === client.sessionId)!
@@ -1421,7 +1428,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       invoke(command)
     } catch (error) { onError(error) }
   }
-  let dispatchBinding = (binding: Shortcut) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding)
+  let dispatchBinding = (binding: Shortcut, key?: string) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding, key)
   let closeFocusedWindow = () => {
     let focused = [...clients.values()].find(client => client.window.isFocused()) ?? (focusedClientId ? clients.get(focusedClientId) : undefined)
     focused?.window.close()
@@ -1472,6 +1479,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = client ? clients.get(client.id) : undefined
     let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
     let live = pane?.id ? tabs.get(pane.id) : undefined
+    if (repeatFind(shortcutAction(binding)) && (!pane || findResults[pane.id]?.clientId !== client?.id)) return false
     let inputLocked = live?.inputLock?.contents === contents
     let paneFocused = !!owner?.window.isFocused() && contents.isFocused() && (live?.contents === contents || inputLocked) && live?.parent === owner.window && !overlays.has(client!.id)
     return shortcutMatchesContext(binding, paneFocused, inputLocked ? false : paneFocused ? pageTools?.editing(pane!.id!) : undefined)
@@ -1589,9 +1597,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       let entry = Object.entries(keyboard.shortcuts).find(([key]) => matchesBinding(key, input))
       if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
+      if (input.isComposing && repeatFind(shortcutAction(entry[1]))) return
       // Escape must also reach websites so they can dismiss dialogs and overlays.
       if (input.key !== 'Escape' || shortcutAction(entry[1]) !== 'stop') event.preventDefault()
-      dispatchBinding(entry[1])
+      dispatchBinding(entry[1], entry[0])
     })
     contents.on('before-mouse-event', (event, mouse) => {
       if (mouse.type === 'mouseDown') syncPageSelection(contents)
@@ -4689,7 +4698,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let current = findResults[tabId], repeat = args.next === true && current?.text === text
       // Electron's findNext option starts a new session when true.
       let requestId = contents.findInPage(text, { findNext: !repeat, forward: args.forward !== false })
-      findResults[tabId] = { requestId, text, matches: repeat ? current.matches : 0, activeMatchOrdinal: repeat ? current.activeMatchOrdinal : 0, finalUpdate: false }
+      findResults[tabId] = { clientId: sourceClientId, requestId, text, matches: repeat ? current.matches : 0, activeMatchOrdinal: repeat ? current.activeMatchOrdinal : 0, finalUpdate: false }
       publish(); return { text, requestId }
     }
     if (method === 'site-data.clear') {

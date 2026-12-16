@@ -44,6 +44,8 @@ it('loads macOS defaults, remaps shortcuts and validates YAML', () => {
   expect(defaults.shortcuts['Cmd+W']).toBe('close-window')
   expect(defaults.shortcuts['CmdOrCtrl+Shift+T']).toBe('reopen-closed')
   expect(defaults.shortcuts['CmdOrCtrl+F']).toBe('find')
+  expect(defaults.shortcuts.n).toEqual({ action: 'find-next', when: 'pane-not-editing' })
+  expect(defaults.shortcuts['Shift+N']).toEqual({ action: 'find-previous', when: 'pane-not-editing' })
   expect(defaults.shortcuts['CmdOrCtrl+Shift+.']).toBe('toggle-window-pin')
   expect(defaults.shortcuts['Cmd+,']).toBe('window-history-back')
   expect(defaults.shortcuts['Cmd+.']).toBe('window-history-forward')
