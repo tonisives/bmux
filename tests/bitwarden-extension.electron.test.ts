@@ -228,8 +228,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
   let reports: string[] = []
   let server = http.createServer((request, response) => {
     if (/^\/(saved|setting)/.test(request.url!)) { reports.push(request.url!); return response.end() }
-    // Bitwarden also uses this address as its server. Leave it unavailable.
-    if (request.url !== '/login') { response.statusCode = 503; return response.end() }
+    if (request.url !== '/login') { response.statusCode = 404; return response.end() }
     response.setHeader('Content-Type', 'text/html')
     response.end('<!doctype html><form><label>Email <input id="email" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>')
   })
@@ -249,6 +248,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
     // after Bitwarden has prepared its storage.
     let user = '00000000-0000-4000-8000-000000000001'
     let token = [{ alg: 'none', typ: 'JWT' }, { sub: user, email: 'fixture@example.test', exp: 4102444800 }].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.fixture'
+    // Bitwarden refuses servers without HTTPS, which keeps this account offline.
     let environment = { region: 'Self-hosted', urls: { base: origin } }
     let account = {
       global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } },
