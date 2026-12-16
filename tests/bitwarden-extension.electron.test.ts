@@ -143,10 +143,14 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`signed-out Bitwarden ${rele
     await expect.poll(() => page.evaluate(() => (window as any).hooked?.()), { timeout: 20000 }).toBe(true)
     let prompt = chrome.getByRole('alertdialog', { name: `Sign in to ${host} with a passkey`, exact: true })
     let status = page.locator('#status')
+    let focusedUrl = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
     let choose = async (label: string) => {
+      await expect.poll(focusedUrl).toBe(url)
       await page.locator('#any').click()
       await expect(prompt).toBeVisible()
       await expect(prompt).toContainText('Bitwarden is signed out.')
+      // The dialog can render before Electron raises and focuses the chrome view.
+      await expect.poll(focusedUrl).toBe(chrome.url())
       if (label === 'Security key') await prompt.screenshot({ path: testInfo.outputPath('passkey-choice.png') })
       await prompt.getByRole('button', { name: label }).click()
       await expect(prompt).toHaveCount(0)
