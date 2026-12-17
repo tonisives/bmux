@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import { commandHelp } from './cli-help.mjs'
+import { briefResult } from './cli-output.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import net from 'node:net'
@@ -12,82 +14,14 @@ import { identifyTmuxAgent, resolveTmuxAgent } from './tmux-agent.mjs'
 
 let root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 let argv = process.argv.slice(2)
-let help = `bmux — bmux control and browser automation
-
-All responses are JSON. IDs returned by list commands are stable across view transfers.
-
-Host:     host (foreground browser runtime; requires a display on Linux)
-
-Profiles: profile list | profile create NAME [--background] | profile rename PROFILE NAME
-Import:   import-brave [--source BRAVE_USER_DATA_DIRECTORY]
-Sessions: new-session -s NAME [--profile PROFILE] | list-sessions | rename-session -t SESSION -n NAME
-          kill-session -t SESSION --confirm
-Clients:  attach-session -t SESSION | list-clients | detach-client -c CLIENT | activate-client -c CLIENT
-          switchc [-ElnprZ] [-c CLIENT] [-O name|size|creation|activity] [-t TARGET] [-T TABLE]
-          switch-client -c CLIENT -t SESSION | select-window -c CLIENT -t WINDOW
-Windows:  new-window -t SESSION [-n NAME] [--profile PROFILE] | list-windows -t SESSION
-          rename-window -t WINDOW -n NAME | kill-window -t WINDOW [--confirm]
-          lock-window -t WINDOW | unlock-window -t WINDOW (a locked window and its session cannot be closed)
-          lock-viewport -t WINDOW [--width W --height H] | unlock-viewport -t WINDOW
-          movew [-c CLIENT] [-s WINDOW] -t [SESSION:]INDEX [-a|-b] [-d]
-          swapw [-c CLIENT] [-s WINDOW] -t WINDOW [-d]
-Panes:    split-window -t PANE [-h|-v] [--profile PROFILE] [--url URL]
-          list-panes -t WINDOW | select-pane -c CLIENT -t PANE
-          pane keep-alive -t PANE --enabled[=true|false]
-          move-pane -t PANE --window WINDOW | kill-pane -t PANE [--confirm]
-          new-pane -t PANE [--url URL] | break-pane -t PANE --floating (or -W)
-          join-pane -t PANE [--destination PANE] [-h|-v]
-          move-pane -t PANE --x X --y Y | resize-pane -t PANE --width W --height H
-          joinp|movep [-c CLIENT] [-s PANE] -t [SESSION:]WINDOW[.PANE] [-h|-v] [-b] [-d]
-          breakp [-c CLIENT] [-s PANE] [-t SESSION:INDEX] [-n NAME] [-d] [-W]
-          swapp [-c CLIENT] [-s PANE] [-t PANE] [-U|-D] [-d] [-Z]
-          rotatew [-c CLIENT] [-t WINDOW] [-U|-D] [-Z]
-Layouts:  select-layout -t WINDOW tiled|even-horizontal|even-vertical
-          maximize-pane -t PANE width|height
-          save-layout -t WINDOW -n NAME | list-layouts
-          restore-layout -t WINDOW -n NAME --confirm
-Browser:  navigate -t PANE URL | dom -t PANE [--html] | eval -t PANE EXPRESSION [--file FILE]
-          PANE accepts a global ID (%29), SESSION:WINDOW (gp:6), or SESSION:WINDOW.PANE (gp:6.0).
-          screenshot -t PANE --output FILE [--viewport]
-          click -t PANE --selector CSS | type -t PANE --selector CSS --text TEXT
-          key -t PANE Enter | wait -t PANE --selector CSS [--state attached|detached|visible|hidden] [--timeout 15000]
-          wait -t PANE --expression JS | wait -t PANE --ms 1000
-          cdp -t PANE METHOD [JSON_PARAMS] | back -t PANE | forward -t PANE | reload -t PANE
-Tools:    dark on|off|system|inherit -t PANE [--scope site|profile|global]
-          adblock on|off|inherit -t PANE [--scope site|profile|global]
-          update-filters | reload-scripts
-Other:    permission list | permission respond ID [--allow]
-          settings agent-idle-unload [MINUTES] (unload idle agent pages; 0 turns it off)
-          settings prefix LETTER | downloads [--profile PROFILE_ID] | status | quit
-          memory [--history]
-          download pause|resume|cancel|reveal ID --profile PROFILE_ID
-          completions zsh (print shell completion script)
-Observe:  observe -t PANE --format webm > session.webm (Ctrl-C stops capture)
-Record:   record start -t PANE [--host HOST --session SESSION --generation GENERATION]
-          record stop ID | record list | record folder | record reveal ID | record play ID
-Hooks:    hooks list | hooks create --file JSON | hooks update ID --file JSON
-          hooks enable|disable|delete|test|deliveries ID
-          Hook JSON can be passed with --stdin to keep tokens out of command arguments.
-Plugins:  plugin list | plugin run ID/ACTION [-t PANE] [--parameters JSON]
-          plugin runs | plugin cancel RUN_ID | plugin reload
-          plugin host METHOD [JSON_ARGS | --stdin] (inside plugin scripts)
-Automation: automation status | automation safety | automation acquire -t PANE --url URL | automation release
-            remote attention -t PANE --episode STABLE_ID [--wait] (pause for human help)
-            remote attention-wait -t PANE --episode STABLE_ID [--timeout 300000]
-            remote attention-verify -t PANE --episode STABLE_ID --attempt ID --outcome verified|verification-failed
-            Set BMUX_AUTOMATION_LEASE for subsequent browser commands.
-            Agent identity is optional. Use --no-lock for immediate input without pane locks, agent pacing or feedback.
-            Add --agent-name NAME, --agent-purpose REASON, --agent-context PLATFORM, --agent-type TYPE and --agent-data JSON for agent details.
-            agent context prints verified tmux context for the calling agent.
-Extensions: extension list|load PATH|enable ID|disable ID|open ID|options ID|remove ID --profile PROFILE
-            extension install-bitwarden --profile PROFILE
-Advanced: rpc METHOD JSON_ARGS
-
-CLI browser actions never activate macOS windows. attach-session and activate-client do.
-Set BMUX_DATA_DIR for an isolated instance, BMUX_APP for a packaged .app.
-The previous BROWMUX_DATA_DIR and BROWMUX_APP names remain accepted.
-`
-if (!argv.length || argv.includes('--help') || argv[0] === 'help') { process.stdout.write(help); process.exit(0) }
+let output = process.env.BMUX_OUTPUT || 'brief'
+let raw = false
+let helpIndex = argv.indexOf('--help')
+if (!argv.length || argv[0] === 'help' || helpIndex >= 0 && (argv.indexOf('--') < 0 || helpIndex < argv.indexOf('--'))) {
+  let topic = argv.slice(argv[0] === 'help' ? 1 : 0).filter(arg => !arg.startsWith('-'))
+  process.stdout.write(commandHelp(topic))
+  process.exit(0)
+}
 let defaultDataDirectory = runtimeDataDirectory(process.platform, os.homedir(), {})
 let legacyDataDirectory = process.platform === 'darwin' && [path.join(os.homedir(), 'Library', 'Application Support', 'Browmux'), path.join(os.homedir(), 'Library', 'Application Support', 'Bmux')].find(directory => fs.existsSync(directory))
 let configuredDataDirectory = process.env.BMUX_DATA_DIR ?? process.env.BROWMUX_DATA_DIR
@@ -100,11 +34,15 @@ let parse = () => {
   let human = false
   let explicit = new Set()
   let flags = { '--agent-id': 'agentId', '--agent-name': 'agentName', '--agent-purpose': 'agentPurpose', '--agent-context': 'agentContext', '--agent-type': 'agentType', '--agent-data': 'agentData' }
-  let switches = new Set(['confirm', 'background', 'html', 'allow', 'viewport', 'next', 'floating', 'history', 'enabled', 'wait', 'stdin', 'no-start', 'h', 'v', 'W', 'a', 'b', 'd', 'U', 'D', 'Z'])
+  let switches = new Set(['confirm', 'background', 'muted', 'html', 'allow', 'viewport', 'next', 'floating', 'history', 'enabled', 'wait', 'stdin', 'no-start', 'h', 'v', 'W', 'a', 'b', 'd', 'U', 'D', 'Z'])
   for (let index = 0; index < argv.length; index++) {
     if (argv[index] === '--') break
     let flag = argv[index].split('=')[0], key = flags[flag]
-    if (flag === '--no-lock') {
+    if (flag === '--brief' || flag === '--long') {
+      if (argv[index] !== flag) throw new Error(`Use ${flag} without a value`)
+      output = flag.slice(2)
+      argv.splice(index, 1); index--
+    } else if (flag === '--no-lock') {
       if (argv[index] !== '--no-lock') throw new Error('Use --no-lock without a value')
       human = true; argv.splice(index, 1); index--
     } else if (key) {
@@ -125,6 +63,8 @@ let parse = () => {
     for (let [key, value] of Object.entries(info)) if (value !== undefined && (explicit.has(key) || args[key] === undefined)) args[key] = value
     return { ...command, args }
   }
+  if (!['brief', 'long'].includes(output)) throw new Error('BMUX_OUTPUT must be brief or long')
+  raw = argv[0] === 'rpc'
   return identify(parseCommand())
 }
 let parseCommand = () => {
@@ -143,7 +83,7 @@ let parseCommand = () => {
   let subcommand = ['remote', 'plugin', 'profile', 'permission', 'settings', 'download', 'extension', 'automation', 'agent', 'pane', 'record', 'hooks'].includes(command) ? argv.shift() : null
   let args = {}
   let positional = []
-  let boolean = new Set(['confirm', 'background', 'html', 'allow', 'viewport', 'next', 'floating', 'history', 'enabled', 'wait', 'stdin', 'no-start'])
+  let boolean = new Set(['confirm', 'background', 'muted', 'html', 'allow', 'viewport', 'next', 'floating', 'history', 'enabled', 'wait', 'stdin', 'no-start'])
   let aliases = { t: 'target', s: 'name', n: 'name', c: 'client', o: 'output', W: 'floating' }
   while (argv.length) {
     let item = argv.shift()
@@ -182,6 +122,8 @@ let parseCommand = () => {
   if (method === 'move-window') args.position ??= positional[0]
   if (method === 'profile.create') args.name = positional[0] ?? args.name
   if (method === 'profile.rename') { args.profile = positional[0]; args.name = positional[1] ?? args.name }
+  if (args.muted !== undefined && (args.muted !== true || !['new-session', 'new-window'].includes(method))) throw new Error('--muted requires new-session or new-window')
+  if (args['wait-for'] !== undefined && !['eval', 'dom', 'screenshot'].includes(method)) throw new Error('--wait-for requires eval, dom or screenshot')
   if (method === 'navigate') args.url = positional[0] ?? args.url
   if (method === 'eval') args.expression = args.file ? fs.readFileSync(path.resolve(args.file), 'utf8') : positional[0] ?? args.expression
   if (method === 'key') args.key = positional[0] ?? args.key
@@ -310,14 +252,28 @@ try {
   let observing=command.method==='observe'
   if(observing){if(command.args?.format && command.args.format!=='webm')throw new Error('Observation streams use WebM');command={...command,method:'record.start'}}
   if (command.inputSource !== 'human') command = await identifyTmuxAgent(command)
+  // Reuse the host's existing wait so a timed-out read never executes its JS.
+  let first = command
+  if (!raw && command.args?.['wait-for'] !== undefined) {
+    let { 'wait-for': selector, timeout, state = 'visible', pane, ...args } = command.args
+    let metadata = Object.fromEntries(Object.entries(args).filter(([key]) => key.startsWith('agent') || key === '_automationLease'))
+    first = { ...command, method: 'wait', args: { ...metadata, pane, selector, state, timeout } }
+    command.args = { ...args, pane }
+  }
   let response
-  try { response = await request(command) } catch (error) {
+  try { response = await request(first) } catch (error) {
     if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
     if(command.args?.['no-start'])throw new Error('BMUX is not running')
     if (command.method === 'quit') { process.stdout.write(`${JSON.stringify({ ok: true, result: { running: false } })}\n`); process.exit(0) }
     await start()
-    response = await request(command)
+    response = await request(first)
   }
+  if (first !== command && response.ok) response = await request(command)
+  if (response.ok && command.method === 'dom' && !raw && (
+    command.args.selector !== undefined && response.result.selector === undefined ||
+    command.args.limit !== undefined && response.result.truncated === undefined
+  )) throw new Error('The running bmux does not support scoped DOM reads. Restart it after updating.')
+  if (response.ok && !raw && output === 'brief') response.result = briefResult(command.method, response.result)
   if(observing && response.ok)await observe(response.result.id)
   else process.stdout.write(`${JSON.stringify(response)}\n`)
   if (!response.ok) process.exitCode = 1

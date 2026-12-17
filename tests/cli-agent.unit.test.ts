@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { controlSocketPath, listenSocket, prepareControlSocket, removeSocket } from '../bin/ipc.mjs'
 
 type Invoke = (args: string[], agentId?: string, environment?: NodeJS.ProcessEnv) => Promise<any>
-let withControlServer = async (check: (invoke: Invoke, directory: string) => Promise<void>) => {
+type Request = { method: string, args: Record<string, unknown> }
+let withControlServer = async (check: (invoke: Invoke, directory: string) => Promise<void>, reply: (request: Request) => unknown = request => ({ ok: true, result: request })) => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-cli-agent-'))
   let socket = controlSocketPath(directory)
   let server = net.createServer(connection => {
@@ -17,11 +18,11 @@ let withControlServer = async (check: (invoke: Invoke, directory: string) => Pro
     connection.setEncoding('utf8')
     connection.on('data', chunk => {
       input += chunk
-      if (input.includes('\n')) connection.end(JSON.stringify({ ok: true, result: JSON.parse(input) }))
+      if (input.includes('\n')) connection.end(JSON.stringify(reply(JSON.parse(input))))
     })
   })
   let invoke: Invoke = async (args: string[], agentId?: string, environment: NodeJS.ProcessEnv = {}) => {
-    let { stdout } = await promisify(execFile)(process.execPath, ['bin/bmux.mjs', ...args], { env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined, CODEX_THREAD_ID: undefined, CODEX_SESSION_ID: undefined, BMUX_DATA_DIR: directory, BMUX_AGENT_ID: agentId, BMUX_AGENT_NAME: undefined, BMUX_AGENT_PURPOSE: undefined, BMUX_AGENT_CONTEXT: undefined, BMUX_AGENT_TYPE: undefined, BMUX_AGENT_DATA: undefined, ...environment }, timeout: 5000 })
+    let { stdout } = await promisify(execFile)(process.execPath, ['bin/bmux.mjs', ...args], { env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined, CODEX_THREAD_ID: undefined, CODEX_SESSION_ID: undefined, BMUX_DATA_DIR: directory, BMUX_OUTPUT: undefined, BMUX_AGENT_ID: agentId, BMUX_AGENT_NAME: undefined, BMUX_AGENT_PURPOSE: undefined, BMUX_AGENT_CONTEXT: undefined, BMUX_AGENT_TYPE: undefined, BMUX_AGENT_DATA: undefined, ...environment }, timeout: 5000 })
     return JSON.parse(stdout).result
   }
   try {
@@ -43,7 +44,7 @@ test('browser, creation and RPC commands retain explicit targets', () => withCon
   expect(await invoke(['dom', '-t', '%3', '--agent-type', 'tmux', '--agent-data', '{"sessionId":"$1","windowId":"@2","paneId":"%42"}'])).toMatchObject({ args: { agentType: 'tmux', agentData: { sessionId: '$1', windowId: '@2', paneId: '%42' } } })
   expect(await invoke(['lock-viewport', '-t', 'work:3', '--width', '1512', '--height', '900'])).toEqual({ method: 'lock-viewport', args: { window: 'work:3', width: '1512', height: '900' } })
   for (let method of ['lock-window', 'unlock-window']) expect(await invoke([method, '-t', 'work:3'])).toEqual({ method, args: { window: 'work:3' } })
-  expect(await invoke(['new-window', '-t', 'work', '--agent-id=worker'])).toEqual({ method: 'new-window', args: { session: 'work', agentId: 'worker' } })
+  expect(await invoke(['new-window', '-t', 'work', '--long', '--agent-id=worker'])).toEqual({ method: 'new-window', args: { session: 'work', agentId: 'worker' } })
   expect(await invoke(['kill-session', '-t', 'work notes', '--confirm'])).toEqual({ method: 'kill-session', args: { session: 'work notes', confirm: true } })
   expect(await invoke(['kill-session', '--session', '$2'])).toEqual({ method: 'kill-session', args: { session: '$2' } })
   expect(await invoke(['rpc', 'dom', '{"pane":"%3"}', '--agent-id', '%42'])).toEqual({ method: 'dom', args: { pane: '%3', agentId: '%42' } })
@@ -89,3 +90,61 @@ test.skipIf(process.platform === 'win32')('recorded agent terminal context follo
   expect(context.agentData.paneId).toBe('%70')
   await expect(invoke(['dom', '-t', '%31', '--agent-type', 'tmux', '--agent-data', '{"paneId":"%76"}'], undefined, env)).rejects.toThrow('The recorded agent terminal pane has changed')
 }))
+
+test('the CLI projects creation and discovery records, preserving raw RPC, overrides and literal arguments', async () => {
+  let identity = { agentId: 'reader', agentName: 'Research', agentPurpose: 'Read fixture' }
+  let pane = { id: '%7', title: 'Fixture', url: 'https://fixture.test/', profileId: 'bot', muted: true, zoom: 2, ...identity, agentData: { paneId: '%8' } }
+  let window = { id: 'w', name: 'notes', number: 2, panes: [pane], layout: { kind: 'pane' } }
+  let session = { id: 's', name: 'work', defaultProfileId: 'bot', windows: [window] }
+  let profile = { id: 'bot', name: 'bot', background: true, history: ['private'] }
+  let results: Record<string, unknown> = {
+    'new-session': session, 'new-window': window, 'list-sessions': [session], 'list-windows': [window],
+    'list-panes': [pane], 'new-pane': pane, 'split-window': pane, 'profile.list': [profile],
+  }
+  await withControlServer(async invoke => {
+    let ids = { id: '%7', profileId: 'bot', muted: true }
+    let created = { ...ids, ...identity }
+    let listed = { ...ids, title: pane.title, url: pane.url }
+    expect(await invoke(['new-session', '--muted'])).toEqual({ id: 's', name: 'work', pane: '%7', windows: [{ id: 'w', panes: [created] }] })
+    expect(await invoke(['new-window', '-t', 's'])).toEqual({ id: 'w', name: 'notes', pane: '%7', panes: [created] })
+    expect(await invoke(['list-windows', '-t', 's'])).toEqual([{ id: 'w', name: 'notes', number: 2, panes: [listed] }])
+    expect(await invoke(['list-panes', '-t', 'w'])).toEqual([listed])
+    for (let verb of ['new-pane', 'split-window']) expect(await invoke([verb, '-t', '%1'])).toEqual(created)
+    expect(await invoke(['profile', 'list'])).toEqual([{ id: 'bot', name: 'bot', background: true }])
+    expect(await invoke(['--brief', 'list-sessions'], undefined, { BMUX_OUTPUT: 'long' })).toEqual([{ id: 's', name: 'work', defaultProfileId: 'bot', windowCount: 1 }])
+    expect(await invoke(['list-sessions', '--long'])).toEqual([session])
+    expect(await invoke(['list-sessions'], undefined, { BMUX_OUTPUT: 'long' })).toEqual([session])
+    expect(await invoke(['rpc', 'new-window', '{}'])).toEqual(window)
+    expect(await invoke(['type', '-t', '%7', '--text', '--long'])).toMatchObject({ args: { text: '--long' } })
+    expect(await invoke(['eval', '-t', '%7', '--', '--brief'])).toMatchObject({ args: { expression: '--brief' } })
+    await expect(invoke(['new-session'], undefined, { BMUX_OUTPUT: 'invalid' })).rejects.toThrow('BMUX_OUTPUT')
+  }, request => ({ ok: true, result: results[request.method] ?? request }))
+})
+
+test('wait-for forwards identity and lease and runs the requested command only on success', async () => {
+  let requests: Request[] = []
+  await withControlServer(async invoke => {
+    let result = await invoke(['eval', '-t', '%3', '--wait-for', '#loaded', '--timeout', '500', 'document.title'], 'reader', { BMUX_AUTOMATION_LEASE: 'fixture' })
+    let common = { pane: '%3', agentId: 'reader', _automationLease: 'fixture' }
+    expect(requests).toEqual([
+      { method: 'wait', args: { ...common, selector: '#loaded', state: 'visible', timeout: '500' } },
+      { method: 'eval', args: { ...common, expression: 'document.title' } },
+    ])
+    expect(result).toBe('Ready')
+    await expect(invoke(['screenshot', '-t', '%3', '--wait-for', '#missing', '--output', 'unused.png'])).rejects.toThrow()
+    expect(requests.map(request => request.method)).toEqual(['wait', 'eval', 'wait'])
+  }, request => {
+    requests.push(request)
+    return request.args.selector === '#missing' ? { ok: false, error: 'Wait timed out' } : { ok: true, result: 'Ready' }
+  })
+})
+
+test('help is scoped to a command and can show the full reference without starting bmux', async () => {
+  let help = async (...args: string[]) => (await promisify(execFile)(process.execPath, ['bin/bmux.mjs', ...args])).stdout
+  expect((await help('--help')).length).toBeLessThan(1200)
+  expect(await help('help', 'eval')).toEqual(await help('eval', '--help'))
+  expect(await help('new-window', '--help')).toContain('--url URL')
+  expect(await help('dom', '--help')).toContain('--limit N')
+  expect(await help('wait', '--help')).not.toContain('profile create')
+  expect(await help('help', 'all')).toContain('profile create')
+})

@@ -144,6 +144,9 @@ Use the repository CLI without a global installation:
 
 Optionally add this checkout's `bin` directory to PATH; the `bmux` wrapper invokes the CLI. Browser commands silently start the server when needed. `attach-session` and `activate-client` intentionally show a client; navigation and screenshot commands do not. Activating an already-focused client preserves its focused page, text caret, or prompt.
 
+Use `bmux help COMMAND` or `bmux COMMAND --help` for one command and `bmux help all` for the reference.
+Discovery and creation commands return brief JSON by default. For scripts that read the full records, use `--long` or `export BMUX_OUTPUT=long`. Override it per call with `--brief`. Raw RPC keeps its original response.
+
 ## Basic workflow
 
 ```sh
