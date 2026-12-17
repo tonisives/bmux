@@ -80,7 +80,9 @@ Find replaces the active pane’s address bar until you press Escape.
 Enter moves forward and Shift+Enter moves back. Press Ctrl+Enter to return
 to the page and keep the current match highlighted.
 With the [Vim-style `/` shortcut](#two-letter-sequences), Enter does this directly.
-Use `n` for the next match and `N` for the previous one. Both wrap around.
+The `n/N` indicator means the query is read-only. Press `n` for the next
+match or `N` for the previous one. Both wrap around. Click the query
+or use the Find shortcut again to edit it.
 The shortcuts `find-next` and `find-previous` only
 apply during a search and leave text fields alone by default.
 
