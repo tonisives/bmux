@@ -5,7 +5,8 @@ let paneSummary = ({ id, profileId, title, url, runtimeState, muted, keepAlive }
 let windowSummary = ({ id, name, number, locked, panes }) =>
   ({ id, name, number, locked, panes: panes.map(paneSummary) })
 
-let createdPane = ({ id, profileId, muted }) => ({ id, profileId, muted })
+let createdPane = ({ id, profileId, muted, agentId, agentName, agentPurpose }) =>
+  ({ id, profileId, muted, agentId, agentName, agentPurpose })
 
 export let briefResult = (method, result) => {
   switch (method) {

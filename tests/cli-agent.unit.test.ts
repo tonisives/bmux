@@ -92,7 +92,8 @@ test.skipIf(process.platform === 'win32')('recorded agent terminal context follo
 }))
 
 test('the CLI projects creation and discovery records, preserving raw RPC, overrides and literal arguments', async () => {
-  let pane = { id: '%7', title: 'Fixture', url: 'https://fixture.test/', profileId: 'bot', muted: true, zoom: 2 }
+  let identity = { agentId: 'reader', agentName: 'Research', agentPurpose: 'Read fixture' }
+  let pane = { id: '%7', title: 'Fixture', url: 'https://fixture.test/', profileId: 'bot', muted: true, zoom: 2, ...identity, agentData: { paneId: '%8' } }
   let window = { id: 'w', name: 'notes', number: 2, panes: [pane], layout: { kind: 'pane' } }
   let session = { id: 's', name: 'work', defaultProfileId: 'bot', windows: [window] }
   let profile = { id: 'bot', name: 'bot', background: true, history: ['private'] }
@@ -101,8 +102,9 @@ test('the CLI projects creation and discovery records, preserving raw RPC, overr
     'list-panes': [pane], 'new-pane': pane, 'split-window': pane, 'profile.list': [profile],
   }
   await withControlServer(async invoke => {
-    let created = { id: '%7', profileId: 'bot', muted: true }
-    let listed = { ...created, title: pane.title, url: pane.url }
+    let ids = { id: '%7', profileId: 'bot', muted: true }
+    let created = { ...ids, ...identity }
+    let listed = { ...ids, title: pane.title, url: pane.url }
     expect(await invoke(['new-session', '--muted'])).toEqual({ id: 's', name: 'work', pane: '%7', windows: [{ id: 'w', panes: [created] }] })
     expect(await invoke(['new-window', '-t', 's'])).toEqual({ id: 'w', name: 'notes', pane: '%7', panes: [created] })
     expect(await invoke(['list-windows', '-t', 's'])).toEqual([{ id: 'w', name: 'notes', number: 2, panes: [listed] }])
