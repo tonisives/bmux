@@ -75,6 +75,19 @@ if (( CURRENT == 2 )); then
   return
 fi
 
+if [[ $PREFIX == --* ]]; then
+  local -a options
+  options=('--help' '--brief' '--long')
+  case $words[2] in
+    new-session|new-window) options+=('--profile' '--muted') ;;
+    dom) options+=('--html' '--selector' '--limit' '--wait-for' '--timeout' '--state') ;;
+    eval) options+=('--file' '--wait-for' '--timeout' '--state') ;;
+    screenshot) options+=('--output' '--viewport' '--wait-for' '--timeout' '--state') ;;
+  esac
+  compadd -- $options
+  return
+fi
+
 if (( CURRENT == 3 )); then
   case $words[2] in
     profile)

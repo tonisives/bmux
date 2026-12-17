@@ -1699,6 +1699,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     parent.contentView.addChildView(view)
     view.setBounds({ x: 0, y: 0, width: 1280, height: 800, ...lockedViewport(tabId) })
     let contents = view.webContents
+    if (pane.muted) contents.setAudioMuted(true)
     let live: LiveTab = { view, contents, parent, disposed: false, ready: Promise.resolve() }
     filePickers.watchPage(tabId, contents, () => !isLiveTabOpen(live) || live.parent.isDestroyed() ? { visible: false } : { windowId: live.parent.id, visible: live.parent.isVisible() && !live.parent.isMinimized() && view.getVisible() })
     let installSwipe = process.platform === 'darwin' ? createSwipeNavigation(contents, () => isLiveTabOpen(live) && !live.remoteFrame && !automatedContents.has(contents.id) && [...clients].some(([id, owner]) => owner.window === live.parent && owner.window.isFocused() && !overlays.has(id) && view.getVisible()), () => ({ window: live.parent, bounds: view.getBounds(), order: live.parent.contentView.children.indexOf(view) }), {
@@ -3393,6 +3394,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         let live = tabs.get(pane.id)
         if (!live || live.disposed || live.contents.isDestroyed()) continue
         live.contents.setAudioMuted(muted)
+        if (pane.muted && !muted) delete pane.muted
         audio[pane.id] = { playing: audio[pane.id]?.playing ?? false, muted }
       }
       publish()
@@ -4072,6 +4074,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let restoredProfile = args.name === undefined ? undefined : model.closedSessionProfiles?.[name]
       let profile = resolve(model.profiles, args.profile ?? (args.private === true ? 'default' : restoredProfile ?? model.newSessionProfileId ?? 'default'), 'Profile')
       let session = newSession(name, profile.id, args.private === true, model)
+      if (args.muted === true) session.windows[0].panes[0].muted = true
       initializeFingerprint(session.windows[0],session.windows[0].panes[0])
       updateAgentInfo(session.windows[0].panes[0], args)
       if (args.profile !== undefined) session.profileExplicit = true
@@ -4194,6 +4197,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let session = resolve(model.sessions, args.session, 'Session')
       let automaticName = args.name === undefined
       let window = newWindow(String(args.name ?? `window-${session.windows.length + 1}`), resolve(model.profiles, args.profile ?? session.defaultProfileId, 'Profile').id, automaticName, model)
+      if (args.muted === true) window.panes[0].muted = true
       if (args._skipInitialAddress === true) window.panes[0].skipInitialAddress = true
       if (args._bookmarkSource) window.panes[0].bookmarkSource = args._bookmarkSource as { profileId: string; bookmarkId: string }
       updateAgentInfo(window.panes[0], args)
@@ -4898,8 +4902,28 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           return result.result.value ?? null
         }
         if (method === 'dom') {
-          let result = await cdp(tabId, 'Runtime.evaluate', { expression: args.html === true ? 'document.documentElement.outerHTML' : 'document.body?.innerText ?? ""', returnByValue: true }, undefined, true)
-          return { pane: tabId, url: contents.getURL(), content: result.result.value }
+          let selector = args.selector === undefined ? undefined : required(args, 'selector')
+          let limit = args.limit === undefined ? undefined : Number(args.limit)
+          if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('DOM limit must be a positive integer')
+          let element = selector ? `document.querySelector(${JSON.stringify(selector)})` : args.html === true ? 'document.documentElement' : 'document.body'
+          // Bound the text in the page before transferring it over CDP. Count Unicode code points.
+          let expression = `(() => {
+            let element = ${element}
+            if (!element && ${!!selector}) return null
+            let content = ${args.html === true ? 'element?.outerHTML' : 'element?.innerText ?? element?.textContent'} ?? ""
+            let limit = ${limit ?? 'undefined'}
+            if (limit === undefined) return { content }
+            let end = 0, count = 0
+            for (let character of content) {
+              if (count++ === limit) break
+              end += character.length
+            }
+            return { content: content.slice(0, end), truncated: end < content.length }
+          })()`
+          let result = await cdp(tabId, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, true)
+          if (result.exceptionDetails) throw new Error(selector ? 'Invalid DOM selector' : 'Unable to read DOM')
+          if (result.result.value === null) throw new Error('DOM selector not found')
+          return { pane: tabId, url: contents.getURL(), ...result.result.value, ...(selector ? { selector } : {}) }
         }
         if (method === 'cdp') return await cdp(tabId, required(args, 'method'), (args.params ?? {}) as Record<string, unknown>, typeof args.sessionId === 'string' ? args.sessionId : undefined, false, true, args.scrolling)
         if (method === 'screenshot') {

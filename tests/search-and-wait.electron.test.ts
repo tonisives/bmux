@@ -2289,6 +2289,29 @@ test('find results stay scoped to each tab and refresh after navigation', async 
   }
 })
 
+test('CLI reads scoped DOM in a muted pane and skips evaluation on timeout', async () => {
+  let before = (await state()).model.clients
+  let session = await cli('new-session', '--profile', 'bot', '--muted')
+  let target = session.pane
+  try {
+    expect(target).toBe(session.windows[0].panes[0].id)
+    await cli('navigate', '-t', target, `${url}/scoped`)
+    expect((await state()).audio[target].muted).toBe(true)
+    let text = await cli('dom', '-t', target, '--wait-for', 'h1', '--selector', 'p', '--limit', '5')
+    expect(text).toMatchObject({ pane: target, content: 'First', truncated: true })
+    let html = await cli('dom', '-t', target, '--selector', 'p', '--html', '--limit', '100')
+    expect(html).toMatchObject({ content: '<p>First lantern</p>', truncated: false })
+    await expect(cli('dom', '-t', target, '--selector', '.absent')).rejects.toThrow('DOM selector not found')
+    await expect(cli('dom', '-t', target, '--selector', '[')).rejects.toThrow('Invalid DOM selector')
+    await expect(cli('dom', '-t', target, '--limit', '0')).rejects.toThrow('positive integer')
+    await expect(cli('eval', '-t', target, '--wait-for', '#ready', '--timeout', '100', 'window.ran = true')).rejects.toThrow('Wait timed out')
+    expect(await cli('eval', '-t', target, '--wait-for', 'h1', '!window.ran')).toBe(true)
+    expect((await state()).model.clients).toEqual(before)
+  } finally {
+    await cli('kill-session', '-t', session.id, '--confirm')
+  }
+})
+
 test('CLI waits target panes, distinguish visibility, and reject invalid requests without changing selection', async () => {
   let target = pane.id, before = (await state()).model.clients
   let targetPage = application.context().pages().find(page => page.url() === `${url}/fixture`)!

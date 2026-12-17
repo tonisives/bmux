@@ -9,7 +9,38 @@ Use `bmux` for bmux pages. The existing c-cdp Chrome instance is separate.
 See [Agent identity and focus](agent-identity.md) for payloads, configuration,
 identity errors, stored context, and terminal focus.
 
-## Start a bot session
+## Quick start
+
+```sh
+session=$(bmux new-session --profile bot --muted)
+pane=$(printf '%s' "$session" | jq -er '.result.pane')
+bmux navigate -t "$pane" https://example.com
+bmux dom -t "$pane" --wait-for h1 --selector h1 --limit 2000
+bmux kill-session -t "$(printf '%s' "$session" | jq -er '.result.id')" --confirm
+```
+
+Use a given pane directly. To open a new background window in a known session,
+run `bmux new-window -t SESSION --profile bot --muted --url URL`. Both creation
+commands return `result.id` for cleanup and `result.pane` for browser commands.
+`--muted` silences the initial pane before the first page loads.
+
+`list-sessions` returns IDs, names, default profile IDs and window counts.
+`list-windows -t SESSION` includes pane IDs, titles and URLs. For complete
+records on these commands, `list-panes`, `profile list`, `new-session`,
+`new-window`, `new-pane` and `split-window`, pass `--long` or set
+`BMUX_OUTPUT=long`. Use `--brief` to override it. `rpc` always returns the
+original response. See `bmux help COMMAND` for usage or `bmux help all`.
+
+`dom`, `eval` and `screenshot` accept `--wait-for CSS`. The CLI waits until the
+first match is visible, then runs the read once. Use `--state attached` for
+hidden elements. A timeout stops the command before the read runs.
+`wait --ms 3000` always spends three seconds waiting with the default timeout.
+
+`dom --selector CSS` reads the first match and reports an error if absent.
+`--limit N` returns up to N characters and a `truncated` flag. Omit the limit
+for full text. Both work with `--html`. Return objects directly from `eval`.
+
+## Agent settings
 
 Browser commands work without an agent identity by default, including raw RPC
 calls and commands that open a URL in a new pane. Agents can supply a stable identifier;
@@ -122,10 +153,9 @@ The command has a ten-second timeout. Configure commands locally; bots provide
 context data through their calls.
 
 ```sh
-bmux new-session -s agents --profile bot
+bmux list-sessions
 bmux list-windows -t agents
 bmux list-panes -t <window-id>
-bmux new-window -t agents -n audit --profile bot --url https://example.com
 ```
 
 Every response is JSON. Keep the returned pane ID for subsequent commands. Create a
