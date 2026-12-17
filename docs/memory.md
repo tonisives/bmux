@@ -6,6 +6,7 @@ Memory options are in Settings > Memory and in `config.yaml`:
 memory:
   lazyRestore: true
   idleUnloadMinutes: 0
+  agentIdleUnloadMinutes: 0
   maxLoadedBackgroundPages: 8
 ```
 
@@ -16,6 +17,8 @@ memory:
 Headless hosts can opt into deferring background-profile panes on cold start with `BMUX_LAZY_RESTORE_BACKGROUND=1`. This requires `lazyRestore: true`; panes with Keep Page Loaded still load immediately. Persisted panes, profile cookies, automation ledgers, and cached previews stay in place. Selection or an addressed command restores a pane; agent commands still pass through the existing automation guards. Passive scripts and notifications wait until that first access. Once restored, background-profile pages continue running; this option reduces startup work and does not cap memory after activation. Hosts without the opt-in retain their existing behavior.
 
 `idleUnloadMinutes` defaults to 0 (off). Choose 5, 15, 30, or 60 minutes in Settings to unload eligible hidden pages after inactivity. This is deliberately conservative: pages with detected scripts, forms, frames, storage, cookies, media, downloads, or active automation stay live. A page can still hold state that bmux cannot detect or restore; use this option only if reloading those pages is acceptable. Unloaded pages remain in the layout and wake on selection or agent access.
+
+`agentIdleUnloadMinutes` defaults to 0 (off). Set it with `bmux settings agent-idle-unload 5`, or in the config, to unload hidden background-profile pages that many minutes after an agent last used them. It applies without a restart. The pane, navigation history and cookies stay, and the next agent command or selection reloads the page. Text an agent typed but did not submit is lost. Pages last used by a person, Keep Page Loaded panes, and pages waiting for human help or paused by an anti-bot warning stay loaded. `BMUX_UNLOAD_IDLE_AUTOMATION_PROFILE=NAME` applies a five-minute limit to one profile when this setting is off.
 
 Linux hosts with a small `/dev/shm` can set `BMUX_DISK_SHARED_MEMORY=1` before launch to use Chromium's disk-backed shared-memory path. Use a disk-backed `/tmp` for this option. It takes effect when the host starts.
 
