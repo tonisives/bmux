@@ -1859,9 +1859,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       || [...permissions.values()].some(request => request.paneId === tabId) || downloads.some(download => download.profileId === pane.profileId && download.active)
   }
   let idleAutomationPage = (tabId: string, last: number) => {
+    let configured = configuration?.memory.agentIdleUnloadMinutes ?? 0
+    if (!configured && !idleAutomationProfile) return false
     let { pane, session } = tabById(model, tabId)
     let profile = resolve(model.profiles, pane.profileId, 'Profile')
-    let minutes = configuration?.memory.agentIdleUnloadMinutes || (profile.name === idleAutomationProfile ? 5 : 0)
+    let minutes = configured || (profile.name === idleAutomationProfile ? 5 : 0)
     if (!minutes || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < minutes * 60_000) return false
     return profile.background && pane.lastUsedBy === 'agent'
       && !controls.get(session.id) && !managedConnection(pane)
