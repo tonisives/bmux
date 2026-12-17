@@ -115,6 +115,29 @@ test('idle automation profile releases a stalled background renderer and preserv
   } finally { await f.cleanup() }
 })
 
+test('agent idle setting unloads agent pages in every background profile and wakes them on use', async () => {
+  let f = await fixture()
+  try {
+    let application = await f.launch()
+    for (let target of [f.first, f.sibling, f.kept, f.guard]) await expect.poll(() => f.requests.get(new URL(target.pane.url).pathname) ?? 0).toBe(1)
+    let cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: { ...process.env, BMUX_DATA_DIR: f.directory, BMUX_AGENT_ID: 'test-agent' }, timeout: 15000 })).stdout).result
+    expect(await cli('settings', 'agent-idle-unload', '10')).toEqual({ minutes: 10 })
+    await expect.poll(async () => (await f.rpc('state')).memory.agentIdleUnloadMinutes).toBe(10)
+    await expect(cli('settings', 'agent-idle-unload', 'soon')).rejects.toThrow()
+    expect(await cli('settings', 'agent-idle-unload')).toEqual({ minutes: 10 })
+    for (let target of [f.first, f.guard, f.kept]) await f.rpc('navigate', { tab: target.pane.id, url: `${f.url}/used` })
+    let runtimeState = async (target: typeof f.first) => (await f.rpc('list-panes', { window: target.window.id }))[0].runtimeState
+    await application.evaluate(() => { let now = Date.now; Date.now = () => now() + 11 * 60_000 })
+    await expect.poll(() => runtimeState(f.first), { timeout: 35000 }).toBe('unloaded')
+    await expect.poll(() => runtimeState(f.guard), { timeout: 35000 }).toBe('unloaded')
+    // No agent used the sibling, and the kept pane opts out.
+    expect(await f.contents(f.sibling.pane.id)).not.toBeNull()
+    expect(await f.contents(f.kept.pane.id)).not.toBeNull()
+    expect((await f.rpc('dom', { tab: f.first.pane.id })).content).toContain('Restored fixture')
+    expect(await f.contents(f.guard.pane.id)).toBeNull()
+  } finally { await f.cleanup() }
+})
+
 test('headless background restore opt-in preserves state and wakes only addressed panes through guards', async () => {
   let f = await fixture()
   try {

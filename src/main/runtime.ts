@@ -1859,10 +1859,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       || [...permissions.values()].some(request => request.paneId === tabId) || downloads.some(download => download.profileId === pane.profileId && download.active)
   }
   let idleAutomationPage = (tabId: string, last: number) => {
-    if (!idleAutomationProfile || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < 5 * 60_000) return false
     let { pane, session } = tabById(model, tabId)
     let profile = resolve(model.profiles, pane.profileId, 'Profile')
-    return profile.background && profile.name === idleAutomationProfile && pane.lastUsedBy === 'agent'
+    let minutes = configuration?.memory.agentIdleUnloadMinutes || (profile.name === idleAutomationProfile ? 5 : 0)
+    if (!minutes || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < minutes * 60_000) return false
+    return profile.background && pane.lastUsedBy === 'agent'
       && !controls.get(session.id) && !managedConnection(pane)
       && !attention.active().some(request => request.pane === tabId)
       && !automationSafety?.status().profiles.some(usage => usage.profileId === profile.id && usage.warning)
@@ -1911,7 +1912,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let checkIdleTabs = async () => {
     let minutes = configuration?.memory.idleUnloadMinutes ?? 0
     let limit = configuration?.memory.maxLoadedBackgroundPages ?? DEFAULT_MEMORY.maxLoadedBackgroundPages
-    if ((!minutes && !limit && !idleAutomationProfile) || idleCheckRunning || shuttingDown) return
+    if ((!minutes && !limit && !idleAutomationProfile && !configuration?.memory.agentIdleUnloadMinutes) || idleCheckRunning || shuttingDown) return
     idleCheckRunning = true
     try {
       let hidden = [...tabs].filter(([id, live]) => !remotePages.has(id) && !live.disposed && !live.contents.isDestroyed() && !tabIsVisible(id))
@@ -4241,6 +4242,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         record.paused = item.isPaused(); record.canResume = item.canResume()
       }
       publish(); return { id: record.id, state: record.state }
+    }
+    if (method === 'settings.agent-idle-unload') {
+      if (!configuration) throw new Error('Configuration is not ready')
+      if (args.minutes !== undefined) configuration.update(['memory', 'agentIdleUnloadMinutes'], args.minutes)
+      return { minutes: args.minutes ?? configuration.memory.agentIdleUnloadMinutes }
     }
     if (method === 'settings.prefix') {
       let key = required(args, 'key').toLowerCase()

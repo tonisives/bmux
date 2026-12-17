@@ -56,6 +56,7 @@ Tools:    dark on|off|system|inherit -t PANE [--scope site|profile|global]
           adblock on|off|inherit -t PANE [--scope site|profile|global]
           update-filters | reload-scripts
 Other:    permission list | permission respond ID [--allow]
+          settings agent-idle-unload [MINUTES] (unload idle agent pages; 0 turns it off)
           settings prefix LETTER | downloads [--profile PROFILE_ID] | status | quit
           memory [--history]
           download pause|resume|cancel|reveal ID --profile PROFILE_ID
@@ -188,6 +189,7 @@ let parseCommand = () => {
   if (command === 'download') args.id = positional[0] ?? args.id
   if (method === 'permission.respond') args.id = positional[0] ?? args.id
   if (method === 'settings.prefix') args.key = positional[0] ?? args.key
+  if (method === 'settings.agent-idle-unload' && positional[0] !== undefined) args.minutes = Number(positional[0])
   if (method === 'plugin.run') { args.action = positional[0]; args.parameters = JSON.parse(args.parameters ?? '{}') }
   if (['record.stop','record.reveal','record.play'].includes(method)) args.id=positional[0]??args.id
   if(command === 'hooks'){args.id=positional[0]??args.id;if(['create','update'].includes(subcommand))args.config=JSON.parse(fs.readFileSync(args.stdin ? 0 : path.resolve(args.file),'utf8'))}
