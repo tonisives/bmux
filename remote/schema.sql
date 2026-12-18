@@ -109,6 +109,7 @@ ALTER TABLE bmux_push_outbox ADD COLUMN IF NOT EXISTS event_revision integer NOT
 ALTER TABLE bmux_stream_leases ADD COLUMN IF NOT EXISTS started_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE bmux_services ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'standard';
 ALTER TABLE bmux_host_presence ADD COLUMN IF NOT EXISTS instance text;
+ALTER TABLE bmux_host_presence ADD COLUMN IF NOT EXISTS relay_connection uuid;
 ALTER TABLE bmux_host_presence ADD COLUMN IF NOT EXISTS sessions jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE bmux_host_presence ADD COLUMN IF NOT EXISTS capabilities jsonb NOT NULL DEFAULT '{}';
 

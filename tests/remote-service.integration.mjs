@@ -89,6 +89,68 @@ try {
   let nextPage = await fetch(origin).then(response => response.text())
   assert(!nextPage.includes(nonce), 'Each HTML response has a fresh nonce')
   assert.equal((await fetch(`${origin}/api/usage`)).status,401)
+  {
+    let id = crypto.randomUUID(), runtime = crypto.randomUUID()
+    let address = `ws://127.0.0.1:18888/connect?protocol=2&host=${id}&generation=${runtime}`
+    let options = { headers:{ Authorization:`Bearer ${token}` } }
+    let presence = async () => (await pool.query(
+      'SELECT connected,seen::text,generation,relay_connection FROM bmux_host_presence WHERE host=$1', [id])).rows[0]
+    let register = async () => {
+      let client = await connect(address, options)
+      await until(() => client.messages.some(message => message.type === 'ready'))
+      return client.socket
+    }
+    let disconnectOnPong = async socket => {
+      socket.pong()
+      await until(() => socket.readyState === WebSocket.CLOSED)
+    }
+
+    // A database interruption can leave a live socket and a recent timestamp on a disconnected row.
+    let first = await register()
+    await pool.query("UPDATE bmux_host_presence SET connected=false,seen=now()-interval '20 seconds' WHERE host=$1", [id])
+    let offline = await presence()
+    await disconnectOnPong(first)
+    assert.deepEqual(await presence(), offline, 'A pong cannot revive or refresh a disconnected host')
+    let second = await register()
+    let online = await presence()
+    assert.equal(online.connected, true)
+    assert.equal(online.generation, runtime)
+    assert.notEqual(online.relay_connection, offline.relay_connection)
+    second.pong()
+    await until(async () => (await presence()).seen !== online.seen)
+
+    // Simulate a replacement socket in the same runtime before the old close reaches PostgreSQL.
+    await pool.query('UPDATE bmux_host_presence SET relay_connection=$2 WHERE host=$1', [id, crypto.randomUUID()])
+    let replacement = await presence()
+    let lease = crypto.randomUUID()
+    await pool.query("INSERT INTO bmux_stream_leases(connection,owner,host,generation,viewer,pane,expires) VALUES($1,$2,$3,$4,'viewer','pane',now()+interval '1 minute')", [lease,owner,id,runtime])
+    await disconnectOnPong(second)
+    assert.deepEqual(await presence(), replacement, 'A superseded socket cannot disconnect its successor')
+    assert.equal((await pool.query('DELETE FROM bmux_stream_leases WHERE connection=$1', [lease])).rowCount, 1)
+
+    let newer = crypto.randomUUID()
+    await pool.query('UPDATE bmux_host_presence SET generation=$2 WHERE host=$1', [id,newer])
+    let stale = await connect(address, options)
+    await until(() => stale.socket.readyState === WebSocket.CLOSED)
+    assert.equal(stale.messages.some(message => message.type === 'ready'), false)
+    assert.equal((await presence()).generation, newer)
+    await pool.query('UPDATE bmux_host_presence SET connected=false WHERE host=$1', [id])
+    let expired = await register()
+    await pool.query("UPDATE bmux_host_presence SET seen=now()-interval '91 seconds' WHERE host=$1", [id])
+    let old = await presence()
+    await disconnectOnPong(expired)
+    await until(async () => !(await presence()).connected)
+    assert.equal((await presence()).seen, old.seen, 'An expired registration cannot refresh itself')
+
+    let revoked = await register()
+    await pool.query('UPDATE bmux_services SET revoked=true WHERE id=$1', [service])
+    let last = await presence()
+    await disconnectOnPong(revoked)
+    await until(async () => !(await presence()).connected)
+    assert.equal((await presence()).seen, last.seen)
+    await assert.rejects(connect(address, options))
+    await pool.query('UPDATE bmux_services SET revoked=false WHERE id=$1', [service])
+  }
   let host = crypto.randomUUID(), generation = crypto.randomUUID()
   await assert.rejects(connect(`ws://127.0.0.1:18888/connect?host=${host}&generation=${generation}`, { headers:{ Authorization:`Bearer ${token}` } }))
   let browser = await connect(`ws://127.0.0.1:18888/connect?protocol=2&host=${host}&generation=${generation}`, { headers:{ Authorization:`Bearer ${token}` } })
