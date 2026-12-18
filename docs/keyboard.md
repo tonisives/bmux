@@ -15,7 +15,7 @@ The default prefix is Control+B. Press the next key within 1.6 seconds.
 | o | Next pane |
 | z | Toggle the selected pane between split and full-window views |
 | s | Show sessions |
-| : | Open command prompt |
+| : | Open the command prompt across the current window |
 | ? | Show help and shortcuts |
 | , / r | Rename internal window |
 | x | Close pane |
@@ -75,6 +75,16 @@ Common direct shortcuts:
 | Command+. (macOS) / Control+. (Linux and Windows) | Pin or unpin the current window |
 | F1 | Show help and shortcuts |
 | Escape | Dismiss a prompt or stop loading |
+
+Find replaces the active pane’s address bar until you press Escape.
+Enter moves forward and Shift+Enter moves back. Press Ctrl+Enter to return
+to the page and keep the current match highlighted.
+With the [Vim-style `/` shortcut](#two-letter-sequences), Enter does this directly.
+The `n/N` indicator means the query is read-only. Press `n` for the next
+match or `N` for the previous one. Both wrap around. Click the query
+or use the Find shortcut again to edit it.
+The shortcuts `find-next` and `find-previous` only
+apply during a search and leave text fields alone by default.
 
 Window tabs show a colored age since the last agent action or page interaction (mouse movement, clicking, scrolling, or typing): `jn` for under a minute, then `13m`, `2h`, or `3d`. Ages update while idle: green under an hour, amber under a day, and red from one day onward. Opening, selecting, or focusing a window does not reset its activity age. Hover the age for the full activity time; the sessions picker retains separate last-visit times. Pinned windows keep their compact icon.
 

@@ -90,6 +90,10 @@ window, which also has an option for a device or hardware key.
 Each proxy connection in a profile has its own Bitwarden sign-in. Sign in once on
 each connection whose sites use Bitwarden passkeys.
 
+After you sign in, Bitwarden shows its icon in login fields. To hide it, use
+Bitwarden's **Settings → Autofill**. The icon does not appear while a connection is
+signed out; open Bitwarden from the toolbar instead.
+
 Sites that accept only hardware keys, such as npm's YubiKey 2FA, skip the question
 and wait for a key touch. Background conditional autofill does not ask or open a
 window. Startup checks and opening the unlock window each have a five-second bound

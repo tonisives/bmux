@@ -412,7 +412,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let favicons: Record<string, string> = {}
   let faviconCache = createFaviconCache(dataDirectory)
   let faviconRevisions = new Map<string, number>()
-  let findResults: Record<string, FindResult> = {}
+  let findResults: Record<string, FindResult & { clientId?: string }> = {}
   let permissions = new Map<string, PendingPermission>()
   let permissionGrants = new Map<string, boolean>()
   let mediaTabs = new Set<string>()
@@ -1366,7 +1366,13 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined; pendingFollowUp = undefined
     return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE)
   }
-  let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>) => {
+  let clearFind = (tabId: string) => {
+    let contents = tabs.get(tabId)?.contents
+    if (contents && !contents.isDestroyed()) contents.stopFindInPage('clearSelection')
+    delete findResults[tabId]
+  }
+  let isFindRepeat = (action: string) => action === 'find-next' || action === 'find-previous'
+  let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>, key?: string) => {
     let client = model.clients.find(client => client.id === focusedClientId)
     if (!client || automatedContents.has(webContents.getFocusedWebContents()?.id ?? -1)) return
     if (model.sessions.find(session => session.id === client.sessionId)?.remote && remoteWorkspaceShortcut(action)) return
@@ -1381,10 +1387,23 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let invoke = (command: Command) => { void execute(command, client.id).catch(onError) }
     let pane = client.paneId ? paneById(model, client.paneId).pane : undefined
     let tab = pane?.id
-    let control = (name: string) => { pointerTarget = undefined; let chrome = name === 'address' && pane && !client.zoomedPaneId ? focused.floats.get(pane.id) ?? focused.chrome : focused.chrome; chrome.webContents.focus(); chrome.webContents.send('focus-control', name) }
+    let control = (name: string) => {
+      pointerTarget = undefined
+      let frame = pane && !client.zoomedPaneId ? focused.floats.get(pane.id) : undefined
+      let chrome = frame && ['address', 'find', 'vim-find'].includes(name) ? frame : focused.chrome
+      if (frame && chrome !== frame) frame.webContents.send('focus-control', 'dismiss')
+      chrome.webContents.focus()
+      chrome.webContents.send('focus-control', name)
+    }
     if (action === 'prefix') { prefixUntil = Date.now() + (configuration?.keyboard.prefixTimeoutMs ?? 1600); return }
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
+    if (action === 'find' && key === '/') { control('vim-find'); return }
+    if (isFindRepeat(action) && tab) {
+      let result = findResults[tab]
+      if (result?.clientId === client.id) invoke({ method: 'find', args: { tab, text: result.text, next: true, forward: action === 'find-next' } })
+      return
+    }
     if ((action === 'toggle-dark' || action === 'toggle-adblock') && tab) { invoke({ method: 'browser.set', args: { tab, setting: action === 'toggle-dark' ? 'darkMode' : 'adblock', value: 'toggle', ...(action === 'toggle-dark' ? { scope: 'profile' } : {}) } }); return }
     if (action.startsWith('plugin:')) { try { plugins?.run(action.slice(7), { clientId: client.id }, {}, true) } catch (error) { onError(error) }; return }
     let session = model.sessions.find(session => session.id === client.sessionId)!
@@ -1421,7 +1440,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       invoke(command)
     } catch (error) { onError(error) }
   }
-  let dispatchBinding = (binding: Shortcut) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding)
+  let dispatchBinding = (binding: Shortcut, key?: string) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding, key)
   let closeFocusedWindow = () => {
     let focused = [...clients.values()].find(client => client.window.isFocused()) ?? (focusedClientId ? clients.get(focusedClientId) : undefined)
     focused?.window.close()
@@ -1472,6 +1491,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = client ? clients.get(client.id) : undefined
     let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
     let live = pane?.id ? tabs.get(pane.id) : undefined
+    if (isFindRepeat(shortcutAction(binding)) && (!pane || findResults[pane.id]?.clientId !== client?.id)) return false
     let inputLocked = live?.inputLock?.contents === contents
     let paneFocused = !!owner?.window.isFocused() && contents.isFocused() && (live?.contents === contents || inputLocked) && live?.parent === owner.window && !overlays.has(client!.id)
     return shortcutMatchesContext(binding, paneFocused, inputLocked ? false : paneFocused ? pageTools?.editing(pane!.id!) : undefined)
@@ -1566,7 +1586,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (!ordinaryKeyDown) return
       // The page can regain focus while a renderer control remains open. Let the
       // website receive Escape, but also give the renderer a chance to dismiss it.
-      if (input.key === 'Escape' && contents !== focused.chrome.webContents) focused.chrome.webContents.send('focus-control', 'dismiss')
+      if (input.key === 'Escape' && contents !== focused.chrome.webContents) {
+        focused.chrome.webContents.send('focus-control', 'dismiss')
+        if (selected && contents === selectedContents) focused.floats.get(selected)?.webContents.send('focus-control', 'dismiss')
+      }
       if (matchesBinding(keyboard.prefix, input)) { event.preventDefault(); dispatchShortcut('prefix'); return }
       if (Date.now() < prefixUntil) {
         prefixUntil = 0
@@ -1589,9 +1612,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       let entry = Object.entries(keyboard.shortcuts).find(([key]) => matchesBinding(key, input))
       if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
+      if (input.isComposing && isFindRepeat(shortcutAction(entry[1]))) return
       // Escape must also reach websites so they can dismiss dialogs and overlays.
       if (input.key !== 'Escape' || shortcutAction(entry[1]) !== 'stop') event.preventDefault()
-      dispatchBinding(entry[1])
+      dispatchBinding(entry[1], entry[0])
     })
     contents.on('before-mouse-event', (event, mouse) => {
       if (mouse.type === 'mouseDown') syncPageSelection(contents)
@@ -1675,6 +1699,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     parent.contentView.addChildView(view)
     view.setBounds({ x: 0, y: 0, width: 1280, height: 800, ...lockedViewport(tabId) })
     let contents = view.webContents
+    if (pane.muted) contents.setAudioMuted(true)
     let live: LiveTab = { view, contents, parent, disposed: false, ready: Promise.resolve() }
     filePickers.watchPage(tabId, contents, () => !isLiveTabOpen(live) || live.parent.isDestroyed() ? { visible: false } : { windowId: live.parent.id, visible: live.parent.isVisible() && !live.parent.isMinimized() && view.getVisible() })
     let installSwipe = process.platform === 'darwin' ? createSwipeNavigation(contents, () => isLiveTabOpen(live) && !live.remoteFrame && !automatedContents.has(contents.id) && [...clients].some(([id, owner]) => owner.window === live.parent && owner.window.isFocused() && !overlays.has(id) && view.getVisible()), () => ({ window: live.parent, bounds: view.getBounds(), order: live.parent.contentView.children.indexOf(view) }), {
@@ -1926,7 +1951,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     contents.on('before-mouse-event', (_event, mouse) => {
       if (mouse.type === 'mouseDown') {
         let owner = [...clients.values()].find(client => client.window === live.parent)
-        if (owner) { owner.chrome.webContents.send('focus-control', 'dismiss') }
+        owner?.chrome.webContents.send('focus-control', 'dismiss')
+        owner?.floats.get(tabId)?.webContents.send('focus-control', 'dismiss')
       }
     })
     contents.on('focus', () => { syncPageSelection(contents, true) })
@@ -2153,10 +2179,13 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       || downloads.some(download => download.profileId === pane.profileId && download.active)
   }
   let idleAutomationPage = (tabId: string, last: number) => {
-    if (!idleAutomationProfile || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < 5 * 60_000) return false
+    let configured = configuration?.memory.agentIdleUnloadMinutes ?? 0
+    if (!configured && !idleAutomationProfile) return false
     let { pane, session } = tabById(model, tabId)
     let profile = resolve(model.profiles, pane.profileId, 'Profile')
-    return profile.background && profile.name === idleAutomationProfile && pane.lastUsedBy === 'agent'
+    let minutes = configured || (profile.name === idleAutomationProfile ? 5 : 0)
+    if (!minutes || Date.now() - Math.max(last, activeAgents.get(tabId)?.lastUsed ?? 0) < minutes * 60_000) return false
+    return profile.background && pane.lastUsedBy === 'agent'
       && !controls.get(session.id) && !managedConnection(pane)
       && !attention.active().some(request => request.pane === tabId)
       && !automationSafety?.status().profiles.some(usage => usage.profileId === profile.id && usage.warning)
@@ -2204,7 +2233,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let checkIdleTabs = async () => {
     let minutes = configuration?.memory.idleUnloadMinutes ?? 0
     let limit = configuration?.memory.maxLoadedBackgroundPages ?? DEFAULT_MEMORY.maxLoadedBackgroundPages
-    if ((!minutes && !limit && !unloadIdleAccountPages && !idleAutomationProfile) || idleCheckRunning || shuttingDown) return
+    if ((!minutes && !limit && !unloadIdleAccountPages && !idleAutomationProfile && !configuration?.memory.agentIdleUnloadMinutes) || idleCheckRunning || shuttingDown) return
     idleCheckRunning = true
     try {
       let hidden = [...tabs].filter(([id, live]) => !remotePages.has(id) && !live.disposed && !live.contents.isDestroyed() && !tabIsVisible(id))
@@ -2438,6 +2467,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let window = model.sessions.flatMap(session => session.windows).find(window => window.id === client.windowId)
     let visible = client.zoomedPaneId ? [] : window?.floating ?? []
     for (let [paneId, frame] of live.floats) if (!visible.some(item => item.paneId === paneId)) {
+      if (findResults[paneId]?.clientId === client.id) clearFind(paneId)
       live.window.contentView.removeChildView(frame); frame.webContents.close(); live.floats.delete(paneId); live.floatingBounds.delete(paneId)
     }
     for (let placement of visible) {
@@ -3367,6 +3397,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         let live = tabs.get(pane.id)
         if (!live || live.disposed || live.contents.isDestroyed()) continue
         live.contents.setAudioMuted(muted)
+        if (pane.muted && !muted) delete pane.muted
         audio[pane.id] = { playing: audio[pane.id]?.playing ?? false, muted }
       }
       publish()
@@ -4046,6 +4077,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let restoredProfile = args.name === undefined ? undefined : model.closedSessionProfiles?.[name]
       let profile = resolve(model.profiles, args.profile ?? (args.private === true ? 'default' : restoredProfile ?? model.newSessionProfileId ?? 'default'), 'Profile')
       let session = newSession(name, profile.id, args.private === true, model)
+      if (args.muted === true) session.windows[0].panes[0].muted = true
       initializeFingerprint(session.windows[0],session.windows[0].panes[0])
       updateAgentInfo(session.windows[0].panes[0], args)
       if (args.profile !== undefined) session.profileExplicit = true
@@ -4168,6 +4200,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let session = resolve(model.sessions, args.session, 'Session')
       let automaticName = args.name === undefined
       let window = newWindow(String(args.name ?? `window-${session.windows.length + 1}`), resolve(model.profiles, args.profile ?? session.defaultProfileId, 'Profile').id, automaticName, model)
+      if (args.muted === true) window.panes[0].muted = true
       if (args._skipInitialAddress === true) window.panes[0].skipInitialAddress = true
       if (args._bookmarkSource) window.panes[0].bookmarkSource = args._bookmarkSource as { profileId: string; bookmarkId: string }
       updateAgentInfo(window.panes[0], args)
@@ -4670,6 +4703,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       publish(); return { id: record.id, state: record.state }
     }
+    if (method === 'settings.agent-idle-unload') {
+      if (!configuration) throw new Error('Configuration is not ready')
+      if (args.minutes !== undefined) configuration.update(['memory', 'agentIdleUnloadMinutes'], args.minutes)
+      return { minutes: args.minutes ?? configuration.memory.agentIdleUnloadMinutes }
+    }
     if (method === 'settings.prefix') {
       let key = required(args, 'key').toLowerCase()
       if (!/^[a-z]$/.test(key)) throw new Error('Prefix key must be one letter (used with Control)')
@@ -4683,13 +4721,13 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (method === 'quit') { setTimeout(() => app.quit(), 100); return { quitting: true } }
     if (method === 'find') {
       let tabId = required(args, 'tab'); tabById(model, tabId)
-      let contents = (await ensureLiveTab(tabId)).contents
       let text = String(args.text ?? '')
-      if (!text) { contents.stopFindInPage('clearSelection'); delete findResults[tabId]; publish(); return { text } }
+      if (!text) { clearFind(tabId); publish(); return { text } }
+      let contents = (await ensureLiveTab(tabId)).contents
       let current = findResults[tabId], repeat = args.next === true && current?.text === text
       // Electron's findNext option starts a new session when true.
       let requestId = contents.findInPage(text, { findNext: !repeat, forward: args.forward !== false })
-      findResults[tabId] = { requestId, text, matches: repeat ? current.matches : 0, activeMatchOrdinal: repeat ? current.activeMatchOrdinal : 0, finalUpdate: false }
+      findResults[tabId] = { clientId: sourceClientId, requestId, text, matches: repeat ? current.matches : 0, activeMatchOrdinal: repeat ? current.activeMatchOrdinal : 0, finalUpdate: false }
       publish(); return { text, requestId }
     }
     if (method === 'site-data.clear') {
@@ -4872,8 +4910,28 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           return result.result.value ?? null
         }
         if (method === 'dom') {
-          let result = await cdp(tabId, 'Runtime.evaluate', { expression: args.html === true ? 'document.documentElement.outerHTML' : 'document.body?.innerText ?? ""', returnByValue: true }, undefined, true)
-          return { pane: tabId, url: contents.getURL(), content: result.result.value }
+          let selector = args.selector === undefined ? undefined : required(args, 'selector')
+          let limit = args.limit === undefined ? undefined : Number(args.limit)
+          if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('DOM limit must be a positive integer')
+          let element = selector ? `document.querySelector(${JSON.stringify(selector)})` : args.html === true ? 'document.documentElement' : 'document.body'
+          // Bound the text in the page before transferring it over CDP. Count Unicode code points.
+          let expression = `(() => {
+            let element = ${element}
+            if (!element && ${!!selector}) return null
+            let content = ${args.html === true ? 'element?.outerHTML' : 'element?.innerText ?? element?.textContent'} ?? ""
+            let limit = ${limit ?? 'undefined'}
+            if (limit === undefined) return { content }
+            let end = 0, count = 0
+            for (let character of content) {
+              if (count++ === limit) break
+              end += character.length
+            }
+            return { content: content.slice(0, end), truncated: end < content.length }
+          })()`
+          let result = await cdp(tabId, 'Runtime.evaluate', { expression, returnByValue: true }, undefined, true)
+          if (result.exceptionDetails) throw new Error(selector ? 'Invalid DOM selector' : 'Unable to read DOM')
+          if (result.result.value === null) throw new Error('DOM selector not found')
+          return { pane: tabId, url: contents.getURL(), ...result.result.value, ...(selector ? { selector } : {}) }
         }
         if (method === 'cdp') return await cdp(tabId, required(args, 'method'), (args.params ?? {}) as Record<string, unknown>, typeof args.sessionId === 'string' ? args.sessionId : undefined, false, true, args.scrolling)
         if (method === 'screenshot') {

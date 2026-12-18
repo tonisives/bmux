@@ -195,6 +195,63 @@ test('primary platform shortcut opens find in the current page', async () => {
   await expect.poll(nativeVisible).toBe(true)
 })
 
+test('find stays in its pane while the command finder spans the window', async () => {
+  let current = await state(), client = current.clientId
+  let original = current.model.clients.find((item: { id: string }) => item.id === client).paneId
+  let second = await rpc('split-window', { client, pane: original, axis: 'horizontal', url: `${url}/second` })
+  let left = chrome.locator(`[data-pane-id="${original}"]`), right = chrome.locator(`[data-pane-id="${second.id}"]`)
+  let status = chrome.getByRole('contentinfo', { name: 'Browser status' })
+  let search = async (controls: Page) => {
+    await rpc('select-pane', { client, pane: second.id })
+    await rpc('focus-page', { client })
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${url}/second`)
+    await sendNativeKeys(application, [{ keyCode: 'f', modifiers: ['meta'] }])
+    let input = controls.getByRole('textbox', { name: 'Find in page', exact: true })
+    await expect(input).toBeFocused()
+    await expect(status.getByRole('button', { name: 'Command prompt', exact: true })).toBeVisible()
+    await expect(left.getByRole('group', { name: 'Pane address' })).toBeVisible()
+    await input.fill('visible native page')
+    await expect(controls.getByRole('status', { name: 'Find results' })).toHaveText('1 / 1')
+    return input
+  }
+  try {
+    await rpc('wait', { pane: second.id, selector: 'h1' })
+    await expect(right).toBeVisible()
+    let before = await right.locator('[data-pane-content]').boundingBox()
+    await search(chrome)
+    await expect(right.getByRole('textbox', { name: 'Find in page' })).toBeVisible()
+    expect(await right.locator('[data-pane-content]').boundingBox()).toEqual(before)
+    await chrome.screenshot({ path: path.resolve('artifacts/find-split.png') })
+    await right.getByRole('button', { name: 'Close find' }).click()
+    await expect(right.getByRole('group', { name: 'Pane address' })).toBeVisible()
+
+    await open()
+    let finder = chrome.getByRole('region', { name: 'Command finder', exact: true })
+    await expect(finder).toHaveCount(1)
+    let bounds = (await finder.boundingBox())!, workspace = (await chrome.getByRole('main').boundingBox())!
+    expect(bounds.x).toBe(workspace.x)
+    expect(bounds.width).toBe(workspace.width)
+    await chrome.screenshot({ path: path.resolve('artifacts/command-split.png') })
+    await prompt().press('Escape')
+    await expect(finder).toHaveCount(0)
+
+    await rpc('break-pane', { client, pane: second.id, floating: true })
+    let frame = () => application.context().pages().find(page => page.url().endsWith(`#float=${second.id}`))
+    await expect.poll(() => !!frame()).toBe(true)
+    let floating = frame()!
+    await expect(floating.getByRole('textbox', { name: 'Address', exact: true })).toBeVisible()
+    let input = await search(floating)
+    await input.press('Control+Enter')
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${url}/second`)
+    await sendNativeKeys(application, [{ keyCode: 'Escape' }])
+    await expect(input).toHaveCount(0)
+    await expect(floating.getByRole('textbox', { name: 'Address', exact: true })).toBeVisible()
+  } finally {
+    await rpc('kill-pane', { pane: second.id, confirm: true })
+    await rpc('select-pane', { client, pane: original })
+  }
+})
+
 test('command arguments, completion, history, and keyboard result selection work together', async () => {
   await open(); await prompt().fill('new-window -n "two words"'); await prompt().press('Enter')
   await expect(chrome.getByRole('button', { name: '2:two words*', exact: true })).toBeVisible()

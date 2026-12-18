@@ -75,6 +75,19 @@ if (( CURRENT == 2 )); then
   return
 fi
 
+if [[ $PREFIX == --* ]]; then
+  local -a options
+  options=('--help' '--brief' '--long')
+  case $words[2] in
+    new-session|new-window) options+=('--profile' '--muted') ;;
+    dom) options+=('--html' '--selector' '--limit' '--wait-for' '--timeout' '--state') ;;
+    eval) options+=('--file' '--wait-for' '--timeout' '--state') ;;
+    screenshot) options+=('--output' '--viewport' '--wait-for' '--timeout' '--state') ;;
+  esac
+  compadd -- $options
+  return
+fi
+
 if (( CURRENT == 3 )); then
   case $words[2] in
     profile)
@@ -82,7 +95,7 @@ if (( CURRENT == 3 )); then
     permission)
       subcommands=('list:List pending permissions' 'respond:Respond to a permission request') ;;
     settings)
-      subcommands=('prefix:Set the command prefix key') ;;
+      subcommands=('agent-idle-unload:Unload idle agent pages after some minutes' 'prefix:Set the command prefix key') ;;
     download)
       subcommands=('pause:Pause a download' 'resume:Resume a download' 'cancel:Cancel a download' 'reveal:Reveal a download') ;;
     plugin)

@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
+import { bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
 
 let source = 'before;const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})};after'
 
@@ -22,6 +22,7 @@ describe('Bitwarden inline New item compatibility', () => {
 let passkeySource = 'try{return yield i(n,t,e)}finally{null!=t.id&&(yield YO.focusTab(t.id)),null!=t.windowId&&(yield YO.focusWindow(t.windowId))}'
 let conditionalSource = 'const response = yield Promise.race([bitwardenResponse(internalAbortControllers[0]),browserResponse(internalAbortControllers[1]),]);'
 let signedOutSource = 'if(e===ad.LoggedOut)return;const t=yield this.isPasskeySettingEnabled();(yield this.getAuthStatus())!==ad.LoggedOut&&void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager.removeAllActiveRequests());if((yield this.authService.getAuthStatus())===ad.LoggedOut)return!1;const r=yield ze(this.domainSettingsService.blockedInteractionsUris$);const a=yield ze(this.configService.serverConfig$);return!(t===a.environment.vault)'
+let fieldIconSource = 'af=new Ji(Pr,"inlineMenuVisibility",{deserializer:e=>null!=e?e:0});this.inlineMenuVisibility$=this.inlineMenuVisibilityState.state$.pipe(Y(e=>null!=e?e:0))'
 let passkeyFixture = (status = 1, choice?: string) => ({
   choose: vi.fn(async () => choice),
   request: {} as { mediation?: string }, tab: { id: 8, windowId: 0 }, unlockedStatus: 2,
@@ -131,8 +132,9 @@ describe('Bitwarden passkey startup', () => {
         await fs.mkdir(location, { recursive: true })
         await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ name: '__MSG_extName__', version: '2026.6.1' }))
         await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
+        await fs.appendFile(path.join(location, 'background.js'), `;${fieldIconSource}`)
         await fs.mkdir(path.join(location, 'popup'))
-        await fs.writeFile(path.join(location, 'popup', 'main.js'), '/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */')
+        await fs.writeFile(path.join(location, 'popup', 'main.js'), `/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */${fieldIconSource}`)
         await fs.appendFile(path.join(location, 'background.js'), ';this.backgroundSyncService.register(()=>this.fullSync());function*(e=!1){const t=yield this.syncService.getLastSync();let i=21600001;null!=t&&(i=(new Date).getTime()-t.getTime()),(e||i>=216e5)&&(yield this.syncService.fullSync(e))} /* bmux-confirm-passkey-save */')
         await fs.mkdir(path.join(location, 'content'))
         await fs.writeFile(path.join(location, 'content', 'fido2-page-script.js'), conditionalSource)
@@ -144,6 +146,8 @@ describe('Bitwarden passkey startup', () => {
       expect(upgraded).toContain('bmux-passkey-unlock-preflight')
       expect(upgraded).toContain('bmux-signed-out-passkey-hook')
       expect(upgraded).toContain('bmux-vault-refresh')
+      expect(upgraded).toContain('bmux-field-icon-default')
+      expect(await fs.readFile(path.join(managed, 'popup', 'main.js'), 'utf8')).toContain('bmux-field-icon-default')
       expect(await fs.readFile(path.join(managed, 'popup', 'main.js'), 'utf8')).toContain('bmuxRefreshVault')
       expect(await fs.readFile(path.join(managed, 'content', 'fido2-page-script.js'), 'utf8')).toContain('bmux-conditional-passkeys-no-native-probe')
       await prepareBitwardenPackage(directory, managed)
@@ -238,6 +242,24 @@ describe('Bitwarden passkey startup', () => {
 
   it('rejects an unknown pinned bundle instead of silently missing the patch', () => {
     expect(() => patchBitwardenPasskeys('changed bundle')).toThrow('passkey compatibility target was not found')
+  })
+})
+
+describe('Bitwarden field icon', () => {
+  // The worker and popup name the stream helper and the "off" value differently.
+  it.each([
+    ['worker', fieldIconSource],
+    ['popup', fieldIconSource.replaceAll('e?e:0', 'e?e:Wa').replace('Y(e=>', '(0,l.T)(e=>')],
+  ])('is on in the %s until the user turns it off', (_name, original) => {
+    let patched = patchBitwardenFieldIcon(original)
+    let read = patched.match(/e=>null!=e\?e:[\w$]+/g)!.map(code => vm.runInNewContext(code) as (value: unknown) => unknown)
+    expect(read).toHaveLength(2)
+    for (let value of read) expect([null, undefined, 0, 1, 2].map(value)).toEqual([2, 2, 0, 1, 2])
+    expect(patchBitwardenFieldIcon(patched)).toBe(patched)
+  })
+
+  it('rejects a changed bundle', () => {
+    expect(() => patchBitwardenFieldIcon('changed bundle')).toThrow('field icon compatibility target was not found')
   })
 })
 

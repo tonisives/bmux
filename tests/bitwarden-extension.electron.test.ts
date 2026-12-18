@@ -221,3 +221,70 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} runs a
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
+
+for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows its field icon for an account with no saved icon setting`, async ({}, testInfo) => {
+  let directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-field-icon-')))
+  await fs.writeFile(path.join(directory, 'config.yaml'), config)
+  let reports: string[] = []
+  let server = http.createServer((request, response) => {
+    if (/^\/(saved|setting)/.test(request.url!)) { reports.push(request.url!); return response.end() }
+    if (request.url !== '/login') { response.statusCode = 404; return response.end() }
+    response.setHeader('Content-Type', 'text/html')
+    response.end('<!doctype html><form><label>Email <input id="email" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>')
+  })
+  await new Promise<void>(resolve => server.listen(0, 'localhost', resolve))
+  let origin = `http://localhost:${(server.address() as { port: number }).port}`, url = `${origin}/login`
+  let installed = process.env.BMUX_TEST_INSTALLED === '1'
+  let application: Awaited<ReturnType<typeof electron.launch>> | undefined
+  let start = async () => {
+    application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    return application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+  }
+  try {
+    let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
+    let background = path.join(packagePath, 'background.js'), source = await fs.readFile(background, 'utf8')
+    // Bitwarden offers its icon only to a signed-in account. Save a locked one
+    // after Bitwarden has prepared its storage.
+    let user = '00000000-0000-4000-8000-000000000001'
+    let token = [{ alg: 'none', typ: 'JWT' }, { sub: user, email: 'fixture@example.test', exp: 4102444800 }].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.fixture'
+    // Bitwarden refuses servers without HTTPS, which keeps this account offline.
+    let environment = { region: 'Self-hosted', urls: { base: origin } }
+    let account = {
+      global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } },
+      global_account_activeAccountId: user,
+      global_environment_environment: environment,
+      [`user_${user}_environment_environment`]: environment,
+      [`user_${user}_token_accessToken`]: token,
+    }
+    let saved = Object.fromEntries(Object.entries(account).map(([key, value]) => [key, { __json__: true, value: JSON.stringify(value) }]))
+    await fs.writeFile(background, `${source}\n;(async () => { while ((await chrome.storage.local.get('stateVersion')).stateVersion == null) await new Promise(resolve => setTimeout(resolve, 100)); await chrome.storage.local.set(${JSON.stringify(saved)}); await fetch('${origin}/saved') })();`)
+    let chrome = await start()
+    await chrome.evaluate(path => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path } }), packagePath)
+    await expect.poll(() => reports, { timeout: 20000 }).toContain('/saved')
+    await closeTestApplication(application)
+    application = undefined
+
+    await fs.writeFile(background, `${source}\n;chrome.storage.local.get(null).then(values => fetch('${origin}/setting/' + Object.keys(values).some(key => key.includes('inlineMenuVisibility')) + '/' + ('global_account_activeAccountId' in values)));`)
+    chrome = await start()
+    // The icon must come from the default, not from a saved setting.
+    await expect.poll(() => reports, { timeout: 20000 }).toContain('/setting/false/true')
+    await chrome.getByRole('button', { name: 'Address', exact: true }).click()
+    let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
+    await address.fill(url); await address.press('Enter')
+    await expect.poll(() => application!.context().pages().some(page => page.url() === url)).toBe(true)
+    let page = application!.context().pages().find(page => page.url() === url)!
+    // The icon is an extension frame in its own process; ask Electron for it.
+    let frames = () => application!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.mainFrame.framesInSubtree.map(frame => frame.url), url)
+    await expect(async () => {
+      await page.locator('#email').click()
+      await page.locator('#password').click()
+      await expect.poll(async () => (await frames()).some(frame => frame.includes('/overlay/menu-button.html')), { timeout: 3000 }).toBe(true)
+    }).toPass({ timeout: 30000 })
+    await page.screenshot({ path: testInfo.outputPath('field-icon.png') })
+  } finally {
+    await closeTestApplication(application)
+    await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() })
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})

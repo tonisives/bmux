@@ -26,6 +26,9 @@ let fixture = `<!doctype html><title>Swipe fixture</title><style>
 </style><h1>Swipe fixture</h1><div id="fixed"></div><a id="popup" href="/preview-two" target="_blank" rel="noopener">Open page</a><div id="scroller"><div></div></div><div id="vertical"><div></div></div><div id="cancel">Page gesture</div><div id="contain">Contained</div><script>
   window.identity = Math.random();
   window.wheels = 0; window.lastWheel = 0;
+  window.addEventListener('mousemove', event => {
+    if (event.isTrusted) window.pointer = { x: event.clientX, y: event.clientY };
+  });
   window.displacements = [];
   let sample = () => {
     window.displacements.push(document.documentElement.getBoundingClientRect().left);
@@ -249,11 +252,19 @@ for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolle
     #include <string.h>
     int main(int argc, char **argv) {
       if (argc != 6) return 1;
+      CGPoint point = CGPointMake(atof(argv[4]), atof(argv[5]));
+      if (!strcmp(argv[1], "move")) {
+        CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, point, kCGMouseButtonLeft);
+        CGEventSetFlags(move, 0);
+        CGEventPost(kCGHIDEventTap, move);
+        CFRelease(move);
+        return 0;
+      }
       CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, atoi(argv[3]), atoi(argv[2]));
       CGEventSetFlags(event, 0);
       int phase = !strcmp(argv[1], "begin") ? kCGScrollPhaseBegan : !strcmp(argv[1], "change") ? kCGScrollPhaseChanged : !strcmp(argv[1], "cancel") ? kCGScrollPhaseCancelled : kCGScrollPhaseEnded;
       CGEventSetIntegerValueField(event, kCGScrollWheelEventScrollPhase, phase);
-      CGEventSetLocation(event, CGPointMake(atof(argv[4]), atof(argv[5])));
+      CGEventSetLocation(event, point);
       CGEventPost(kCGHIDEventTap, event);
       CFRelease(event);
       return 0;
@@ -270,20 +281,32 @@ for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolle
   await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(page.url())
   await page.evaluate(() => scrollTo(0, 400))
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(400)
-  let location = await application.evaluate(({ BaseWindow }, url) => {
-    let window = BaseWindow.getAllWindows().find(window => window.isFocused())!
-    let view = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
-    let bounds = view.getBounds(), origin = window.getContentBounds()
-    return { x: origin.x + bounds.x + 100, y: origin.y + bounds.y + 180 }
-  }, page.url())
+  // Focus and scrollY can precede AppKit routing input to the new surface.
+  // Confirm a fresh native move in the intended page before each gesture.
+  let location: { x: number; y: number }
+  let pointAtPage = async () => {
+    let x = 100
+    await page.evaluate(() => { delete (window as any).pointer })
+    await expect(async () => {
+      x = x === 100 ? 110 : 100
+      location = await application.evaluate(({ BaseWindow }, { url, x }) => {
+        let window = BaseWindow.getAllWindows().find(window => window.isFocused())!
+        let view = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
+        let bounds = view.getBounds(), origin = window.getContentBounds()
+        return { x: origin.x + bounds.x + x, y: origin.y + bounds.y + 180 }
+      }, { url: page.url(), x })
+      await exec(executable, ['move', '0', '0', String(location.x), String(location.y)])
+      await expect.poll(() => page.evaluate(() => (window as any).pointer), { timeout: 800 }).toEqual({ x, y: 180 })
+    }).toPass({ timeout: 5000 })
+  }
   let wheel = async (phase: 'begin' | 'change' | 'end' | 'cancel', x = 0, y = 0) => {
+    if (phase === 'begin') await pointAtPage()
     let before = await page.evaluate(() => (window as any).wheels)
     await exec(executable, [phase, String(x), String(y), String(location.x), String(location.y)])
     // Quartz posting is asynchronous. Observe delivery before a following end
     // event or a hold assertion; an old lastWheel timestamp is not an ACK.
     if (x || y) await page.waitForFunction(before => (window as any).wheels > before, before)
   }
-  await exec('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); $.CGEventPost(0, $.CGEventCreateMouseEvent(null, 5, $.CGPointMake(${location.x}, ${location.y}), 0));`])
   // A real vertical gesture settles on the first page before following a link.
   await wheel('begin', 0, -5); await wheel('end')
   await page.waitForFunction(() => (window as any).wheels > 0 && performance.now() - (window as any).lastWheel > 450)
@@ -296,12 +319,6 @@ for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolle
     await rpc('wait', { tab: pane, selector: 'h1' })
     page = application.context().pages().find(page => page.url() === `${origin}/preview-two`)!
     expect(await page.evaluate(() => window.opener === null)).toBe(true)
-    location = await application.evaluate(({ BaseWindow }, url) => {
-      let window = BaseWindow.getAllWindows().find(window => window.isFocused())!
-      let view = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
-      let bounds = view.getBounds(), origin = window.getContentBounds()
-      return { x: origin.x + bounds.x + 100, y: origin.y + bounds.y + 180 }
-    }, page.url())
   }
   await expect(page).toHaveURL(`${origin}/preview-two`)
   await rpc('focus-page', { client: client.id })
@@ -351,9 +368,13 @@ for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolle
   await page.waitForFunction(() => performance.now() - (window as any).lastWheel > 400)
   expect(page.url()).toBe(`${origin}/preview-two`)
   expect(await page.evaluate(() => scrollY)).toBe(400)
+  // Wait for the cancelled preview to slide back before the next gesture.
+  await expect(async () => closeColor((await colors()).previous, [0xd9, 0xe7, 0xee])).toPass({ timeout: 5000 })
   await wheel('begin', 240, -8)
   await page.waitForFunction(() => performance.now() - (window as any).lastWheel > 500)
   expect(page.url()).toBe(`${origin}/preview-two`)
+  // The long swipe must still be held past the navigation threshold.
+  await expect(async () => closeColor((await colors()).current, [0xcc, 0x44, 0x55])).toPass({ timeout: 5000 })
   await wheel('end')
   if (route === 'history') await expect(page).toHaveURL(`${origin}/preview-one`)
   else {

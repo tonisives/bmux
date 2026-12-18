@@ -6,6 +6,7 @@ import { Pool } from 'pg'
 import { WebSocketServer, WebSocket } from 'ws'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { notifyDisconnected } from './peer-disconnect'
+import { createHostPresence } from './host-presence'
 import { googleAccessIdentity } from './google-auth'
 import { createStreamLeases } from './stream-leases'
 import type { RemoteMachine } from '../src/shared/remote-sessions'
@@ -49,6 +50,7 @@ let keyId = (key: { kty?: string; crv?: string; x?: string }) => {
 type ListedSession = { canClose?: boolean; canClosePages?: boolean; id: string; name: string; lastActivityAt?: number; panes: { id: string; title: string }[] }
 type Peer = { socket: WebSocket; owner: string; id: string; role: 'host' | 'viewer'; service?: string; generation?: string; key: unknown; alive: boolean; iceExpiresAt?: number; sessions?: ListedSession[]; machine?: RemoteMachine; tokenHash?: string; nativeSession?: string; capabilities?: RemoteCapabilities; kind?: string }
 let peers = new Map<string, Peer>()
+let registeringHosts = new Set<string>()
 let tickets = new Map<string, { owner: string; id: string; key: unknown; expires: number; desktop: boolean; tokenHash: string; nativeSession?: string }>()
 let revokedWebLogins = new Map<string, number>()
 let mobileAuth = createMobileAuth({ pool, origin: publicOrigin, googleClientId: audience, revoked: session => {
@@ -248,12 +250,13 @@ server.on('upgrade', (request, socket, head) => {
     if (peers.size >= 10000) throw new Error('Connection capacity reached')
     if (url.pathname !== '/connect') throw new Error('Invalid endpoint')
     let peer: Omit<Peer, 'socket'>
+    let presence: ReturnType<typeof createHostPresence> | undefined
     let token = request.headers.authorization?.replace(/^Bearer /, '')
     if (token) {
       let found = await pool.query('SELECT id,owner,public_key,kind FROM bmux_services WHERE token_hash=$1 AND NOT revoked', [digest(token)])
       if (!found.rowCount) throw new Error('Invalid enrollment')
       let id = url.searchParams.get('host'), generation = url.searchParams.get('generation')
-      if (!id || !generation || !/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9-]{36}$/.test(generation) || peers.has(id)) throw new Error('Invalid host identity')
+      if (!id || !generation || !/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9-]{36}$/.test(generation) || peers.has(id) || registeringHosts.has(id)) throw new Error('Invalid host identity')
       let supplied = url.searchParams.get('key')
       let key = supplied ? JSON.parse(Buffer.from(supplied, 'base64url').toString()) : found.rows[0].public_key
       if (!key) throw new Error('Host key required')
@@ -262,8 +265,7 @@ server.on('upgrade', (request, socket, head) => {
       if (instance !== null && !/^[a-f0-9-]{36}$/.test(instance) || found.rows[0].kind === 'included' && !instance) throw new Error('Invalid runtime instance')
       peer = { owner: found.rows[0].owner, id, role: 'host', service: found.rows[0].id, generation, key, alive: true, kind:found.rows[0].kind }
       if (managed && url.searchParams.get('protocol') !== '2') throw new Error('Update this host to connect to managed relay')
-      await pool.query("INSERT INTO bmux_host_presence(host,service,generation,instance) VALUES($1,$2,$3,$4) ON CONFLICT(host) DO UPDATE SET service=excluded.service,generation=excluded.generation,instance=excluded.instance,sessions='[]',capabilities='{}',connected=true,seen=now()", [id,peer.service,generation,instance])
-      await pool.query("UPDATE bmux_attention SET status='expired',resolved_at=now(),revision=revision+1 WHERE service=$1 AND host=$2 AND generation<>$3 AND status IN ('pending','verifying')", [peer.service,id,generation])
+      presence = createHostPresence(pool, { id, service: found.rows[0].id, owner: peer.owner, generation, instance, tokenHash: digest(token) })
     } else {
       let ticket = url.searchParams.get('ticket') ?? '', enrollment = tickets.get(ticket)
       tickets.delete(ticket)
@@ -279,11 +281,16 @@ server.on('upgrade', (request, socket, head) => {
       peers.get(enrollment.id)?.socket.close(1000, 'Reconnected')
       peer = { owner: enrollment.owner, id: enrollment.id, role: 'viewer', key: enrollment.key, alive: true, tokenHash: enrollment.tokenHash, nativeSession: enrollment.nativeSession }
     }
-    sockets.handleUpgrade(request, socket, head, connection => {
+    let attach = (connection: WebSocket) => {
       let current: Peer = { ...peer, socket: connection }
       peers.set(current.id, current)
-      connection.on('pong', () => { current.alive = true; if (current.role === 'host') void pool.query('UPDATE bmux_host_presence SET seen=now() WHERE host=$1 AND generation=$2', [current.id,current.generation]).catch(() => connection.close(1011, 'Presence unavailable')) })
-      connection.on('error', () => undefined)
+      connection.on('pong', () => {
+        if (peers.get(current.id) !== current || connection.readyState !== WebSocket.OPEN) return
+        current.alive = true
+        if (presence) void presence.heartbeat().then(active => {
+          if (!active) connection.close(1008, 'Host registration required')
+        }).catch(() => connection.close(1011, 'Presence unavailable'))
+      })
       refreshIce(current)
       void publish().catch(() => undefined)
       connection.on('message', raw => {
@@ -316,11 +323,11 @@ server.on('upgrade', (request, socket, head) => {
             if (current.role === 'viewer') send(host, { type: 'authorized', id: viewer.id, key: viewer.key, permission: access, owner: viewer.owner === host.owner })
             send(target, { type: 'signal', from: current.id, envelope: message.envelope }); return
           }
-          if (message.type === 'sessions' && current.role === 'host') {
+          if (message.type === 'sessions' && presence) {
             if (message.capabilities !== undefined) {
               if (!message.capabilities || typeof message.capabilities !== 'object' || Object.keys(message.capabilities).some(key => !['management','sessionCreate','pageCreate','profiles','proxy','streamQuality','verifiedAttention','fingerprints'].includes(key)) || Object.values(message.capabilities).some(value => value !== 1)) throw new Error('Invalid capabilities')
-              current.capabilities = message.capabilities
             }
+            let capabilities = message.capabilities ?? current.capabilities
             let sessions = message.sessions
             if (!Array.isArray(sessions) || sessions.length > 100 || !sessions.every((session: ListedSession) =>
               typeof session.id === 'string' && session.id.length <= 128 && typeof session.name === 'string' && session.name.length <= 256 &&
@@ -331,10 +338,11 @@ server.on('upgrade', (request, socket, head) => {
                 typeof pane.id === 'string' && pane.id.length <= 128 && typeof pane.title === 'string' && pane.title.length <= 512))) throw new Error('Invalid sessions')
             let machine = message.machine
             if (machine !== undefined && (!machine || typeof machine !== 'object' || Array.isArray(machine) || Object.keys(machine).some(key => !['name', 'platform', 'arch', 'version', 'revision'].includes(key)) || ['name', 'platform', 'arch'].some(key => typeof machine[key] !== 'string' || !machine[key].trim() || machine[key].length > 128 || /[\x00-\x1f\x7f]/.test(machine[key])) || ['version', 'revision'].some(key => machine[key] !== undefined && (typeof machine[key] !== 'string' || machine[key].length > 64 || /[\x00-\x1f\x7f]/.test(machine[key]))))) throw new Error('Invalid machine')
+            if (current.kind === 'included' && (sessions.length!==1 || sessions[0].panes.length!==1 || !capabilities?.management || capabilities.sessionCreate || capabilities.pageCreate)) throw new Error('Invalid included browser capabilities')
+            if (!await presence.report(sessions, capabilities ?? {})) return connection.close(1008, 'Host registration required')
+            current.capabilities = capabilities
             current.machine = machine
             current.sessions = sessions
-            if (current.kind === 'included' && (sessions.length!==1 || sessions[0].panes.length!==1 || !current.capabilities?.management || current.capabilities.sessionCreate || current.capabilities.pageCreate)) throw new Error('Invalid included browser capabilities')
-            await pool.query('UPDATE bmux_host_presence SET sessions=$3,capabilities=$4 WHERE host=$1 AND generation=$2',[current.id,current.generation,JSON.stringify(sessions),JSON.stringify(current.capabilities ?? {})])
             await publish(); return
           }
           if (message.type === 'usage' && current.role === 'host') {
@@ -349,13 +357,32 @@ server.on('upgrade', (request, socket, head) => {
       connection.on('close', () => {
         if (peers.get(current.id) !== current) return
         peers.delete(current.id)
-        if (current.role === 'host') {
-          void leases.release(current.id,current.generation!).catch(() => undefined)
-          void pool.query('UPDATE bmux_host_presence SET connected=false WHERE host=$1 AND generation=$2', [current.id,current.generation]).catch(() => undefined)
-        } else void pool.query('DELETE FROM bmux_stream_leases WHERE viewer=$1 RETURNING *', [current.id]).then(result => { for (let lease of result.rows) { let host = peers.get(lease.host); if (host && host.generation === lease.generation) send(host, { type: 'stream-revoked', connection: lease.connection }) } }).catch(() => undefined)
+        if (presence) void presence.disconnect().catch(() => undefined)
+        else void pool.query('DELETE FROM bmux_stream_leases WHERE viewer=$1 RETURNING *', [current.id]).then(result => { for (let lease of result.rows) { let host = peers.get(lease.host); if (host && host.generation === lease.generation) send(host, { type: 'stream-revoked', connection: lease.connection }) } }).catch(() => undefined)
         void publish().catch(() => undefined)
         void notifyDisconnected(peers, current, permission, send).catch(() => undefined)
       })
+    }
+    sockets.handleUpgrade(request, socket, head, connection => {
+      connection.on('error', () => undefined)
+      if (!presence) return attach(connection)
+      // Only publish a host after a completed WebSocket upgrade and authenticated registration.
+      connection.pause()
+      registeringHosts.add(peer.id)
+      let registration = presence
+      void registration.register().then(async accepted => {
+        if (!accepted) {
+          connection.resume()
+          return connection.close(1008, 'Host registration refused')
+        }
+        if (stopped || connection.readyState !== WebSocket.OPEN) {
+          connection.terminate()
+          await registration.disconnect()
+          return
+        }
+        attach(connection)
+        connection.resume()
+      }).catch(() => connection.terminate()).finally(() => registeringHosts.delete(peer.id))
     })
   })().catch(() => socket.destroy())
 })

@@ -95,14 +95,19 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
     await chrome.evaluate(location => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path: location } }), extensionPath)
+    let client = await chrome.evaluate(async () => (await (window as any).bmux.state()).clientId)
+    await chrome.evaluate(client => (window as any).bmux.command({ method: 'activate-client', args: { client } }), client)
     await chrome.getByRole('button', { name: 'Address', exact: true }).click()
     let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
     await address.fill(url); await address.press('Enter')
     await expect.poll(() => application.context().pages().some(page => page.url() === url)).toBe(true)
     let page = application.context().pages().find(page => page.url() === url)!
+    let focusedUrl = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
     let prompt = chrome.getByRole('alertdialog', { name: 'Sign in to this site with a passkey', exact: true })
     let choose = async (label: string) => {
       await expect(prompt).toBeVisible()
+      // The chooser can render before Electron moves focus from the page to chrome.
+      await expect.poll(focusedUrl).toBe(chrome.url())
       await prompt.getByRole('button', { name: label }).click()
       await expect(prompt).toHaveCount(0)
     }
@@ -110,6 +115,7 @@ test('locked Bitwarden passkey startup opens unlock and releases sign-in without
     await expect(page.locator('html')).toHaveAttribute('data-conditional-complete', 'true')
     expect(await page.evaluate(() => (window as any).nativePasskeyRequests)).toBe(0)
     expect(application.context().pages().filter(page => page.url().endsWith('/unlock.html'))).toHaveLength(0)
+    await expect.poll(focusedUrl).toBe(url)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await choose('Bitwarden')
     await expect(page.locator('#status')).toHaveText('NotAllowedError: Unlock Bitwarden and try passkey sign-in again.')
