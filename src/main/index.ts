@@ -1,5 +1,6 @@
 import type { ActivityTarget } from '../shared/activity'
 import { agentInfo } from '../shared/agent-info'
+import { desktopUserAgent } from '../shared/device-persona'
 import { app, ipcMain, Menu } from 'electron'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -25,6 +26,7 @@ if (!configuredDataDirectory && !fs.existsSync(defaultDataDirectory) && legacyDa
 let dataDirectory = runtimeDataDirectory(process.platform, os.homedir(), process.env)
 let background = process.env.BMUX_BACKGROUND === '1' || process.env.BROWMUX_BACKGROUND === '1' || process.argv.includes('--background')
 app.setName('bmux')
+app.userAgentFallback = desktopUserAgent(app.userAgentFallback)
 let pauseOnQuit = true
 for (let signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => { pauseOnQuit = false; app.quit() })
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp')

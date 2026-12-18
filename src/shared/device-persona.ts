@@ -66,6 +66,9 @@ export let deviceLabel = (persona?: DevicePersona) => !persona ? 'desktop' : ({
   custom: persona.platform === 'android' ? 'Android' : 'iOS',
 }[persona.preset])
 
+// Some sites, such as axiom.trade, return 404 for any user agent naming Electron.
+export let desktopUserAgent = (electronUserAgent: string) => electronUserAgent.replace(/ (?:bmux|Electron)\/\S+/gi, '')
+
 export let deviceUserAgent = (persona: DevicePersona, chromeVersion: string) => {
   if (persona.platform === 'ios') return 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1'
   let major = chromeVersion.split('.')[0]
