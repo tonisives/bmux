@@ -138,11 +138,13 @@ test('floating pane agent controls follow the page, respect stacking and overrid
     await rpc('float.bounds', { pane: floating.id, ...rect })
     await expect.poll(checkPosition).toBe(true)
     let other = await rpc('new-pane', { pane: tiled.panes[0].id, client: client.id })
-    await frame(other.id)
+    let cover = await frame(other.id)
+    await expect(cover.getByRole('textbox', { name: 'Address', exact: true })).toBeFocused()
     await rpc('float.bounds', { pane: other.id, ...rect })
     let onTop = async () => (await views())[0].children.filter(view => view.visible && (view.url.endsWith('#plugin-overlay') || view.url.endsWith(`#float=${other.id}`))).at(-1)?.url
     await expect.poll(onTop).toContain(`#float=${other.id}`)
     await rpc('select-pane', { client: client.id, pane: floating.id })
+    await expect(cover.locator('[data-floating-pane]')).toHaveAttribute('data-focused', 'false')
     await expect.poll(onTop).toContain('#plugin-overlay')
     let native = (await views())[0], button = native.children.find(view => view.visible && view.url.endsWith('#plugin-overlay'))!.bounds
     await click(native.bounds.x + button.x + button.width / 2, native.bounds.y + button.y + button.height / 2)

@@ -30,6 +30,7 @@ export let FloatingPane = () => {
   let editing = useRef(false)
   let vim = useAddressVim(undefined, undefined, address ? 'NORMAL' : 'INSERT', state?.vimEditing !== false, input, () => { input.current?.blur(); void run('focus-page') })
   let selectAddress = useAddressSelection()
+  let client = state?.model.clients.find(client => client.id === state.clientId)
   let windowState = state?.model.sessions.flatMap(session => session.windows).find(window => window.panes.some(pane => pane.id === paneId))
   let tab = windowState?.panes.find(pane => pane.id === paneId)
   let remote = state?.remoteViews?.[paneId]
@@ -61,12 +62,12 @@ export let FloatingPane = () => {
   }, [addressFocus])
   useEffect(() => { if (!editing.current) setAddress(tab?.url === 'about:blank' ? '' : tab?.url ?? '') }, [tab?.url, tab?.id])
   useEffect(() => {
-    if (!remote && tab?.url === 'about:blank' && state?.focusedClientId === state?.clientId && state?.model.clients.find(client => client.id === state.clientId)?.paneId === paneId) input.current?.focus()
+    if (!remote && tab?.url === 'about:blank' && state?.focusedClientId === state?.clientId && client?.paneId === paneId) input.current?.focus()
   }, [tab?.id])
   let focus = () => {
     editing.current = true
     vim.reset(input.current?.value ? 'NORMAL' : 'INSERT')
-    void run('select-pane', { focus: false }).then(() => run('focus-ui'))
+    if (client?.paneId !== paneId) void run('select-pane', { focus: false }).then(() => run('focus-ui'))
   }
   let blur = () => { editing.current = false }
   let change = (event: ChangeEvent<HTMLInputElement>) => { if ((event.nativeEvent as InputEvent).inputType?.startsWith('delete')) vim.reset('INSERT'); setAddress(event.target.value) }
@@ -88,7 +89,6 @@ export let FloatingPane = () => {
   let showTool = (control: PaneToolControl) => { void run('pane.control', { control }) }
   let focusPage = () => { void run('select-pane') }
   let navigation = tab && state?.navigation[tab.id]
-  let client = state?.model.clients.find(client => client.id === state.clientId)
   useEffect(() => { if (client?.paneId !== paneId) setFind(null) }, [client?.paneId])
   let dismissFind = () => { setFind(null); void run('focus-page') }
   return <section className={css.frame} data-floating-pane={paneId} data-focused={client?.paneId === paneId}>
