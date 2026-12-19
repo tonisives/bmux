@@ -1897,7 +1897,11 @@ test('switchc focuses the targeted split within a window and across windows', as
   let focusedUrl = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
   try {
     let first = window.panes[0], second = await rpc('split-window', { pane: first.id, url: secondUrl })
-    for (let pane of [first, second]) await rpc('wait', { pane: pane.id, selector: 'h1' })
+    for (let pane of [first, second]) {
+      await rpc('wait', { pane: pane.id, selector: 'h1' })
+      await expect(chrome.locator(`[data-pane-id="${pane.id}"] [data-pane-content]`)).toHaveAttribute('data-native-page', 'true')
+    }
+    await rpc('select-pane', { client: client.id, pane: first.id })
     await rpc('focus-page', { client: client.id })
     await expect.poll(focusedUrl).toBe(firstUrl)
     let switchToSecond = async () => {
