@@ -2120,21 +2120,27 @@ test('native click mode activates with Option taps and performs each click actio
       let window = current.model.sessions.find((item: { id: string }) => item.id === session.id).windows.find((item: { id: string }) => item.id === windowId)
       let created = window.panes.find((item: { id: string }) => item.id !== sourcePaneId)
       expect(created.url).toBe(`${url}/click-mode-pane-target`)
+      // The model has the target URL before the new page commits its navigation.
+      await ui(chrome, 'wait', { tab: created.id, selector: '#inc' })
       await cli('select-pane', { client: client.id, pane: sourcePaneId })
+      await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(page.url())
       return { created, window }
+    }
+    let closeLinkPane = async (pane: string) => {
+      expect(await cli('kill-pane', { pane, confirm: true })).toEqual({ closed: pane })
     }
 
     let floating = await openLinkPane('f')
     expect(floating.window.floating.some((item: { paneId: string }) => item.paneId === floating.created.id)).toBe(true)
-    await cli('kill-pane', { pane: floating.created.id, confirm: true })
+    await closeLinkPane(floating.created.id)
 
     let left = await openLinkPane('h')
     expect(left.window.layout).toMatchObject({ axis: 'horizontal', first: { paneId: left.created.id }, second: { paneId: sourcePaneId } })
-    await cli('kill-pane', { pane: left.created.id, confirm: true })
+    await closeLinkPane(left.created.id)
 
     let right = await openLinkPane('l')
     expect(right.window.layout).toMatchObject({ axis: 'horizontal', first: { paneId: sourcePaneId }, second: { paneId: right.created.id } })
-    await cli('kill-pane', { pane: right.created.id, confirm: true })
+    await closeLinkPane(right.created.id)
 
     await page.evaluate(() => {
       document.body.replaceChildren()
