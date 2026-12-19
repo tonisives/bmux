@@ -44,7 +44,7 @@ export let dockAtEdge = (window: InternalWindow, paneId: string, edge: SplitEdge
   let layout = window.layout
   if (!layout || !window.floating?.some(item => item.paneId === paneId)) return
   let added: Layout = { kind: 'pane', paneId }
-  let axis = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
+  let axis: 'horizontal' | 'vertical' = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
   let before = edge === 'left' || edge === 'top'
   window.floating = window.floating.filter(item => item.paneId !== paneId)
   window.layout = { kind: 'split', id: id('split'), axis, ratio: .5, first: before ? added : layout, second: before ? layout : added }
