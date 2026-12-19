@@ -7,7 +7,7 @@
 - Profile IDs, session IDs, window IDs, pane IDs, and tab IDs are separate identities. A profile is fixed per pane.
 - Browser operations must not activate the app or change a client's selection unless the command explicitly requests that behavior.
 - Run BMUX tests in GitHub Actions, including unit, Electron, UI and package smoke tests. Do not run local test suites or start a separate test VM.
-- Merge locally to main, keep the post-merge packaging hook, push main and wait for the Check workflow on that exact merged SHA. Record the final conclusion and run URL; queued, cancelled or older runs are not verification. Fix CI failures before calling the work complete.
+- Merge locally to main, keep the post-merge packaging hook and push main. The pushing agent owns failures. Wait for Check, Portable hosts and any other workflows triggered by that push on the exact merged SHA. Fix failures and report final conclusions and run URLs. Queued, cancelled or older runs do not count.
 - For focused CI investigation, use workflow_dispatch with test_pattern; use visual_check for browser rendering changes and repeat_each for a reproduced timing or focus failure. See docs/test-reliability.md.
 - GUI tests must establish their own window/pane selection and wait for completed scrolling, renderer updates, and native view attachment. Poll observable results instead of relying on fixed sleeps before native screenshots.
 - Use `closeTestApplication` from `tests/electron-fixture.ts` for disposable Electron shutdown and restarts. It bounds graceful shutdown and waits for process exit before profile cleanup, so renderer teardown cannot mask failed assertions or stall CI.

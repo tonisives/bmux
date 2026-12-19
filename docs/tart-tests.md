@@ -8,20 +8,22 @@ BMUX_TEST_NATIVE does not bypass this rule.
 
 1. Merge the implementation branch into main. The post-merge hook packages,
    signs and installs the app.
-2. Push main and wait for the Check workflow on that exact merged commit.
-3. Check the final conclusion and report its run URL. A queued run, cancelled
-   run or passing run on an older commit is not verification. Fix failures and
-   push again before calling the change complete.
+2. Push main and follow Check, Portable hosts and any other workflows triggered
+   by that push. Find them with `gh run list --commit "$(git rev-parse HEAD)" --event push`.
+3. Report the final conclusions and run URLs for the merged commit. The agent
+   that pushed the change fixes failures and verifies the next push. Queued,
+   cancelled or older runs do not count.
 
-New Check runs share a concurrency group per branch or PR. A newer run cancels
-an older running or pending run in that group, so quick successive merges get
-one complete verification of the latest commit. Runs created before this policy
-keep their original concurrency group.
+New pushes supersede earlier Check runs on the same branch. Manual runs have
+a separate concurrency group so a focused investigation can run alongside
+the full suite.
 
-Check runs unit/type/lint checks and the full Electron suite on its disposable
-macOS desktop. Browser UI work can request the visual check through
+Check runs unit, type and lint checks and splits the full Electron suite across
+three disposable macOS desktops. `playwright.config.ts` groups whole files by
+runtime. Focused runs search all files on one desktop.
+Browser UI work can request the visual check through
 workflow_dispatch. Focused investigation uses workflow_dispatch with test_pattern;
-see test-reliability.md. Portable-host changes also need Portable hosts.
+see test-reliability.md.
 
 Packaging on merge does not start tests or restart the running browser.
 Worktree merges do not replace the installed application.

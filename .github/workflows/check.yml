@@ -30,8 +30,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Separate new runs from runs created before automatic cancellation was enabled.
-  group: check-latest-${{ github.ref }}
+  # A focused manual run must not cancel the full check for a push.
+  group: check-latest-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -96,8 +96,6 @@ jobs:
       - name: Keep crash dialogs from obscuring later GUI tests
         run: defaults write com.apple.CrashReporter DialogType none
       - name: Electron tests
-        # Split the full suite across disposable desktops with one GUI worker each.
-        # The 394-case suite exhausted one of two shards before its final cases.
         timeout-minutes: 30
         env:
           TEST_PATTERN: ${{ inputs.test_pattern }}
@@ -112,7 +110,7 @@ jobs:
             esac
             pnpm test:electron --grep "$TEST_PATTERN" --repeat-each "$REPEAT_EACH"
           else
-            pnpm test:electron --shard "$SHARD/3"
+            BMUX_ELECTRON_SHARD="$SHARD" pnpm test:electron
           fi
       - name: Visual UI check
         if: ${{ inputs.visual_check && matrix.shard == 1 }}
