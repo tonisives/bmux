@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { closeTestApplication, waitForControlStatus } from './electron-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -100,6 +100,102 @@ test.afterAll(async () => {
   server?.closeAllConnections()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+})
+
+test('floating pane agent controls follow the page, respect stacking and override the input lock', async ({}, info) => {
+  let client = (await state()).model.clients[0]
+  let tiled = await rpc('new-window', { session: client.sessionId, client: client.id })
+  try {
+    let pageUrl = `${url}/agent`
+    let floating = await rpc('new-pane', { pane: tiled.panes[0].id, client: client.id, url: pageUrl })
+    await rpc('activate-client', { client: client.id })
+    await rpc('select-pane', { client: client.id, pane: floating.id })
+    await rpc('wait', { tab: floating.id, selector: '#counter' })
+    await frame(floating.id)
+    let cli = async (...args: string[]) => {
+      let { stdout } = await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_AGENT_ID: 'floating-fixture' }, timeout: 15000 })
+      let result = JSON.parse(stdout)
+      expect(result.ok, result.error).toBe(true)
+      return result.result
+    }
+    await waitForControlStatus(cli)
+    expect((await cli('diagnostics', '--no-start')).pid).toBe(application.process().pid)
+    await cli('dom', '-t', floating.id, '--no-start')
+    await expect.poll(async () => (await state()).lockedAgentPanes).toContain(floating.id)
+    let checkPosition = async () => {
+      let { children } = (await views())[0]
+      let page = children.find(view => view.visible && view.url === pageUrl)
+      let overlay = children.find(view => view.visible && view.url.endsWith('#plugin-overlay'))
+      if (!page || !overlay) return false
+      let { x, y, width } = page.bounds
+      return overlay.bounds.x + overlay.bounds.width === x + width - 12 && overlay.bounds.y === y + 12
+    }
+    await expect.poll(checkPosition).toBe(true)
+    let dock = application.context().pages().find(page => page.url().endsWith('#plugin-overlay'))!
+    let agent = dock.getByRole('tab', { name: 'Agent control', exact: true })
+    await expect(agent).toBeVisible()
+    let rect = { x: 95, y: 85, width: 480, height: 320, commit: true }
+    await rpc('float.bounds', { pane: floating.id, ...rect })
+    await expect.poll(checkPosition).toBe(true)
+    let other = await rpc('new-pane', { pane: tiled.panes[0].id, client: client.id })
+    await frame(other.id)
+    await rpc('float.bounds', { pane: other.id, ...rect })
+    let onTop = async () => (await views())[0].children.filter(view => view.visible && (view.url.endsWith('#plugin-overlay') || view.url.endsWith(`#float=${other.id}`))).at(-1)?.url
+    await expect.poll(onTop).toContain(`#float=${other.id}`)
+    await rpc('select-pane', { client: client.id, pane: floating.id })
+    await expect.poll(onTop).toContain('#plugin-overlay')
+    let native = (await views())[0], button = native.children.find(view => view.visible && view.url.endsWith('#plugin-overlay'))!.bounds
+    await click(native.bounds.x + button.x + button.width / 2, native.bounds.y + button.y + button.height / 2)
+    await expect(dock.getByRole('status')).toHaveText('Agent controlling · input locked')
+    await promisify(execFile)('/usr/sbin/screencapture', ['-x', info.outputPath('floating-agent.png')])
+    await dock.getByRole('button', { name: 'Allow page input (5 min)' }).click()
+    await expect.poll(async () => (await state()).lockedAgentPanes).not.toContain(floating.id)
+    await agent.click()
+    await dock.getByRole('button', { name: 'Restore agent lock' }).click()
+    await expect.poll(async () => (await state()).lockedAgentPanes).toContain(floating.id)
+  } finally {
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: tiled.id, confirm: true })
+  }
+})
+
+test('floating pane edge drag previews a split, cancels away from the edge and docks on release', async ({}, info) => {
+  let client = (await state()).model.clients[0]
+  let tiled = await rpc('new-window', { session: client.sessionId, client: client.id, url: `${url}/tiled` })
+  try {
+    let floating = await rpc('new-pane', { pane: tiled.panes[0].id, client: client.id, url: `${url}/edge` })
+    await rpc('activate-client', { client: client.id })
+    await rpc('select-pane', { client: client.id, pane: floating.id, focus: false })
+    for (let pane of [tiled.panes[0], floating]) await rpc('wait', { tab: pane.id, selector: '#counter' })
+    let identity = () => rpc('eval', { tab: floating.id, expression: 'window.identity' })
+    let original = await identity()
+    await rpc('float.bounds', { pane: floating.id, x: 120, y: 90, width: 480, height: 320, commit: true })
+    let page = await frame(floating.id)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(480)
+    let hint = page.getByRole('status').filter({ hasText: 'Release to split' })
+    let layout = async () => (await rpc('list-windows', { session: client.sessionId })).find((item: any) => item.id === tiled.id).layout
+    let knob = (await page.getByRole('button', { name: 'Move floating pane' }).boundingBox())!
+    let native = (await views())[0], rect = native.children.find(view => view.url.endsWith(`#float=${floating.id}`))!.bounds
+    let x = native.bounds.x + rect.x + knob.x + knob.width / 2, y = native.bounds.y + rect.y + knob.y + knob.height / 2
+    let left = native.bounds.x + 8, right = native.bounds.x + native.bounds.width - 8
+    await nativeMouse([{ type: 5, x, y }, { type: 1, x, y }, { type: 6, x: left, y }])
+    try {
+      await expect(hint).toHaveText('Release to split left')
+      await nativeMouse([{ type: 6, x, y }])
+      await expect(hint).toHaveCount(0)
+      await nativeMouse([{ type: 6, x: right, y }])
+      await expect(hint).toHaveText('Release to split right')
+      expect(await layout()).toEqual({ kind: 'pane', paneId: tiled.panes[0].id })
+      await page.screenshot({ path: info.outputPath('floating-split-hint.png') })
+    } finally { await nativeMouse([{ type: 2, x: right, y }]) }
+    await expect.poll(layout).toMatchObject({ kind: 'split', axis: 'horizontal', first: { paneId: tiled.panes[0].id }, second: { paneId: floating.id } })
+    await expect(chrome.locator(`[data-pane-id="${floating.id}"]`)).toBeVisible()
+    await expect.poll(async () => (await views())[0].children.find(view => view.visible && view.url === `${url}/edge`)?.bounds.x).toBeGreaterThan(native.bounds.width * .45)
+    expect(await identity()).toBe(original)
+  } finally {
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: tiled.id, confirm: true })
+  }
 })
 
 test('floating pane toolbar opens profile, extensions and page tools for its own pane', async ({}, info) => {

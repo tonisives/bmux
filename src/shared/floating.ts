@@ -5,6 +5,21 @@ export let FLOAT_CONTENT_INSET = 6
 export let FLOAT_CONTENT_VERTICAL_INSET = 8
 export let FLOAT_HEADER = 30
 export let FLOAT_RADIUS = 10
+export let splitEdges = ['left', 'right', 'top', 'bottom'] as const
+export type SplitEdge = typeof splitEdges[number]
+
+export let floatingSplitEdge = (x: number, y: number, width: number, height: number, dx: number, dy: number): SplitEdge | undefined => {
+  let distance = { left: x, right: width - x, top: y, bottom: height - y }
+  let travel = { left: -dx, right: dx, top: -dy, bottom: dy }
+  let closest: SplitEdge | undefined
+  for (let edge of splitEdges) {
+    // Sliding along an edge or clicking the handle should leave the pane floating.
+    if (travel[edge] < 6 || distance[edge] > 24) continue
+    if (!closest || distance[edge] < distance[closest]) closest = edge
+  }
+  return closest
+}
+
 export let clampFloat = (rect: FloatingPane, width: number, height: number): FloatingPane => {
   width = Math.max(1, width); height = Math.max(1, height)
   let w = Math.round(Math.min(width, Math.max(Math.min(320, width), rect.width)))

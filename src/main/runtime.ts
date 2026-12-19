@@ -100,8 +100,8 @@ import { fitPluginOverlay, pluginOverlayHeight } from '../shared/plugin-overlay'
 import type { PaneOverlayAgent, PluginOverlayBounds, PluginOverlayContent } from '../shared/plugin-overlay'
 import { captureViewportScreenshot } from './viewport-screenshot'
 import { deviceUserAgent, deviceUserAgentMetadata, deviceViewport, fittedDeviceBounds, parseDevicePersona, deviceLabel } from './device-persona'
-import { dockPane, forgetPlacement, layoutPaneIds, liftPane, raisePane, rememberPlacement } from './floating'
-import { clampFloat, FLOAT_CONTENT_INSET, FLOAT_CONTENT_VERTICAL_INSET, FLOAT_HEADER, FLOAT_RADIUS } from '../shared/floating'
+import { dockAtEdge, dockPane, forgetPlacement, layoutPaneIds, liftPane, raisePane, rememberPlacement } from './floating'
+import { clampFloat, FLOAT_CONTENT_INSET, FLOAT_CONTENT_VERTICAL_INSET, FLOAT_HEADER, FLOAT_RADIUS, splitEdges } from '../shared/floating'
 import { contextLinkExpression, resolvedContextLink } from './context-link'
 import { createClickMode } from './click-mode'
 import { createDoubleTapTracker, DEFAULT_CLICK_MODE } from '../shared/click-mode'
@@ -670,7 +670,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let client = model.clients.find(client => client.id === clientId), owner = clients.get(clientId)
     if (!client || !paneId || !owner || !visiblePaneIds(client).includes(paneId)) return
     let values = (plugins?.overlays(paneId) ?? []).filter(value => !dismissedPluginOverlays.has(clientId + ':' + value.runId))
-    let area = owner.bounds.find(bounds => bounds.paneId === paneId)
+    let area = floatBounds(client, paneId) ?? owner.bounds.find(bounds => bounds.paneId === paneId)
     if (!area || area.width < 1 || area.height < 1) return
     let pane = paneById(model, paneId).pane
     let key = clientId + ':' + paneId
@@ -740,7 +740,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (view.webContents.isLoading()) continue
       deliverOverlay(view.webContents, overlay)
       setPluginOverlayGeometry(view, { x: overlay.bounds.x, y: overlay.bounds.y, width: Math.max(1, Math.round(overlay.bounds.width * overlay.zoom)), height: Math.max(1, Math.round(pluginOverlayHeight(overlay.bounds) * overlay.zoom)) }, overlay.zoom)
-      if (!owner.window.contentView.children.includes(view)) owner.window.contentView.addChildView(view)
+      if (!owner.window.contentView.children.includes(view)) {
+        owner.window.contentView.addChildView(view)
+        // Overlay delivery also runs outside reconciliation, including after a view loads.
+        if (owner.floats.size) void scheduleVisuals()
+      }
       if (!view.getVisible()) view.setVisible(true)
     }
   }
@@ -1871,6 +1875,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       installKeys(contents)
       live.shieldPan = createViewportPan(contents, () => panArea(true), expression => contents.executeJavaScript(expression), pan, enabled => setViewportPanMode(tabId, enabled), delta => zoomViewport(tabId, delta))
       void live.shieldPan.refresh()
+      // Keep a newly attached input shield below its controls and any higher floats.
+      void scheduleVisuals()
     }, () => {
       let owner = [...clients.values()].find(owner => owner.window === live.parent)
       if (!owner) return
@@ -2726,27 +2732,25 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (overlays.has(candidate.id) && !keepsPages(candidate.id)) continue
       let window = model.sessions.flatMap(session => session.windows).find(window => window.id === candidate.windowId)
       let ordered: View[] = []
-      for (let paneId of visiblePaneIds(candidate)) {
-        if (!candidate.zoomedPaneId && window?.floating?.some(item => item.paneId === paneId)) continue
-        let page = tabs.get(paneById(model, paneId).pane.id)
-        if (page?.parent === live.window) { ordered.push(pageRoot(page)); if (page.inputLock?.view) ordered.push(page.inputLock.view); if (page.camera) ordered.push(page.camera);  }
-      }
-      for (let placement of candidate.zoomedPaneId ? [] : window?.floating ?? []) {
-        let frame = live.floats.get(placement.paneId)
-        if (frame) ordered.push(frame)
-        let page = tabs.get(paneById(model, placement.paneId).pane.id)
+      let appendPane = (paneId: string) => {
+        let page = tabs.get(paneId)
         if (page?.parent === live.window) {
           ordered.push(pageRoot(page))
           if (page.inputLock?.view) ordered.push(page.inputLock.view)
           if (page.camera) ordered.push(page.camera)
-
         }
+        let overlay = live.pluginOverlays.get(paneId)
+        if (overlay?.getVisible()) ordered.push(overlay)
+      }
+      for (let paneId of visiblePaneIds(candidate)) if (!live.floats.has(paneId)) appendPane(paneId)
+      for (let placement of candidate.zoomedPaneId ? [] : window?.floating ?? []) {
+        let frame = live.floats.get(placement.paneId)
+        if (frame) ordered.push(frame)
+        appendPane(placement.paneId)
       }
       if (keepsPages(candidate.id)) {
         raisedOverlayChrome.add(candidate.id); live.chrome.setBackgroundColor('#00000000'); ordered.push(live.chrome)
       }
-      refreshPluginOverlay(candidate.id, live)
-      for (let view of live.pluginOverlays.values()) if (view.getVisible()) ordered.push(view)
       if (live.tabTooltip.getVisible()) ordered.push(live.tabTooltip)
       let current = live.window.contentView.children.filter(view => ordered.includes(view))
       if (ordered.some((view, index) => current[index] !== view)) for (let view of ordered) live.window.contentView.addChildView(view)
@@ -3438,6 +3442,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (method === 'pane.close') return execute({ method: 'kill-pane', args: { pane: pane.id } })
       let placement = window.floating?.find(item => item.paneId === pane.id)
       if (!placement || client.zoomedPaneId) throw new Error('Pane is not floating')
+      let edge = splitEdges.find(edge => edge === args.splitEdge)
+      if (args.commit === true && edge && window.layout) {
+        dockAtEdge(window, pane.id, edge)
+        changed(); await visualQueue; return null
+      }
       let values = { x: Number(args.x), y: Number(args.y), width: Number(args.width), height: Number(args.height) }
       if (!Object.values(values).every(Number.isFinite)) throw new Error('Invalid floating bounds')
       Object.assign(placement, clampFloat({ ...placement, ...values }, client.width, client.height - 28))
