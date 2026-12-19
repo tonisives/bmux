@@ -5,7 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-let run = async (command, args) => (await promisify(execFile)(command, args, { timeout: 5000, maxBuffer: 1024 * 1024 })).stdout
+let run = async (command, args, socketPath) => (await promisify(execFile)(command, args, {
+  timeout: 5000, maxBuffer: 1024 * 1024,
+  // ClawTab invokes tmux itself. Focus may run outside the caller's tmux server.
+  env: socketPath ? { ...process.env, TMUX: socketPath + ',0,0' } : process.env,
+})).stdout
 let sessionDirectory = cwd => path.basename(cwd) || cwd
 // tmux drops soft hyphens when storing a terminal title.
 let terminalName = name => name?.replace(/\u00ad/g, '')
@@ -36,13 +40,39 @@ let readThread = async (id, env) => {
   let database = new DatabaseSync(files[0], { readOnly: true })
   try {
     let thread = database.prepare('SELECT id, name, cwd FROM threads WHERE id = ? AND archived = 0').get(id)
-    if (!thread?.name) throw new Error('Cannot identify the named terminal session for this agent thread')
+    if (!thread) throw new Error('Cannot find the active Codex thread')
+    if (!thread.name) return thread
     try {
       let repository = (await run('git', ['-C', thread.cwd, 'rev-parse', '--show-toplevel'])).trim()
       if (repository) thread.projectDirectory = sessionDirectory(repository)
     } catch {}
     return thread
   } finally { database.close() }
+}
+
+// Unnamed Codex sessions display a truncated prompt. Never match that text.
+let unnamedThreadPane = async (panes, threadId, execute, socketPath, targeted) => {
+  let live = panes.filter(pane => !pane.dead && pane.command === 'codex')
+  let failure = new Error('Cannot verify a unique tmux pane for this unnamed Codex thread. Name the session or check ClawTab agent identities.')
+  if (!live.length) throw failure
+  if (targeted) {
+    // Explicit requests and focus only inspect the recorded pane.
+    let [pane] = live
+    let info = await execute('cwt', ['agent', 'info', '--fast', pane.paneId], socketPath).catch(() => '')
+    let [id, provider, session] = info.split('\n')
+    if (id !== 'pane_id=' + pane.paneId || provider !== 'provider=codex' || session !== 'session_id=' + threadId) throw failure
+    return pane
+  }
+  let identities
+  try { identities = JSON.parse(await execute('cwt', ['agent', 'identities'], socketPath)) }
+  catch { throw failure }
+  if (!Array.isArray(identities)) throw failure
+  let matches = identities.filter(item => item?.provider === 'codex' && item.session_id === threadId)
+  if (matches.length !== 1) throw failure
+  let [match] = matches
+  let pane = live.find(p => p.paneId === match.pane_id && p.windowId === match.window_id && p.panePid === match.pane_pid)
+  if (!pane) throw failure
+  return pane
 }
 
 let listPanes = async (socket, execute) => {
@@ -71,7 +101,10 @@ export let resolveTmuxAgent = async ({ env = process.env, pid = process.pid, pan
     let output = await execute('ps', ['-Ao', 'pid=,ppid='])
     processes = output.trim().split('\n').map(line => { let [pid, parent] = line.trim().split(/\s+/).map(Number); return { pid, parent } })
   }
-  let pane = paneId && !thread ? panes[0] : findAgentPane(panes, processes, pid, thread)
+  let pane
+  if (thread && !thread.name) pane = await unnamedThreadPane(panes, threadId, execute, socketPath, !!paneId)
+  else if (paneId && !thread) pane = panes[0]
+  else pane = findAgentPane(panes, processes, pid, thread)
   let agentData = { sessionId: pane.sessionId, windowId: pane.windowId, paneId: pane.paneId, ...(pane.clientTty ? { clientTty: pane.clientTty } : {}), ...(pane.sessionName ? { sessionName: pane.sessionName } : {}), ...(pane.windowIndex ? { windowIndex: pane.windowIndex } : {}) }
   let agentOrigin = { type: 'tmux', paneId: pane.paneId, panePid: pane.panePid, ...(socketPath ? { socketPath } : {}), ...(threadId ? { threadId } : {}) }
   return { agentId: threadId ?? pane.paneId, agentType: 'tmux', agentData, agentOrigin }
@@ -98,8 +131,10 @@ export let focusTmuxPane = async (data, origin, { env = process.env, execute = r
   if (paneId !== origin.paneId || panePid !== origin.panePid || pane.dead) throw new Error('The agent terminal pane has changed; refresh its context')
   if (origin.threadId) {
     let thread = await threadForId(origin.threadId, env)
-    try { findAgentPane([pane], [], 0, thread) }
-    catch { throw new Error('The recorded agent conversation has changed; refresh its context') }
+    try {
+      if (thread.name) findAgentPane([pane], [], 0, thread)
+      else await unnamedThreadPane([pane], origin.threadId, execute, origin.socketPath, true)
+    } catch { throw new Error('The recorded agent conversation has changed; refresh its context') }
   }
   return pane.paneId
 }

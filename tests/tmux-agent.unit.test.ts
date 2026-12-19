@@ -108,6 +108,50 @@ test('thread lookup ignores offline saved names and rejects conflicting live pan
 })
 
 
+test('unnamed Codex threads need one live ClawTab identity with matching tmux process and window', async () => {
+  let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-unnamed-'))
+  let database = new DatabaseSync(path.join(directory, 'state_5.sqlite'))
+  try {
+    database.exec('CREATE TABLE threads (id TEXT, name TEXT, cwd TEXT, archived INTEGER)')
+    database.prepare('INSERT INTO threads VALUES (?, NULL, ?, 0)').run(thread.id, thread.cwd)
+    let env = { TMUX: '/tmp/agent-tmux,123,5', TMUX_PANE: '%76', CODEX_THREAD_ID: thread.id, CODEX_HOME: directory }
+    let identity = { provider: 'codex', session_id: thread.id, pane_id: '%70', pane_pid: '64428', window_id: '@52' }
+    let other = { ...identity, pane_id: '%76', window_id: '@59', pane_pid: '54617' }
+    let resolve = (rows: unknown[]) => resolveTmuxAgent({ env, execute: async (command, args, socket) => {
+      if (command === 'tmux') return list().replace(publishing.title, 'Automatic task... | movies')
+      expect([command, args, socket]).toEqual(['cwt', ['agent', 'identities'], '/tmp/agent-tmux'])
+      return JSON.stringify(rows)
+    } })
+    expect(await resolve([{ ...other, session_id: 'different' }, identity])).toEqual(context)
+    for (let rows of [[], [identity, other], [{ ...identity, pane_pid: '9' }], [{ ...identity, window_id: '@59' }], [{ ...identity, provider: 'claude' }]]) {
+      await expect(resolve(rows)).rejects.toThrow('unique tmux pane')
+    }
+    database.exec('UPDATE threads SET archived = 1')
+    await expect(resolve([identity])).rejects.toThrow('active Codex thread')
+  } finally { database.close(); await fs.rm(directory, { recursive: true, force: true }) }
+})
+
+test('targeted unnamed Codex lookup and focus only recheck the recorded pane and reject a replaced thread', async () => {
+  let env = { TMUX: '/tmp/agent-tmux,123,5', CODEX_THREAD_ID: thread.id }
+  let threadForId = async () => ({ ...thread, name: '' })
+  let session = thread.id
+  let execute = async (command: string, args: string[], socket?: string) => {
+    if (command === 'tmux') {
+      expect(args).toContain('display-message')
+      return list().split('\n')[0]
+    }
+    expect([command, args, socket]).toEqual(['cwt', ['agent', 'info', '--fast', '%70'], '/tmp/agent-tmux'])
+    return 'pane_id=%70\nprovider=codex\nsession_id=' + session + '\n'
+  }
+  let resolve = () => resolveTmuxAgent({ env, paneId: '%70', threadForId, execute })
+  let focus = () => directFocusTmuxPane(context.agentData, context.agentOrigin, { threadForId, execute })
+  expect(await resolve()).toEqual(context)
+  expect(await focus()).toBe('%70')
+  session = 'another-conversation'
+  await expect(resolve()).rejects.toThrow('unique tmux pane')
+  await expect(focus()).rejects.toThrow('conversation has changed')
+})
+
 test('terminal lookup and focus tolerate soft hyphens removed by tmux without accepting ambiguous titles', async () => {
   let saved = { ...thread, name: 'Refresh server-price-\u00ad=\u00ad' }
   let title = 'Refresh server-price-= | movies'

@@ -86,6 +86,13 @@ uses live Codex panes, ignoring exited panes and shells with an old title. If
 multiple live Codex panes match the saved name and directory, give those active
 conversations distinct names.
 
+For a Codex session without a saved name, BMUX uses ClawTab's
+`cwt agent identities` to match the exact thread ID to one live Codex pane.
+The pane ID, window ID and process ID must agree with tmux. Explicit pane
+requests and focus recheck only that pane using `cwt agent info --fast`.
+If ClawTab is unavailable, give the session a unique name in Codex.
+BMUX never guesses from a shortened prompt or the inherited `TMUX_PANE`.
+
 `bmux agent context` prints the resolved context without starting BMUX. It
 prints JSON for inspection; it does not export variables or register an agent.
 Automatic tmux context uses `sessionId`, `sessionName`, `windowId`, `windowIndex`, and `paneId`; custom field
