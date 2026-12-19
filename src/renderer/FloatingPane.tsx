@@ -31,12 +31,11 @@ export let FloatingPane = () => {
   let vim = useAddressVim(undefined, undefined, address ? 'NORMAL' : 'INSERT', state?.vimEditing !== false, input, () => { input.current?.blur(); void run('focus-page') })
   let selectAddress = useAddressSelection()
   let windowState = state?.model.sessions.flatMap(session => session.windows).find(window => window.panes.some(pane => pane.id === paneId))
-  let pane = windowState?.panes.find(pane => pane.id === paneId)
-  let tab = pane
+  let tab = windowState?.panes.find(pane => pane.id === paneId)
   let remote = state?.remoteViews?.[paneId]
   let placement = windowState?.floating?.find(item => item.paneId === paneId)
   let fixedSize = windowState?.lockedViewports?.[paneId] ?? state?.remoteSizes?.[paneId]
-  let viewport = useFixedViewport(windowState?.lockedViewports?.[paneId] ? scaledViewportSize(fixedSize!, pane?.zoom || 1) : fixedSize)
+  let viewport = useFixedViewport(windowState?.lockedViewports?.[paneId] ? scaledViewportSize(fixedSize!, tab?.zoom || 1) : fixedSize)
   useViewportPan(viewport, paneId, !!fixedSize, state?.viewportPanModes?.includes(paneId), state?.clientId)
   let run = useCallback(async (method: string, args: Record<string, unknown> = {}) => {
     try { return await bridge.command({ method, args: { client: state?.clientId, pane: paneId, ...args } }) }
@@ -109,10 +108,7 @@ export let FloatingPane = () => {
       {!remote && state && <div className={css.tools}><PaneTools state={state} paneId={paneId} show={showTool} run={run} inlineProfilePicker={false} /></div>}
       <div className={css.dragAbove} onPointerDown={drag} data-drag-above aria-hidden="true" />
       {remote ? <RemotePaneControls remote={remote} paneId={paneId} focused={client?.paneId === paneId} run={run} onError={setError} /> : <CloseButton label="Close floating pane" onClick={close} />}
-      {splitEdge && <div className={css.splitHint} role="status">
-        <span className={css.splitIcon} data-side={splitEdge} aria-hidden="true" />
-        Release to split {splitEdge === 'top' ? 'above' : splitEdge === 'bottom' ? 'below' : splitEdge}
-      </div>}
+      {splitEdge && <SplitHint edge={splitEdge} />}
     </form>}
     <div className={css.content} onMouseDown={focusPage} onContextMenu={menu}>
       <div ref={viewport} className={`${css.viewport} ${fixedSize ? css.fixedViewport : ''}`} data-remote-viewport={fixedSize ? true : undefined} data-native-page={state?.nativePagePanes?.includes(paneId) || undefined}>
@@ -124,6 +120,11 @@ export let FloatingPane = () => {
     {!remote && edges.map(edge => <div key={edge} className={css.edge} data-edge={edge} onPointerDown={drag} role="separator" aria-label={`Resize floating pane ${edge}`} />)}
   </section>
 }
+
+let SplitHint = ({ edge }: { edge: SplitEdge }) => <div className={css.splitHint} role="status">
+  <span className={css.splitIcon} data-side={edge} aria-hidden="true" />
+  Release to split {edge === 'top' ? 'above' : edge === 'bottom' ? 'below' : edge}
+</div>
 
 let bridge = (window as unknown as { bmux: Bridge }).bmux
 let paneId = location.hash.slice('#float='.length)
