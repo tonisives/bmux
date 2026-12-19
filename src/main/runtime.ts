@@ -131,7 +131,7 @@ import { lockMenuIcon } from './lock-menu-icons'
 import { latestLocalSession, projectRemoteWorkspace, remoteWorkspaceId, remoteWorkspaceMutation, remoteWorkspaceShortcut, remoteWorkspaceTargets } from '../shared/remote-workspace'
 
 type LiveTab = { inputLock?: ReturnType<typeof createAgentInputLock>; pagePan?: ReturnType<typeof createViewportPan>; shieldPan?: ReturnType<typeof createViewportPan>; view: WebContentsView; remoteFrame?: View; camera?: WebContentsView; contents: Electron.WebContents; parent: BaseWindow; disposed: boolean; ready: Promise<void>; initialNavigation?: Promise<void>; initialHistory?: { index: number; blankIndex: number; started: boolean; cancelled: boolean }; deviceScale?: number; viewportEmulation?: string; pendingNavigation?: symbol; pendingUrl?: string; closing?: Promise<boolean>; cancelClose?: () => void; cancelNavigation?: () => void; refreshSwipe?: ReturnType<typeof createSwipeNavigation>; unloadGuard?: ReturnType<typeof createUnloadGuard> }
-type LiveClient = { pluginOverlays: Map<string, WebContentsView>; window: BaseWindow; chrome: WebContentsView; floats: Map<string, WebContentsView>; floatingBounds: Map<string, Bounds>; linkPreview: WebContentsView; tabTooltip: WebContentsView; linkUrl: string; linkTabId?: string; dismissedPermissions: Set<string>; bounds: Bounds[]; pageFocused: boolean }
+type LiveClient = { pluginOverlays: Map<string, WebContentsView>; window: BaseWindow; chrome: WebContentsView; floats: Map<string, WebContentsView>; floatingBounds: Map<string, Bounds>; linkPreview: WebContentsView; tabTooltip: WebContentsView; linkUrl: string; linkTabId?: string; dismissedPermissions: Set<string>; bounds: Bounds[]; pageFocused: boolean; pendingPageFocus?: string }
 export type RemotePage = { key: string; title: string; url?: string; workspace?: boolean; previews?: () => Promise<Record<string, Snapshot>>; view?: RemoteView; attach?: (contents: WebContents, close: () => Promise<unknown>, update: (state: RemoteViewUpdate) => void, pane?: string) => void }
 // Debugger detach can settle pending work inside Chromium's WebContents destructor,
 // before isDestroyed() changes. A requested close must block new navigation too.
@@ -491,7 +491,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let preferredClient = () => model.clients.find(client => client.id === (focusedClientId ?? model.lastFocusedClientId)) ?? model.clients[0]
   let pointerTarget: { clientId: string; paneId: string; expires: number; origin: { x: number; y: number } } | undefined
   let permissionFocusTarget: { clientId: string; paneId: string } | undefined
-  let pageFocusTarget: { clientId: string; paneId: string } | undefined
+  let requestPaneFocus = (clientId: string, paneId: string) => {
+    let owner = clients.get(clientId)
+    if (owner) owner.pendingPageFocus = paneId
+  }
   let dialogPrompts = new Map<string, { prompt: DialogPrompt; respond: (response: number) => void; cancel: () => void }>()
   let overlays = new Set<string>()
   let pageOverlays = new Set<string>()
@@ -1504,14 +1507,15 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (!live.parent.isFocused()) return
     let client = model.clients.find(client => clients.get(client.id)?.window === live.parent && visiblePaneIds(client).includes(paneId))
     if (!client) return
-    // Chromium focuses restored history entries while waking background siblings.
-    if (restoringFocus && live.initialHistory && client.paneId !== paneId) {
+    let owner = clients.get(client.id)!
+    // Chromium can restore a sibling's focus before the requested view attaches.
+    if (restoringFocus && client.paneId !== paneId && (live.initialHistory || owner.pendingPageFocus === client.paneId)) {
       let selected = client.paneId ? tabs.get(client.paneId) : undefined
       if (selected?.parent === live.parent) selected.contents.focus()
       return
     }
     focusedClientId = client.id
-    clients.get(client.id)!.pageFocused = true
+    owner.pageFocused = true
     if (client.paneId === paneId) return
     client.paneId = paneId
     pointerTarget = undefined
@@ -2714,6 +2718,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     for (let candidate of model.clients) {
       let live = clients.get(candidate.id)
       if (!live) continue
+      if (live.pendingPageFocus && live.pendingPageFocus !== candidate.paneId) live.pendingPageFocus = undefined
       if (!keepsPages(candidate.id) && raisedOverlayChrome.delete(candidate.id)) {
         live.chrome.setBackgroundColor('#111318'); live.window.contentView.addChildView(live.chrome, 0)
       }
@@ -2772,14 +2777,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (page?.parent === owner.window) { permissionFocusTarget = undefined; page.contents.focus() }
       }
     }
-    if (pageFocusTarget) {
-      // Closing a picker can precede the new pane's first usable layout bounds.
-      // Complete that explicit focus request when its native view is attached.
-      if (!client || client.id !== pageFocusTarget.clientId || client.paneId !== pageFocusTarget.paneId || !clients.get(client.id)?.window.isFocused()) pageFocusTarget = undefined
-      else if (owner) {
-        let page = tabs.get(pageFocusTarget.paneId)
-        if (page?.parent === owner.window) { pageFocusTarget = undefined; page.contents.focus() }
-      }
+    // A split can receive its first layout bounds after the selection changes.
+    if (owner?.pendingPageFocus && owner.window.isFocused()) {
+      let page = tabs.get(owner.pendingPageFocus)
+      if (page?.parent === owner.window) { owner.pendingPageFocus = undefined; page.contents.focus() }
+      else if (owner.pageFocused) owner.chrome.webContents.focus()
     }
     for (let live of tabs.values()) if (live.remoteFrame && !live.disposed && !live.contents.isDestroyed()) clipViewportInput(live.contents, live.parent, live.remoteFrame.getBounds(), live.view.getBounds())
     publish()
@@ -3809,8 +3811,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (method === 'focus-ui') {
       if (!sourceClientId) throw new Error('Trusted UI required')
       if (permissionFocusTarget?.clientId === sourceClientId) permissionFocusTarget = undefined
-      if (pageFocusTarget?.clientId === sourceClientId) pageFocusTarget = undefined
       let owner = clients.get(sourceClientId)
+      if (owner) owner.pendingPageFocus = undefined
       let chrome = typeof args.pane === 'string' ? owner?.floats.get(args.pane) ?? owner?.chrome : owner?.chrome
       if (sourceClientId === focusedClientId && owner?.window.isFocused()) chrome?.webContents.focus()
       return null
@@ -3821,9 +3823,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let live = client.paneId ? tabs.get(paneById(model, client.paneId).pane.id) : undefined
       if (client.id === focusedClientId) {
         let owner = clients.get(client.id)!
-        if (live?.parent === owner.window) { pageFocusTarget = undefined; live.contents.focus() }
+        if (live?.parent === owner.window) { owner.pendingPageFocus = undefined; live.contents.focus() }
         else {
-          pageFocusTarget = client.paneId ? { clientId: client.id, paneId: client.paneId } : undefined
+          owner.pendingPageFocus = client.paneId ?? undefined
           owner.chrome.webContents.focus()
         }
       }
@@ -3858,8 +3860,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (method === 'client.overlay') {
       let client = resolve(model.clients, args.client, 'Client')
       if (args.visible) {
-        if (pageFocusTarget?.clientId === client.id) pageFocusTarget = undefined
-        overlays.add(client.id); clients.get(client.id)?.tabTooltip.setVisible(false)
+        let owner = clients.get(client.id)
+        if (owner) { owner.pendingPageFocus = undefined; owner.tabTooltip.setVisible(false) }
+        overlays.add(client.id)
       }
       else overlays.delete(client.id)
       if (args.visible && args.keepPages === true) pageOverlays.add(client.id)
@@ -4169,6 +4172,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       // Re-activating a focused macOS window briefly resigns it and can drop input
       // or cancel a guarded plugin prompt. Preserve its current first responder.
       if (focusedClientId === client.id && owner.window.isFocused()) return client
+      let pendingPane = owner.pendingPageFocus
       await app.dock?.show()
       // Reactivating an already-active app can restore its previous key window
       // after the requested client takes focus. Only activate from outside bmux.
@@ -4179,12 +4183,12 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       // Wait for that restoration and retry so the RPC resolves on the window
       // the caller requested rather than during the transient focus event.
       await focusWindow(owner.window)
-      owner.chrome.webContents.focus()
+      if (!pendingPane || pendingPane !== client.paneId) owner.chrome.webContents.focus()
       return client
     }
     if (method === 'diagnostics') return { pid: process.pid, accessibilityFeatures: app.getAccessibilitySupportFeatures(), panes: tabs.size, visibleClients: clients.size, focusedClientId, capture: { error: frameCaptureError() ?? null, panes: [...tabs].filter(([, live]) => !live.disposed && !live.contents.isDestroyed()).map(([pane, live]) => ({ pane, contentsId: live.contents.id, crashed: live.contents.isCrashed(), bounds: live.view.getBounds() })) }, windows: [...clients].map(([id, live]) => ({ id, nativeId: live.window.id, focused: live.window.isFocused(), visible: live.window.isVisible() })), parkingWindows: [...hosts].filter(([, host]) => !host.isDestroyed()).map(([profile, host]) => ({ profile, nativeId: host.id, visible: host.isVisible(), panes: [...tabs].filter(([, live]) => live.parent === host).map(([pane]) => pane) })), filePickers: filePickers.snapshot(), processes: app.getAppMetrics() }
     if (method === 'switch-client') {
-      let client = switchClient(model, { ...args, client: args.client ?? sourceClientId ?? focusedClientId ?? model.clients[0]?.id }, configuration?.keyboard ?? DEFAULT_KEYBOARD)
+      let client = switchClient(model, { ...args, client: args.client ?? sourceClientId ?? focusedClientId ?? model.clients[0]?.id }, configuration?.keyboard ?? DEFAULT_KEYBOARD, requestPaneFocus)
       if (client.id === focusedClientId) { prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined }
       if (!model.sessions.find(session => session.id === client.sessionId)?.remote && args.keyTable === undefined) disconnectRemoteWorkspace(client.id)
       let window = paneById(model, client.paneId!).window

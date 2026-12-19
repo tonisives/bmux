@@ -1890,11 +1890,57 @@ test('pane layout shortcuts arrange grids, columns and rows and expand one axis'
 })
 
 
+test('switchc focuses the targeted split within a window and across windows', async () => {
+  let current = await state(), client = current.model.clients.find((item: { id: string }) => item.id === current.clientId)
+  let firstUrl = `${url}/switchc-first`, secondUrl = `${url}/switchc-second`
+  let window = await rpc('new-window', { session: client.sessionId, client: client.id, url: firstUrl })
+  let focusedUrl = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
+  try {
+    let first = window.panes[0], second = await rpc('split-window', { pane: first.id, url: secondUrl })
+    for (let pane of [first, second]) {
+      await rpc('wait', { pane: pane.id, selector: 'h1' })
+      await expect(chrome.locator(`[data-pane-id="${pane.id}"] [data-pane-content]`)).toHaveAttribute('data-native-page', 'true')
+    }
+    await rpc('select-pane', { client: client.id, pane: first.id })
+    await rpc('focus-page', { client: client.id })
+    await expect.poll(focusedUrl).toBe(firstUrl)
+    let switchToSecond = async () => {
+      await promisify(execFile)(process.execPath, ['bin/bmux.mjs', 'switchc', '-t', second.id], {
+        env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory }, timeout: 20_000,
+      })
+      await expect(chrome.locator(`[data-pane-id="${second.id}"]`)).toHaveAttribute('data-focused-pane', 'true')
+      await expect.poll(focusedUrl).toBe(secondUrl)
+    }
+    await switchToSecond()
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await expect(chrome.locator(`[data-pane-id="${client.paneId}"]`)).toHaveAttribute('data-focused-pane', 'true')
+    await switchToSecond()
+    await rpc('eval', { pane: second.id, expression: "addEventListener('keydown', event => document.title = event.key, { once: true })" })
+    await sendNativeKeys(application, [{ keyCode: 'F8' }])
+    await expect.poll(() => rpc('eval', { pane: second.id, expression: 'document.title' })).toBe('F8')
+
+    let other = await rpc('attach-session', { session: client.sessionId })
+    try {
+      await expect.poll(async () => (await state()).focusedClientId).toBe(other.id)
+      await rpc('command-line', { line: `switchc -c ${client.id} -t ${first.id}` })
+      expect((await state()).focusedClientId).toBe(other.id)
+      await activate()
+      await expect.poll(focusedUrl).toBe(firstUrl)
+    } finally {
+      await rpc('detach-client', { client: other.id })
+    }
+  } finally {
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: window.id, confirm: true })
+  }
+})
+
 test('switchc selects panes across sessions, preserves zoom with -Z and supports client modes', async () => {
   let current = await state(), original = current.model.clients.find((client: any) => client.id === current.clientId)!
   let target = await rpc('new-session', { name: 'switchc-target' })
   let window = target.windows[0], first = window.panes[0]
-  let second = await rpc('split-window', { pane: first.id, url })
+  let secondUrl = `${url}/switchc-session`
+  let second = await rpc('split-window', { pane: first.id, url: secondUrl })
   let selection = async () => (await state()).model.clients.find((client: any) => client.id === original.id)
   let line = (line: string) => rpc('command-line', { client: original.id, line })
   try {
@@ -1903,6 +1949,7 @@ test('switchc selects panes across sessions, preserves zoom with -Z and supports
     await expect.poll(selection).toMatchObject({ sessionId: target.id, windowId: window.id, paneId: second.id })
     await expect(chrome.locator(`[data-pane-id="${second.id}"]`)).toHaveAttribute('data-focused-pane', 'true')
     await rpc('wait', { pane: second.id, selector: 'h1' })
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(secondUrl)
     await line('switchc -l')
     expect(await selection()).toMatchObject({ sessionId: original.sessionId, windowId: original.windowId })
     await line('switchc -l')
