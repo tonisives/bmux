@@ -1,5 +1,6 @@
 import type { FloatingPane, InternalWindow, Layout } from '../shared/types'
 import { clampFloat } from '../shared/floating'
+import type { SplitEdge } from '../shared/floating'
 import { id, mapLayout, removePane } from './model'
 
 export let layoutPaneIds = (layout: Layout | null): string[] => !layout ? [] : layout.kind === 'pane' ? [layout.paneId] : [...layoutPaneIds(layout.first), ...layoutPaneIds(layout.second)]
@@ -38,6 +39,15 @@ export let liftPane = (window: InternalWindow, paneId: string, width: number, he
 export let forgetPlacement = (window: InternalWindow, paneId: string) => {
   window.layout = removePane(window.layout, paneId)
   window.floating = window.floating?.filter(item => item.paneId !== paneId)
+}
+export let dockAtEdge = (window: InternalWindow, paneId: string, edge: SplitEdge) => {
+  let layout = window.layout
+  if (!layout || !window.floating?.some(item => item.paneId === paneId)) return
+  let added: Layout = { kind: 'pane', paneId }
+  let axis = edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical'
+  let before = edge === 'left' || edge === 'top'
+  window.floating = window.floating.filter(item => item.paneId !== paneId)
+  window.layout = { kind: 'split', id: id('split'), axis, ratio: .5, first: before ? added : layout, second: before ? layout : added }
 }
 export let dockPane = (window: InternalWindow, paneId: string, placement?: FloatingPane, target?: string, axis?: 'horizontal' | 'vertical', before?: boolean) => {
   let ids = layoutPaneIds(window.layout)

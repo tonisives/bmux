@@ -12,14 +12,20 @@ without overlap. A float is not a separate operating-system window.
   type the link hint. Choose `h` or `l` instead for a left or right split.
 - Drag the floating header to move it. Drag an edge or corner to resize it.
 - Select a float to bring it in front of other floats.
+- Use **Agent control** in the top right of an agent-controlled page to allow
+  page input for five minutes or restore the lock.
 
 Floats belong to their internal window. Switching windows changes which floats
 are visible. Positions, dimensions, and stacking order are persisted.
 
 ## Dock or move
 
-Right-click the floating header and choose **Return to Split**. The former split
-position is restored when available. **Move to Window** moves the pane to another
+Drag the header until the pointer reaches a workspace edge. When the split
+hint appears, release to take that half of the workspace. Existing splits
+share the other half. Move away from the edge before releasing to stay floating.
+
+To restore the former split position when available, right-click the floating
+header and choose **Return to Split**. **Move to Window** moves the pane to another
 internal window. These operations preserve the pane, its fixed profile,
 and live pages. A browser restart reloads pages and cannot restore arbitrary
 JavaScript state or unsaved forms.

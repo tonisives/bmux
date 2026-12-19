@@ -20,6 +20,13 @@
 .tools button:focus-visible { outline: 1px solid #a7b69c; outline-offset: -1px; }
 .dragSpace { align-self: stretch; min-width: 40px; flex: 1; cursor: move; touch-action: none; }
 .dragAbove { position: absolute; top: 0; left: 128px; right: 32px; height: 5px; cursor: move; touch-action: none; }
+.splitHint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: #314638; color: #e3efda; font-size: 12px; font-weight: 500; pointer-events: none; }
+.splitIcon { position: relative; width: 20px; height: 16px; border: 1px solid currentColor; border-radius: 3px; }
+.splitIcon::before { content: ''; position: absolute; inset: 2px; border-radius: 1px; background: currentColor; }
+.splitIcon[data-side="left"]::before { right: 52%; }
+.splitIcon[data-side="right"]::before { left: 52%; }
+.splitIcon[data-side="top"]::before { bottom: 52%; }
+.splitIcon[data-side="bottom"]::before { top: 52%; }
 /* Match the native page's 6px/8px insets after the frame's 2.25px padding. */
 .content { flex: 1; min-height: 0; padding: 5.75px 3.75px; border-radius: 0 0 7.75px 7.75px; background: #111318; overflow: hidden; }
 .viewport, .page { width: 100%; height: 100%; }

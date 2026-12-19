@@ -9,7 +9,8 @@ import { ConnectionIndicator, MediaAccessButtons } from './ConnectionIndicator'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import type { Bridge, FloatingPane as Placement, PublicState, ViewportSize } from '../shared/types'
-import { clampFloat } from '../shared/floating'
+import { clampFloat, floatingSplitEdge } from '../shared/floating'
+import type { SplitEdge } from '../shared/floating'
 import css from './FloatingPane.module.css'
 import { CloseButton } from './CloseButton'
 import { NavigationFailure } from './NavigationFailure'
@@ -41,7 +42,7 @@ export let FloatingPane = () => {
     try { return await bridge.command({ method, args: { client: state?.clientId, pane: paneId, ...args } }) }
     catch (error) { setError(String(error)); return undefined }
   }, [state?.clientId])
-  let drag = useFloatingDrag(placement, state, run)
+  let { drag, splitEdge } = useFloatingDrag(placement, state, !!windowState?.layout, run)
   useEffect(() => {
     let unsubscribe = bridge.subscribe(setState)
     void bridge.state().then(setState).catch(error => setError(String(error)))
@@ -108,6 +109,10 @@ export let FloatingPane = () => {
       {!remote && state && <div className={css.tools}><PaneTools state={state} paneId={paneId} show={showTool} run={run} inlineProfilePicker={false} /></div>}
       <div className={css.dragAbove} onPointerDown={drag} data-drag-above aria-hidden="true" />
       {remote ? <RemotePaneControls remote={remote} paneId={paneId} focused={client?.paneId === paneId} run={run} onError={setError} /> : <CloseButton label="Close floating pane" onClick={close} />}
+      {splitEdge && <div className={css.splitHint} role="status">
+        <span className={css.splitIcon} data-side={splitEdge} aria-hidden="true" />
+        Release to split {splitEdge === 'top' ? 'above' : splitEdge === 'bottom' ? 'below' : splitEdge}
+      </div>}
     </form>}
     <div className={css.content} onMouseDown={focusPage} onContextMenu={menu}>
       <div ref={viewport} className={`${css.viewport} ${fixedSize ? css.fixedViewport : ''}`} data-remote-viewport={fixedSize ? true : undefined} data-native-page={state?.nativePagePanes?.includes(paneId) || undefined}>
@@ -143,11 +148,12 @@ let useFixedViewport = (size: ViewportSize | undefined) => {
   return viewport
 }
 
-let useFloatingDrag = (placement: Placement | undefined, state: PublicState | null, run: (method: string, args?: Record<string, unknown>) => Promise<unknown>) => {
+let useFloatingDrag = (placement: Placement | undefined, state: PublicState | null, canSplit: boolean, run: (method: string, args?: Record<string, unknown>) => Promise<unknown>) => {
+  let [splitEdge, setSplitEdge] = useState<SplitEdge>()
   let cleanup = useRef<(() => void) | null>(null)
   useEffect(() => () => cleanup.current?.(), [])
   useEffect(() => { if (!placement) cleanup.current?.() }, [placement])
-  return (event: PointerEvent<HTMLElement>) => {
+  let drag = (event: PointerEvent<HTMLElement>) => {
     if (state?.remoteViews?.[paneId]) return
     let target = event.target as HTMLElement
     if (event.button !== 0 || !placement || !state || (target.closest('button,input') && !target.closest('[data-drag-handle]'))) return
@@ -158,15 +164,21 @@ let useFloatingDrag = (placement: Placement | undefined, state: PublicState | nu
     let edge = element.dataset.edge ?? ''
     let initial = clampFloat(placement, client.width, client.height - 28)
     let startX = event.screenX, startY = event.screenY
+    let gripX = initial.x + event.clientX, gripY = initial.y + event.clientY
+    let splitAt = (dx: number, dy: number) => !edge && canSplit ? floatingSplitEdge(gripX + dx, gripY + dy, client.width, client.height - 28, dx, dy) : undefined
+    let preview: SplitEdge | undefined
     let rect = initial
     let frame = 0
     let pointer = event.pointerId
     let ended = false
     element.setPointerCapture(pointer)
     void run('select-pane', { pane: paneId, focus: false })
-    let publish = (commit: boolean) => run('float.bounds', { ...rect, pane: paneId, commit })
+    let publish = (commit: boolean, splitEdge?: SplitEdge) => run('float.bounds', { ...rect, pane: paneId, commit, splitEdge })
     let move = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointer) return
       let dx = event.screenX - startX, dy = event.screenY - startY
+      preview = splitAt(dx, dy)
+      setSplitEdge(preview)
       let right = initial.x + initial.width, bottom = initial.y + initial.height
       let x = edge ? edge.includes('w') ? Math.max(0, Math.min(right - Math.min(320, client.width), initial.x + dx)) : initial.x : initial.x + dx
       let y = edge ? edge.includes('n') ? Math.max(0, Math.min(bottom - Math.min(200, client.height - 28), initial.y + dy)) : initial.y : initial.y + dy
@@ -175,8 +187,8 @@ let useFloatingDrag = (placement: Placement | undefined, state: PublicState | nu
       rect = clampFloat({ ...initial, x, y, width, height }, client.width, client.height - 28)
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; void publish(false) })
     }
-    let end = () => {
-      if (ended) return
+    let end = (event?: Event) => {
+      if (ended || (event instanceof globalThis.PointerEvent && event.pointerId !== pointer)) return
       ended = true; cancelAnimationFrame(frame)
       element.removeEventListener('pointermove', move)
       element.removeEventListener('pointerup', end)
@@ -185,7 +197,9 @@ let useFloatingDrag = (placement: Placement | undefined, state: PublicState | nu
       window.removeEventListener('blur', end)
       if (element.hasPointerCapture(pointer)) element.releasePointerCapture(pointer)
       cleanup.current = null
-      void publish(true)
+      setSplitEdge(undefined)
+      let drop = event instanceof globalThis.PointerEvent && event.type === 'pointerup' && splitAt(event.screenX - startX, event.screenY - startY) === preview
+      void publish(true, drop ? preview : undefined)
     }
     cleanup.current = end
     element.addEventListener('pointermove', move)
@@ -194,4 +208,5 @@ let useFloatingDrag = (placement: Placement | undefined, state: PublicState | nu
     element.addEventListener('lostpointercapture', end)
     window.addEventListener('blur', end)
   }
+  return { drag, splitEdge }
 }
