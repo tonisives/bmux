@@ -1,8 +1,8 @@
 # Switching clients
 
-In the `:` prompt, use `switchc -t %29` to switch the current client to pane
-`%29`, including its session and window. `switchc` is the tmux alias for
-`switch-client`. The shell CLI accepts the same flags:
+In the `:` prompt, `switchc -t %29` selects pane `%29` and gives it keyboard
+focus, even in another window or session. `switchc` is the tmux alias for
+`switch-client`. The shell CLI accepts the same flags.
 
 ```sh
 bmux switchc -c CLIENT -t %29

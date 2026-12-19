@@ -3,7 +3,7 @@ import { selectClientWindow } from './model'
 import type { KeyboardConfig } from '../shared/keyboard'
 import type { Model } from '../shared/types'
 
-export let switchClient = (model: Model, args: Record<string, unknown>, keyboard?: KeyboardConfig) => {
+export let switchClient = (model: Model, args: Record<string, unknown>, keyboard?: KeyboardConfig, focusPane?: (clientId: string, paneId: string) => void) => {
   let client = model.clients.find(client => client.id === args.client)
   if (!client) throw new Error(`Client '${args.client}' not found`)
   let current = model.sessions.find(session => session.id === client.sessionId)!
@@ -51,6 +51,7 @@ export let switchClient = (model: Model, args: Record<string, unknown>, keyboard
     client.zoomedPaneId = args.keepZoom && zoomed ? paneId : null
     if (client.zoomedPaneId) (client.windowZooms ??= {})[window.id] = paneId
     else if (client.windowZooms) delete client.windowZooms[window.id]
+    focusPane?.(client.id, paneId)
   }
   if (args.readOnly) { client.readOnly = !client.readOnly; client.ignoreSize = client.readOnly }
   client.keyTable = undefined

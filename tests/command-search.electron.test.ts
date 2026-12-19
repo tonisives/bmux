@@ -1918,6 +1918,17 @@ test('switchc focuses the targeted split within a window and across windows', as
     await rpc('eval', { pane: second.id, expression: "addEventListener('keydown', event => document.title = event.key, { once: true })" })
     await sendNativeKeys(application, [{ keyCode: 'F8' }])
     await expect.poll(() => rpc('eval', { pane: second.id, expression: 'document.title' })).toBe('F8')
+
+    let other = await rpc('attach-session', { session: client.sessionId })
+    try {
+      await expect.poll(async () => (await state()).focusedClientId).toBe(other.id)
+      await rpc('command-line', { line: `switchc -c ${client.id} -t ${first.id}` })
+      expect((await state()).focusedClientId).toBe(other.id)
+      await activate()
+      await expect.poll(focusedUrl).toBe(firstUrl)
+    } finally {
+      await rpc('detach-client', { client: other.id })
+    }
   } finally {
     await rpc('select-window', { client: client.id, window: client.windowId })
     await rpc('kill-window', { window: window.id, confirm: true })
@@ -1928,7 +1939,8 @@ test('switchc selects panes across sessions, preserves zoom with -Z and supports
   let current = await state(), original = current.model.clients.find((client: any) => client.id === current.clientId)!
   let target = await rpc('new-session', { name: 'switchc-target' })
   let window = target.windows[0], first = window.panes[0]
-  let second = await rpc('split-window', { pane: first.id, url })
+  let secondUrl = `${url}/switchc-session`
+  let second = await rpc('split-window', { pane: first.id, url: secondUrl })
   let selection = async () => (await state()).model.clients.find((client: any) => client.id === original.id)
   let line = (line: string) => rpc('command-line', { client: original.id, line })
   try {
@@ -1937,6 +1949,7 @@ test('switchc selects panes across sessions, preserves zoom with -Z and supports
     await expect.poll(selection).toMatchObject({ sessionId: target.id, windowId: window.id, paneId: second.id })
     await expect(chrome.locator(`[data-pane-id="${second.id}"]`)).toHaveAttribute('data-focused-pane', 'true')
     await rpc('wait', { pane: second.id, selector: 'h1' })
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(secondUrl)
     await line('switchc -l')
     expect(await selection()).toMatchObject({ sessionId: original.sessionId, windowId: original.windowId })
     await line('switchc -l')
