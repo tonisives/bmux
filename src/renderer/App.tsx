@@ -83,7 +83,7 @@ import type { PluginProxyProvider, PluginProxyRegion } from '../shared/plugins'
 import type { ExtensionDetails } from '../shared/extension-details'
 
 type ManagementControl = 'rename-window' | 'rename-session' | 'move-window' | 'select-window' | 'close-pane' | 'close-window'
-type Control = ManagementControl | MediaControl | 'address' | 'command' | 'find' | 'vim-find' | 'help' | 'sessions' | 'bookmark' | 'bookmarks' | 'history' | 'activity' | 'downloads' | 'extensions' | 'profiles' | 'proxy' | 'settings' | 'plugins' | 'plugin-dialog' | 'site-info' | 'site-permissions' | 'adblock-popup' | 'dark-mode-popup' | 'agent-info' | 'anti-bot-settings' | 'bot-limits'
+type Control = ManagementControl | MediaControl | 'address' | 'command' | 'find' | 'help' | 'sessions' | 'bookmark' | 'bookmarks' | 'history' | 'activity' | 'downloads' | 'extensions' | 'profiles' | 'proxy' | 'settings' | 'plugins' | 'plugin-dialog' | 'site-info' | 'site-permissions' | 'adblock-popup' | 'dark-mode-popup' | 'agent-info' | 'anti-bot-settings' | 'bot-limits'
 type PanelLocation = { control: Control | null; initialPlugin: BuiltinTool | null; bookmarkDestination: BookmarkDestination | null; agentDetails: AgentDetails }
 type AgentDetails = { profileId: string; host: string; jobs: string[] } | { paneId: string } | { actors: AutomationActor[] } | { windowId: string } | { sessionId: string }
 type HistoryPopup = { tabId: string; direction: 'back' | 'forward' }
@@ -197,7 +197,7 @@ export let App = () => {
 }
 
 let mediaControlDevice = (control: Control | null): MediaDevice | undefined => control === mediaControls.video ? 'video' : control === mediaControls.audio ? 'audio' : undefined
-let isPanel = (control: Control | null) => !!control && !mediaControlDevice(control) && !['address', 'command', 'find', 'vim-find', 'rename-window', 'rename-session', 'move-window', 'select-window', 'close-pane', 'close-window'].includes(control)
+let isPanel = (control: Control | null) => !!control && !mediaControlDevice(control) && !['address', 'command', 'find', 'rename-window', 'rename-session', 'move-window', 'select-window', 'close-pane', 'close-window'].includes(control)
 
 let usePanelHistory = (current: PanelLocation, restore: (parent: PanelLocation) => void) => {
   let [history, setPanelHistory] = useState<PanelLocation[]>([])
@@ -216,7 +216,7 @@ let useOverlayFocus = (state: PublicState | null, control: Control | null, panel
   let previousControl = useRef<Control | null>(null), previousHistoryPopup = useRef(false), previousDialogPrompt = useRef(false), previousPluginPrompt = useRef(false)
   useEffect(() => {
     if (!state?.clientId) return
-    let restoreFocus = previousDialogPrompt.current || previousPluginPrompt.current || previousHistoryPopup.current || ['command', 'agent-info', 'anti-bot-settings', 'adblock-popup', 'dark-mode-popup', 'plugins', 'site-info', 'site-permissions', 'sessions', 'bookmark', 'bookmarks', 'history', 'find', 'vim-find', 'downloads', 'extensions', 'activity', 'profiles', 'proxy'].includes(previousControl.current ?? '')
+    let restoreFocus = previousDialogPrompt.current || previousPluginPrompt.current || previousHistoryPopup.current || ['command', 'agent-info', 'anti-bot-settings', 'adblock-popup', 'dark-mode-popup', 'plugins', 'site-info', 'site-permissions', 'sessions', 'bookmark', 'bookmarks', 'history', 'find', 'downloads', 'extensions', 'activity', 'profiles', 'proxy'].includes(previousControl.current ?? '')
     previousDialogPrompt.current = !!state.dialogPrompt || !!mediaRequestId; previousPluginPrompt.current = !!state.pluginPrompt
     previousControl.current = control
     previousHistoryPopup.current = !!historyPopup
@@ -1244,8 +1244,8 @@ let useDisplayedAddressSelection = (open: () => void) => {
 
 let PaneAddress = ({ paneId }: { paneId?: string }) => {
   let { state, control, dismiss } = useUI()
-  if (paneId && (control === 'find' || control === 'vim-find') && selection(state).client?.paneId === paneId) {
-    return <div className={css.addressBar}><FindPrompt key={paneId} state={state} paneId={paneId} vim={control === 'vim-find'} dismiss={dismiss} /></div>
+  if (paneId && control === 'find' && selection(state).client?.paneId === paneId) {
+    return <div className={css.addressBar}><FindPrompt key={paneId} state={state} paneId={paneId} dismiss={dismiss} /></div>
   }
   let remote = paneId ? state.remoteViews?.[paneId] : undefined
   return remote ? <RemoteAddress paneId={paneId!} remote={remote} /> : <LocalPaneAddress paneId={paneId} />

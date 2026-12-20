@@ -175,7 +175,7 @@ export let HELP_NOTES = [
   'In the session picker: type or press / to search names. Up/Down moves, Home/End jumps, PageUp/PageDown moves ten rows, and Enter selects. Escape clears search first, then closes without switching.',
   'Bookmarks search titles first, then folder names and URLs. Enable All profiles to include other profiles; pages open in their owning profile. Use + to bookmark the current page. Folder context stays visible. Up/Down or counted j/k moves, gg/G jumps, and Enter opens in a new tab. Press /, i, or a from a row to edit the search with Vim modes when Vim editing is enabled. Escape returns to NORMAL, then closes; reopening restores search, selection, and profile scope. Drag the handle to reorder bookmarks within a folder, or focus it and press Option+Up/Down.',
   'History searches page titles and URLs in the selected pane’s profile. Up/Down moves and Enter opens the page in that pane; Escape clears search first, then closes.',
-  'Find in page shows the current match and total count. Enter or Next moves forward, Shift+Enter or Previous moves backward, and Escape clears highlights and returns to the page.',
+  'Find in page highlights matches as you type. Press Enter, then n for the next match or N for the previous one. Escape clears the highlights.',
   'Closing an internal window asks for y/n. Closing a native client leaves its session running.',
   'Drag the blank area of the status bar to move this macOS window.',
 ]

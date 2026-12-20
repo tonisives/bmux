@@ -76,13 +76,12 @@ Common direct shortcuts:
 | F1 | Show help and shortcuts |
 | Escape | Dismiss a prompt or stop loading |
 
-Find replaces the active pane’s address bar until you press Escape.
-Enter moves forward and Shift+Enter moves back. Press Ctrl+Enter to return
-to the page and keep the current match highlighted.
-With the [Vim-style `/` shortcut](#two-letter-sequences), Enter does this directly.
-The `n/N` indicator means the query is read-only. Press `n` for the next
-match or `N` for the previous one. Both wrap around. Click the query
-or use the Find shortcut again to edit it.
+Find replaces the active pane’s address bar and highlights matches as you type.
+Press Enter to keep the current match and return to the page. This works with
+Command+F, Control+F and the [Vim-style `/` shortcut](#two-letter-sequences).
+When `n/N` appears, press `n` for the next match or `N` for the previous one.
+Both wrap around. Click the read-only query or use Find again to edit it.
+Escape closes Find and clears the highlights.
 The shortcuts `find-next` and `find-previous` only
 apply during a search and leave text fields alone by default.
 
