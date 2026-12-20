@@ -37,16 +37,17 @@ export let useAddressSelection = () => {
     event.preventDefault()
     let anchor = event.shiftKey ? input.selectionDirection === 'backward' ? end : start : cursor
     let x = event.clientX, y = event.clientY, frame = 0
+    let setRange = (offset: number) => input.setSelectionRange(Math.min(anchor, offset), Math.max(anchor, offset), offset < anchor ? 'backward' : 'forward')
     let select = () => {
       let bounds = input.getBoundingClientRect()
       let outside = y < bounds.top || y > bounds.bottom
       // A diagonal drag follows its horizontal direction; only a vertical drag follows y.
       let towardStart = x < event.clientX || (x === event.clientX && y < bounds.top)
-      let cursor = outside ? towardStart ? 0 : input.value.length : position(x)
-      input.setSelectionRange(Math.min(anchor, cursor), Math.max(anchor, cursor), cursor < anchor ? 'backward' : 'forward')
+      setRange(outside ? towardStart ? 0 : input.value.length : position(x))
     }
+    // Focusing a scrolled URL can move its text. Keep the original hit until the pointer moves.
     input.focus({ preventScroll: true })
-    select()
+    setRange(cursor)
     let scroll = () => {
       let bounds = input.getBoundingClientRect()
       if (y < bounds.top || y > bounds.bottom) { select(); frame = 0; return }
