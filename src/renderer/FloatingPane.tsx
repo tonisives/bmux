@@ -45,6 +45,7 @@ export let FloatingPane = () => {
   }, [state?.clientId])
   let { drag, splitEdge } = useFloatingDrag(placement, state, !!windowState?.layout, run)
   useEffect(() => bridge.controls(control => {
+    if (control === 'blur-address') return input.current?.blur()
     setFind(control === 'find' || control === 'vim-find' ? control : null)
     if (control === 'address') setAddressFocus(version => version + 1)
   }), [])

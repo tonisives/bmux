@@ -2503,6 +2503,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         let hash = `float=${placement.paneId}`
         let ready = process.env.ELECTRON_RENDERER_URL ? frame.webContents.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`) : frame.webContents.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { hash })
         let contents = frame.webContents
+        // The URL input can retain DOM focus when a sibling native view takes focus.
+        contents.on('blur', () => { if (!contents.isDestroyed()) contents.send('focus-control', 'blur-address') })
         void ready.then(() => {
           publish()
           let pane = window?.panes.find(pane => pane.id === placement.paneId)

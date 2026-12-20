@@ -242,6 +242,7 @@ test('split and floating pane titles follow the page and the floating Vim label 
     await expect(address).toHaveValue(`${url}/notes`)
     await expect(mode).toBeHidden()
     await rpc('focus-ui', { client: client.id, pane: second.id })
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(floating.url())
     await address.click()
     await address.press('i')
     await expect(mode).toBeVisible()
@@ -560,6 +561,7 @@ test('page context menu opens links in a window, float or adjacent split using t
       }
       await rpc('wait', { tab: added.id, selector: '#counter' })
       await rpc('select-pane', { client: client.id, pane: pane.id })
+      await rpc('focus-page', { client: client.id })
       await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(page.url())
       await rpc('kill-pane', { pane: added.id, confirm: true })
       await expect(page).toHaveURL(`${url}/link-menu`)
