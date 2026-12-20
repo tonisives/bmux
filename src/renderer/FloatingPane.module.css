@@ -5,8 +5,10 @@
 /* Inner frame corners follow the outer 10px radius minus its 2.25px border. */
 .findBar { display: flex; align-items: center; flex: 0 0 30px; padding: 0 6px; border-radius: 7.75px 7.75px 0 0; background: #1b1f24; }
 .address { position: relative; height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; border-radius: 7.75px 7.75px 0 0; overflow: hidden; background: #1b1f24; color: #c4cdd8; }
-.urlBar { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 24px; gap: 4px; padding: 0 4px; border-radius: 4px; background: #262c35; }
+.urlBar { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 24px; gap: 4px; padding: 0 4px; border-radius: 4px; background: #262c35; }
 .urlBar:focus-within { background: #2d3540; outline: 1px solid #627766; outline-offset: -1px; }
+/* Keep the URL under the pointer when the mode appears in the drag space. */
+.urlBar > [data-vim-indicator] { position: absolute; left: calc(100% + 5px); pointer-events: none; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .urlBar:not(:has(input:focus)) > [data-vim-indicator] { display: none; }
 .address [data-pane-title] { margin: 0 6px 0 2px; user-select: none; }
 .address:has(.knob:enabled) [data-pane-title] { cursor: move; touch-action: none; }
@@ -21,7 +23,7 @@
 .tools { flex: 0 0 auto; }
 .address .tools button { display: flex; align-items: center; justify-content: center; width: auto; min-width: 24px; height: 24px; flex: 0 0 auto; padding: 2px 4px; }
 .tools button:focus-visible { outline: 1px solid #a7b69c; outline-offset: -1px; }
-.dragSpace { align-self: stretch; min-width: 40px; flex: 1; cursor: move; touch-action: none; }
+.dragSpace { align-self: stretch; min-width: 52px; flex: 1; cursor: move; touch-action: none; }
 .dragAbove { position: absolute; top: 0; left: 128px; right: 32px; height: 5px; cursor: move; touch-action: none; }
 .splitHint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: #314638; color: #e3efda; font-size: 12px; font-weight: 500; pointer-events: none; }
 .splitIcon { position: relative; width: 20px; height: 16px; border: 1px solid currentColor; border-radius: 3px; }
