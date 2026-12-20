@@ -7,8 +7,6 @@ import css from './FindPrompt.module.css'
 
 type FindPromptProps = { state: PublicState; paneId: string; dismiss: () => void }
 
-let help = 'Enter to confirm · n next · N previous · Esc to close'
-
 export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
   let [text, setText] = useState(''), [message, setMessage] = useState('')
   let [navigating, setNavigating] = useState(false)
@@ -68,4 +66,5 @@ export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
   </form>
 }
 
+let help = 'Enter to confirm · n next · N previous · Esc to close'
 let bridge = (window as unknown as { bmux: Bridge }).bmux
