@@ -53,8 +53,10 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
       await test.step(`Verify login and ports in ${profile}`, async () => {
         if (profile !== 'profile_default') await rpc('extension.load', { profile, path: installed.path })
         await rpc('extension.open', { profile, id: 'Bitwarden' })
-        await expect.poll(() => application.context().pages().some(page => page.url().startsWith('chrome-extension://'))).toBe(true)
-        let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://'))!
+        // bmux also opens short-lived Bitwarden pages to share a sign-in.
+        let isPopup = (page: { url: () => string }) => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/')
+        await expect.poll(() => application.context().pages().some(isPopup)).toBe(true)
+        let popup = application.context().pages().find(isPopup)!
         await expect(popup.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
         await expect(popup.getByText('An error has occurred', { exact: true })).toHaveCount(0)
         await test.step('Recover actual Bitwarden memory reads after its port closes', async () => {

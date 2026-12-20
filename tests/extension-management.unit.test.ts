@@ -161,6 +161,7 @@ it('copies the latest Bitwarden sign-in only into copies that have never been si
     let location = path.join(directory, `bitwarden-${version}`)
     await fs.mkdir(location)
     await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Bitwarden Password Manager', version }))
+    await fs.writeFile(path.join(location, 'sidepanel-disabled.html'), '')
     return fs.realpath(location)
   }
   let stable = await bitwarden('2026.6.1'), preview = await bitwarden('2026.10.0')

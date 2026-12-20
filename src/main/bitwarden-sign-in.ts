@@ -11,10 +11,16 @@ export let bitwardenStoragePage = 'sidepanel-disabled.html'
 export type BitwardenAccounts = { ready: boolean; accounts: { signedIn: boolean; lastSync: unknown }[] | null }
 
 // Runs in a Bitwarden page. It reports whether tokens exist, never the tokens.
-// Bitwarden saves most values as { __json__: true, value: '<json>' }.
+// Bitwarden saves most values as { __json__: true, value: '<json>' }. A new
+// Bitwarden prepares its storage first; wait up to ten seconds for it.
 export let bitwardenAccountsScript = `(async () => {
   let unwrap = value => value && typeof value === 'object' && value.__json__ === true && typeof value.value === 'string' ? JSON.parse(value.value) : value
-  let saved = await chrome.storage.local.get(['stateVersion', 'global_account_accounts'])
+  let saved
+  for (let attempt = 0; attempt < 40; attempt++) {
+    saved = await chrome.storage.local.get(['stateVersion', 'global_account_accounts'])
+    if (saved.stateVersion != null || saved.global_account_accounts !== undefined) break
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
   if (saved.global_account_accounts === undefined) return { ready: saved.stateVersion != null, accounts: null }
   let ids = Object.keys(unwrap(saved.global_account_accounts) ?? {})
   let values = await chrome.storage.local.get(ids.flatMap(id => ['user_' + id + '_token_accessToken', 'user_' + id + '_sync_lastSync']))

@@ -240,18 +240,17 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   // signed in again by bmux.
   let hadAccount = new Set<string>()
   let shareSignIn = async () => {
-    let copies = entries.flatMap(entry => {
+    let copies = (await Promise.all(entries.map(async entry => {
       let session = sessions.get(entry.profile)
       let extension = entry.id ? session?.extensions.getExtension(entry.id) : undefined
-      return session && extension && entry.name === bitwardenName && entry.enabled !== false && entry.shareSignIn !== false && attached.has(entry.profile) ? [{ entry, session, extension, key: `${entry.profile}\n${extension.id}` }] : []
-    })
+      if (!session || !extension || entry.name !== bitwardenName || entry.enabled === false || entry.shareSignIn === false || !attached.has(entry.profile)) return []
+      if (!await fs.access(path.join(entry.path, bitwardenStoragePage)).then(() => true, () => false)) return []
+      return [{ entry, session, extension, key: `${entry.profile}\n${extension.id}` }]
+    }))).flat()
     let accounts = async (copy: typeof copies[number]) => {
-      for (let attempt = 0; attempt < 40; attempt++) {
-        let state = await inExtension<BitwardenAccounts>(copy.session, copy.extension.id, bitwardenAccountsScript)
-        // A new Bitwarden prepares its storage first.
-        if (state.ready) return state
-        await new Promise(resolve => setTimeout(resolve, 250))
-      }
+      // One unreadable copy must not stop the others.
+      let state = await inExtension<BitwardenAccounts>(copy.session, copy.extension.id, bitwardenAccountsScript).catch(() => undefined)
+      return state?.ready ? state : undefined
     }
     let targets: typeof copies = []
     for (let copy of copies.filter(copy => !hadAccount.has(copy.key))) {

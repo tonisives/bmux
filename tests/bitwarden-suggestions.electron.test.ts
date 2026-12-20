@@ -42,8 +42,9 @@ test('official Bitwarden suggestion probes recover from lookup errors and discar
     application.context().on('page', page => page.on('pageerror', error => errors.push(error.message)))
     let installedExtension = await chrome.evaluate(location => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path: location } }), extension)
     await chrome.evaluate(id => (window as any).bmux.command({ method: 'extension.open', args: { profile: 'profile_default', id } }), installedExtension.id)
-    await expect.poll(() => application!.context().pages().some(page => page.url().startsWith('chrome-extension://'))).toBe(true)
-    let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://'))!
+    // bmux also opens short-lived Bitwarden pages to share a sign-in.
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/suggestion-probe.html'))).toBe(true)
+    let popup = application.context().pages().find(page => page.url().endsWith('/suggestion-probe.html'))!
     await expect(popup.getByRole('heading', { name: 'Suggestion probe' })).toBeVisible()
     // Read the fixture promise directly, without extension message arbitration.
     await expect.poll(async () => {
