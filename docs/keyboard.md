@@ -65,7 +65,7 @@ Common direct shortcuts:
 | Command+Right Shift / Command+Left Shift | Move the current internal window right / left, wrapping at the ends |
 | Command+R | Reload |
 | Command+F (macOS) / Control+F (Linux and Windows) | Find in page |
-| Hyper+W (Command+Control+Option+Shift+W) | Show sessions |
+| Hyper+W (Command+Control+Option+Shift+W) | Search sessions in insert mode. Press Escape to navigate. |
 | Command+Shift+W | Detach the client |
 | Command+D | Bookmark the current page and choose its folder |
 | Command+E | Show extensions |

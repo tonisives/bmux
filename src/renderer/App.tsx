@@ -92,7 +92,7 @@ type Notification = { id: string; text: string; warning?: AutomationWarning; det
 type BrowserExtension = ExtensionDetails & { id: string; name: string; version: string; path: string; enabled: boolean; hasPopup: boolean; hasOptions: boolean; error?: string }
 type ExtensionList = { extensions: BrowserExtension[]; available: Pick<BrowserExtension, 'name' | 'version' | 'path'>[]; errors: { path: string; error: string }[] }
 type BookmarkView = { scroll?: number; folders?: Record<string, boolean> }
-type UIContext = { panelBack: PanelBack | null; settingsTarget: 'build' | null; setSettingsTarget: (target: 'build' | null) => void; agentDetails: AgentDetails; setAgentDetails: (details: AgentDetails) => void; bookmarkViews: Record<string, BookmarkView>; rememberBookmarkView: (profileId: string, view: BookmarkView) => void; settingsMemory: Map<string, { initial: unknown; value: unknown }>; initialPlugin: BuiltinTool | null; state: PublicState; control: Control | null; historyPopup: HistoryPopup | null; setHistoryPopup: (popup: HistoryPopup | null) => void; bookmarkDestination: BookmarkDestination | null; addressFocusVersion: number; setAddressSuggestionsVisible: (visible: boolean) => void; message: string; onMessage: (message: string) => void; run: (method: string, args?: Record<string, unknown>) => Promise<unknown>; show: (control: Control, paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => void; dismiss: () => void; revealPage: () => void; allBookmarkProfiles: boolean; setAllBookmarkProfiles: (enabled: boolean) => void; bookmarkSearches: Record<string, string>; rememberBookmarkSearch: (profileId: string, query: string) => void; bookmarkSelections: Record<string, string>; rememberBookmarkSelection: (profileId: string, bookmarkId: string) => void; acknowledgeDownload: (downloadId: string) => void; acknowledgedDownloads: Set<string> }
+type UIContext = { focusSessionSearch: boolean; panelBack: PanelBack | null; settingsTarget: 'build' | null; setSettingsTarget: (target: 'build' | null) => void; agentDetails: AgentDetails; setAgentDetails: (details: AgentDetails) => void; bookmarkViews: Record<string, BookmarkView>; rememberBookmarkView: (profileId: string, view: BookmarkView) => void; settingsMemory: Map<string, { initial: unknown; value: unknown }>; initialPlugin: BuiltinTool | null; state: PublicState; control: Control | null; historyPopup: HistoryPopup | null; setHistoryPopup: (popup: HistoryPopup | null) => void; bookmarkDestination: BookmarkDestination | null; addressFocusVersion: number; setAddressSuggestionsVisible: (visible: boolean) => void; message: string; onMessage: (message: string) => void; run: (method: string, args?: Record<string, unknown>) => Promise<unknown>; show: (control: Control, paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => void; dismiss: () => void; revealPage: () => void; allBookmarkProfiles: boolean; setAllBookmarkProfiles: (enabled: boolean) => void; bookmarkSearches: Record<string, string>; rememberBookmarkSearch: (profileId: string, query: string) => void; bookmarkSelections: Record<string, string>; rememberBookmarkSelection: (profileId: string, bookmarkId: string) => void; acknowledgeDownload: (downloadId: string) => void; acknowledgedDownloads: Set<string> }
 
 export let App = () => {
   let settingsMemory = useRef(new Map<string, { initial: unknown; value: unknown }>()).current, [state, setState] = useState<PublicState | null>(null)
@@ -101,6 +101,7 @@ export let App = () => {
   useEffect(() => { localStorage.setItem('agent-alerts-collapsed', String(alertsCollapsed)) }, [alertsCollapsed])
   let [control, setControl] = useState<Control | null>(null), [initialPlugin, setInitialPlugin] = useState<BuiltinTool | null>(null)
   let [historyPopup, setHistoryPopup] = useState<HistoryPopup | null>(null), [bookmarkDestination, setBookmarkDestination] = useState<BookmarkDestination | null>(null)
+  let [focusSessionSearch, setFocusSessionSearch] = useState(false)
   let [addressFocusVersion, setAddressFocusVersion] = useState(0), [addressSuggestionsVisible, setAddressSuggestionsVisible] = useState(false)
   let [message, setMessage] = useState(''), [agentDetails, setAgentDetails] = useState<AgentDetails>({ actors: [] })
   let [dismissedConfigError, setDismissedConfigError] = useState(''), [dismissedStartupNotice, setDismissedStartupNotice] = useState('')
@@ -130,7 +131,9 @@ export let App = () => {
     try { return await bridge.command({ method, args }) }
     catch (error) { setMessage((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')); return undefined }
   }, [])
-  let show = useCallback(async (control: Control, paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => {
+  let show = useCallback(async (request: Control | 'session-search', paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => {
+    let control: Control = request === 'session-search' ? 'sessions' : request
+    if (control === 'sessions') setFocusSessionSearch(request === 'session-search')
     let parent = location.current
     setInitialPlugin(plugin ?? null); setHistoryPopup(null)
     if (paneId) {
@@ -154,7 +157,7 @@ export let App = () => {
     void bridge.state().then(accept).catch(error => setMessage(String(error)))
     let controls = bridge.controls((control, paneId) => {
       if (control === 'dismiss') { dismiss(); return }
-      void bridge.state().then(next => { accept(next); if (control === 'agent-info' && paneId) setAgentDetails({ paneId }); if (control !== 'plugin-dialog') show(control as Control) })
+      void bridge.state().then(next => { accept(next); if (control === 'agent-info' && paneId) setAgentDetails({ paneId }); if (control !== 'plugin-dialog') show(control as Control | 'session-search') })
     })
     return () => { unsubscribe(); unsubscribeOverlay(); controls() }
   }, [accept, show, dismiss])
@@ -179,7 +182,7 @@ export let App = () => {
     ...permissionNotices(state, mediaPrompt?.request?.id, run), ...proxyFailureNotices(state, window, show, run), ...(!alertsCollapsed ? agentAlerts : []),
   ]
   let respondToDialog = (response: number) => run('dialog.respond', { id: state.dialogPrompt?.id, response })
-  let context = { panelBack, settingsTarget, setSettingsTarget, agentDetails, setAgentDetails, initialPlugin, settingsMemory, state, control, historyPopup, setHistoryPopup, bookmarkDestination, addressFocusVersion, setAddressSuggestionsVisible, message, onMessage: setMessage, run, show, dismiss, revealPage, allBookmarkProfiles, setAllBookmarkProfiles, bookmarkSearches, rememberBookmarkSearch, bookmarkSelections, rememberBookmarkSelection, bookmarkViews, rememberBookmarkView, acknowledgeDownload, acknowledgedDownloads }
+  let context = { focusSessionSearch, panelBack, settingsTarget, setSettingsTarget, agentDetails, setAgentDetails, initialPlugin, settingsMemory, state, control, historyPopup, setHistoryPopup, bookmarkDestination, addressFocusVersion, setAddressSuggestionsVisible, message, onMessage: setMessage, run, show, dismiss, revealPage, allBookmarkProfiles, setAllBookmarkProfiles, bookmarkSearches, rememberBookmarkSearch, bookmarkSelections, rememberBookmarkSelection, bookmarkViews, rememberBookmarkView, acknowledgeDownload, acknowledgedDownloads }
   return <Context.Provider value={context}><div className={css.app} data-page-overlay={!!state.dialogPrompt || keepPages || undefined} data-status-bar={state.statusBar ?? 'top'}>
     <main className={css.workspace}>{layout ? <Branch node={layout} /> : !window.floating?.length && <EmptyWorkspace />}{!client.zoomedPaneId && window.floating?.map(item => <FloatingPreview key={item.paneId} paneId={item.paneId} />)}{panel === 'profiles' && !sessionsBehind && <Panel key={panel} type={panel} hidden={!!state.pluginPrompt} />}{control === 'command' && <CommandPrompt key={client.windowId} />}</main>
     <BrowserStatus collapsedAlerts={alertsCollapsed ? agentAlerts : []} expandAlerts={() => setAlertsCollapsed(false)} />
@@ -2156,12 +2159,15 @@ let PluginDialog = () => {
     {request.kind === 'pick' && !items.length && <p>No matching items.</p>}
   </form>}</>
 }
-let usePickerNavigation = (onMetaEnter?: (row: HTMLElement) => void, initialQuery = '', onQueryChange?: (query: string) => void, clearOnEscape = true, rowSelector = 'button:not(:disabled):not([aria-disabled="true"]):not([data-picker-action])', activateRow = (row: HTMLElement) => row.click(), searchRowSelector = rowSelector) => {
+let usePickerNavigation = (onMetaEnter?: (row: HTMLElement) => void, initialQuery = '', onQueryChange?: (query: string) => void, { clearOnEscape = true, focusSearch = false } = {}, rowSelector = 'button:not(:disabled):not([aria-disabled="true"]):not([data-picker-action])', activateRow = (row: HTMLElement) => row.click(), searchRowSelector = rowSelector) => {
   let [query, setCurrentQuery] = useState(initialQuery)
   let setQuery = (value: string) => { setCurrentQuery(value); onQueryChange?.(value) }
   let ref = useRef<HTMLDivElement>(null)
   let input = useRef<HTMLInputElement>(null)
-  useEffect(() => { (ref.current?.querySelector<HTMLElement>('[data-active="true"]') ?? input.current)?.focus() }, [])
+  useEffect(() => {
+    let active = focusSearch ? null : ref.current?.querySelector<HTMLElement>('[data-active="true"]')
+    ;(active ?? input.current)?.focus()
+  }, [])
   useEffect(() => {
     let picker = ref.current
     let updateSelection = () => {
@@ -2205,8 +2211,9 @@ let usePickerNavigation = (onMetaEnter?: (row: HTMLElement) => void, initialQuer
 }
 let PrivateIcon = () => <svg className={`${css.statusIcon} ${css.privateIcon}`} viewBox="0 0 20 20" aria-label="Private session" role="img"><rect x="5" y="9" width="10" height="8" rx="1" /><path d="M7 9V6a3 3 0 0 1 6 0v3" /></svg>
 let useSessionNavigation = (toggleSort: () => void) => {
-  let { ref, keys, input, query, setQuery, change } = usePickerNavigation(undefined, '', undefined, false)
-  let [count, setCount] = useState(''), [mode, setMode] = useState('NORMAL')
+  let { focusSessionSearch } = useUI()
+  let { ref, keys, input, query, setQuery, change } = usePickerNavigation(undefined, '', undefined, { clearOnEscape: false, focusSearch: focusSessionSearch })
+  let [count, setCount] = useState(''), [mode, setMode] = useState(focusSessionSearch ? 'INSERT' : 'NORMAL')
   let normalRow = useRef<HTMLButtonElement | null>(null)
   let pendingG = useRef(false)
   let restoreNormalFocus = useRef(false)
@@ -2503,7 +2510,7 @@ let useRemoteSessions = () => {
   return { remote, refresh }
 }
 let RemoteSessionLibrary = ({ open, returnFocus }: { open: (view: 'relay' | 'boxes' | 'settings') => void; returnFocus: 'relay' | 'boxes' | 'settings' | null }) => {
-  let { state, dismiss, onMessage } = useUI()
+  let { state, dismiss, onMessage, focusSessionSearch } = useUI()
   let settings = state.remotePreviews ?? DEFAULT_REMOTE_PREVIEWS
   let { remote, refresh } = useRemoteSessions()
   let [openingSignIn, setOpeningSignIn] = useState(false)
@@ -2528,7 +2535,7 @@ let RemoteSessionLibrary = ({ open, returnFocus }: { open: (view: 'relay' | 'box
     if (!remote || restored.current) return
     restored.current = true
     let row = ref.current?.querySelector<HTMLButtonElement>('[data-active="true"]')
-    if (!returnFocus && row && document.activeElement === input.current) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }) }
+    if (!focusSessionSearch && !returnFocus && row && document.activeElement === input.current) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }) }
   }, [remote])
   let all = remote?.hosts.flatMap(host => host.sessions.map(session => ({ host, session }))) ?? []
   let { images, refreshing, refreshPreview } = useRemotePreviewImages(all, settings)
@@ -3713,7 +3720,7 @@ let BookmarkExpansionContext = createContext<{ searching: boolean; canAdd: boole
 
 let useBookmarkNavigation = (onActivate: (row: HTMLElement, sameTab?: boolean) => void, initialQuery: string, onQueryChange: (query: string) => void, onNavigate: () => HTMLElement | null) => {
   let { state, dismiss } = useUI()
-  let { ref, input, query, change, keys } = usePickerNavigation(onActivate, initialQuery, onQueryChange, false, '[data-bookmark-id]:not([aria-disabled="true"])', onActivate, 'div[data-bookmark-id]:not([aria-disabled="true"])')
+  let { ref, input, query, change, keys } = usePickerNavigation(onActivate, initialQuery, onQueryChange, { clearOnEscape: false }, '[data-bookmark-id]:not([aria-disabled="true"])', onActivate, 'div[data-bookmark-id]:not([aria-disabled="true"])')
   let [count, setCount] = useState(''), [searchFocused, setSearchFocused] = useState(false)
   let pendingG = useRef(false)
   let rows = () => [...(ref.current?.querySelectorAll<HTMLElement>('[data-bookmark-id]:not(:disabled):not([aria-disabled="true"])') ?? [])].filter(row => row.getClientRects().length && !row.closest('details:not([open]) > :not(summary)'))

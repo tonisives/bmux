@@ -1405,6 +1405,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (action === 'prefix') { prefixUntil = Date.now() + (configuration?.keyboard.prefixTimeoutMs ?? 1600); return }
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
+    if (action === 'sessions' && key && matchesBinding(key, { key: 'w', meta: true, control: true, alt: true, shift: true })) { control('session-search'); return }
     if (action === 'find' && key === '/') { control('vim-find'); return }
     if (isFindRepeat(action) && tab) {
       let result = findResults[tab]
@@ -1455,7 +1456,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let refreshMenu = () => {
     let keyboard = configuration?.keyboard ?? DEFAULT_KEYBOARD
     let remote = model.sessions.some(session => session.id === model.clients.find(client => client.id === focusedClientId)?.sessionId && session.remote)
-    let items = Object.entries(keyboard.shortcuts).filter(([key, binding]) => key !== 'Escape' && !isModifierKeyBinding(key) && shortcutAction(binding) !== 'vim-editor').map(([key, binding]) => ({ label: shortcutAction(binding), enabled: !remote || !remoteWorkspaceShortcut(shortcutAction(binding)), accelerator: shortcutWhen(binding) === 'always' && !['Tab', 'Shift+Tab'].includes(key) ? key : undefined, click: () => dispatchBinding(binding) }))
+    let items = Object.entries(keyboard.shortcuts).filter(([key, binding]) => key !== 'Escape' && !isModifierKeyBinding(key) && shortcutAction(binding) !== 'vim-editor').map(([key, binding]) => ({ label: shortcutAction(binding), enabled: !remote || !remoteWorkspaceShortcut(shortcutAction(binding)), accelerator: shortcutWhen(binding) === 'always' && !['Tab', 'Shift+Tab'].includes(key) ? key : undefined, click: () => dispatchBinding(binding, key) }))
     let nativeWindowItems = process.platform === 'darwin' ? [{ id: 'close-system-window', label: 'Close System Window', click: closeFocusedWindow }, { type: 'separator' as const }] : []
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: 'bmux', submenu: [{ role: 'about' }, { id: 'check-for-updates', label: 'Check for Updates...', visible: false }, { id: 'automatic-updates', label: 'Automatically Check for Updates', type: 'checkbox', visible: false }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
