@@ -1,5 +1,6 @@
 import { FindPrompt } from './FindPrompt'
 import { PaneTools } from './PaneTools'
+import { PaneTitle } from './PaneTitle'
 import type { PaneToolControl } from './PaneTools'
 import { VimMode } from './VimMode'
 import { VimCursor } from './VimCursor'
@@ -7,7 +8,7 @@ import vimCss from './VimCursor.module.css'
 import { useAddressVim } from './useAddressVim'
 import { ConnectionIndicator, MediaAccessButtons } from './ConnectionIndicator'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
+import type { ChangeEvent, FormEvent, MouseEvent, PointerEvent } from 'react'
 import type { Bridge, FloatingPane as Placement, PublicState, ViewportSize } from '../shared/types'
 import { clampFloat, floatingSplitEdge } from '../shared/floating'
 import type { SplitEdge } from '../shared/floating'
@@ -20,9 +21,19 @@ import { useViewportPan } from './useViewportPan'
 import { useViewportCanvas } from './useViewportCanvas'
 import { scaledViewportSize, viewportPanScroll } from '../shared/viewport-pan'
 
-export let FloatingPane = () => {
+let useFloatingState = (setError: (message: string) => void) => {
   let [state, setState] = useState<PublicState | null>(null)
+  useEffect(() => {
+    let unsubscribe = bridge.subscribe(setState)
+    void bridge.state().then(setState).catch(error => setError(String(error)))
+    return unsubscribe
+  }, [setError])
+  return state
+}
+
+export let FloatingPane = () => {
   let [error, setError] = useState('')
+  let state = useFloatingState(setError)
   let [address, setAddress] = useState('')
   let [find, setFind] = useState<'find' | 'vim-find' | null>(null)
   let [addressFocus, setAddressFocus] = useState(0)
@@ -43,11 +54,6 @@ export let FloatingPane = () => {
     catch (error) { setError(String(error)); return undefined }
   }, [state?.clientId])
   let { drag, splitEdge } = useFloatingDrag(placement, state, !!windowState?.layout, run)
-  useEffect(() => {
-    let unsubscribe = bridge.subscribe(setState)
-    void bridge.state().then(setState).catch(error => setError(String(error)))
-    return unsubscribe
-  }, [])
   useEffect(() => bridge.controls(control => {
     setFind(control === 'find' || control === 'vim-find' ? control : null)
     if (control === 'address') setAddressFocus(version => version + 1)
@@ -79,7 +85,6 @@ export let FloatingPane = () => {
     await run('navigate', { tab: tab.id, url: address.trim() })
     await run('focus-page')
   }
-  let keys = (event: KeyboardEvent<HTMLInputElement>) => { vim.keys(event) }
   let menu = (event: MouseEvent) => { event.preventDefault(); if (!remote) void run('pane.menu') }
   let close = () => { void run('pane.close') }
   let back = (event: MouseEvent<HTMLButtonElement>) => { if (tab) void run('back', { tab: tab.id, newWindow: event.metaKey }) }
@@ -98,10 +103,12 @@ export let FloatingPane = () => {
       <button type="button" onClick={back} aria-label="Back" disabled={remote ? !remote.controlling : !navigation || navigation.activeIndex <= 0}>←</button>
       <button type="button" onClick={forward} aria-label="Forward" disabled={remote ? !remote.controlling : !navigation || navigation.activeIndex >= navigation.entries.length - 1}>→</button>
       <button type="button" onClick={reload} aria-label="Reload" disabled={remote && !remote.controlling}>↻</button>
+      <PaneTitle title={remote?.panes.find(pane => pane.id === remote.pane)?.title ?? tab?.title} drag={remote ? undefined : drag} />
       <div className={css.urlBar}>
         {tab && !remote && <ConnectionIndicator security={state?.security?.[tab.id]} url={state?.security?.[tab.id]?.url ?? tab.url} open={siteInfo} />}
         {tab && !remote && state && <MediaAccessButtons state={state} tabId={tab.id} open={control => { void run('pane.control', { control }) }} />}
-        {vim.enabled && <VimMode mode={vim.mode} label="URL editing mode" />}<div className={vimCss.field}><input ref={input} data-vim-mode={vim.mode} value={address} readOnly={!!remote && !remote.controlling} onChange={change} onFocus={focus} onBlur={blur} onKeyDown={keys} onPointerDown={captureAddressPointer} onMouseDown={selectAddress} onMouseUp={vim.select} aria-label="Address" placeholder="Enter URL" spellCheck={false} /><VimCursor copied={vim.copied} input={input} mode={vim.mode} value={address} /></div>
+        <div className={vimCss.field}><input ref={input} data-vim-mode={vim.mode} value={address} readOnly={!!remote && !remote.controlling} onChange={change} onFocus={focus} onBlur={blur} onKeyDown={vim.keys} onPointerDown={captureAddressPointer} onMouseDown={selectAddress} onMouseUp={vim.select} aria-label="Address" placeholder="Enter URL" spellCheck={false} /><VimCursor copied={vim.copied} input={input} mode={vim.mode} value={address} /></div>
+        {vim.enabled && <VimMode mode={vim.mode} label="URL editing mode" />}
         <span className={css.paneId} title={`Pane ID: ${remote?.pane ?? paneId}`}>{remote?.pane ?? paneId}</span>
       </div>
       <div className={css.dragSpace} onPointerDown={drag} data-drag-space aria-hidden="true" />

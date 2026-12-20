@@ -13,6 +13,19 @@ let application: ElectronApplication, chrome: Page, directory: string, server: h
 let imagePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
+let expectLinkMenu = () => expect.poll(() => application.evaluate(() => {
+  let menu: Electron.Menu | undefined = (globalThis as any).floatingMenu
+  return menu?.items.find(item => item.label === 'Open link in…')?.submenu?.items.map(item => item.label)
+})).toEqual(['New window', 'Floating pane', 'Right pane', 'Bottom pane'])
+let openLinkIn = async (destination: string) => {
+  await expectLinkMenu()
+  await application.evaluate((_, destination) => {
+    let menu: Electron.Menu = (globalThis as any).floatingMenu
+    let item = menu.items.find(item => item.label === 'Open link in…')!.submenu!.items.find(item => item.label === destination)!
+    ;(globalThis as any).floatingMenu = undefined
+    item.click()
+  }, destination)
+}
 let frame = async (paneId: string) => {
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith(`#float=${paneId}`))).toBe(true)
   let page = application.context().pages().find(page => page.url().endsWith(`#float=${paneId}`))!
@@ -197,6 +210,51 @@ test('floating pane edge drag previews a split, cancels away from the edge and d
   } finally {
     await rpc('select-window', { client: client.id, window: client.windowId })
     await rpc('kill-window', { window: tiled.id, confirm: true })
+  }
+})
+
+test('split and floating pane titles follow the page and the floating Vim label follows URL focus', async ({}, info) => {
+  let client = (await state()).model.clients[0]
+  let source = await rpc('new-window', { session: client.sessionId, client: client.id, url: `${url}/overview` })
+  let first = source.panes[0].id, title = 'Project notes for the next release'
+  let bar = (id: string) => chrome.locator(`[data-pane-id="${id}"]`).getByRole('group', { name: 'Pane address' })
+  try {
+    await rpc('activate-client', { client: client.id })
+    await rpc('select-pane', { pane: first, client: client.id })
+    await rpc('wait', { tab: first, selector: '#counter' })
+    await expect(bar(first)).toBeVisible()
+    await expect(bar(first).locator('[data-pane-title]')).toHaveCount(0)
+    let second = await rpc('split-window', { pane: first, client: client.id, url: `${url}/notes` })
+    await rpc('wait', { tab: second.id, selector: '#counter' })
+    await rpc('eval', { tab: second.id, expression: `document.title = ${JSON.stringify(title)}` })
+    await expect(bar(first).locator('[data-pane-title]')).toHaveText('/overview')
+    let label = bar(second.id).locator('[data-pane-title]')
+    await expect(label).toHaveText(title.slice(0, 17) + '…')
+    await expect(label).toHaveAttribute('title', title)
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis')
+    await chrome.screenshot({ path: info.outputPath('split-pane-titles.png') })
+    await rpc('break-pane', { pane: second.id, floating: true, client: client.id })
+    await rpc('float.bounds', { pane: second.id, x: 45, y: 60, width: 760, height: 340, commit: true })
+    let floating = await frame(second.id)
+    let address = floating.getByRole('textbox', { name: 'Address', exact: true })
+    let mode = floating.getByLabel('URL editing mode')
+    await expect(floating.locator('[data-pane-title]')).toHaveText(title.slice(0, 17) + '…')
+    await expect(address).toHaveValue(`${url}/notes`)
+    await expect(mode).toBeHidden()
+    await rpc('focus-ui', { client: client.id, pane: second.id })
+    await address.click()
+    await address.press('i')
+    await expect(mode).toBeVisible()
+    await expect(mode).toHaveText('INSERT>')
+    await rpc('focus-page', { client: client.id })
+    await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${url}/notes`)
+    await expect(mode).toBeHidden()
+    await rpc('eval', { tab: second.id, expression: 'document.title = "Updated notes"' })
+    await expect(floating.locator('[data-pane-title]')).toHaveText('Updated notes')
+    await floating.locator('form').screenshot({ path: info.outputPath('floating-title.png') })
+  } finally {
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: source.id, confirm: true })
   }
 })
 
@@ -465,10 +523,12 @@ test('configured Command+W closes a selected float before its window', async () 
   await expect.poll(async () => (await rpc('list-sessions')).some((item: { id: string }) => item.id === session.id)).toBe(false)
 })
 
-test('page context menu opens links in a float using the source profile', async () => {
-  let current = await state(), client = current.model.clients[0], window = current.model.sessions[0].windows[0], pane = window.panes[0]
-  await rpc('select-window', { client: client.id, window: window.id })
-  await rpc('navigate', { pane: pane.id, url: `${url}/tiled` })
+test('page context menu opens links in a window, float or adjacent split using the source profile', async () => {
+  let client = (await state()).model.clients[0]
+  let source = await rpc('new-window', { session: client.sessionId, client: client.id, profile: 'bot', url: `${url}/link-menu` })
+  let pane = source.panes[0]
+  await rpc('activate-client', { client: client.id })
+  await rpc('select-pane', { pane: pane.id, client: client.id })
   await rpc('wait', { pane: pane.id, selector: 'a' })
   // Observe the native menu, then invoke the actual menu item's click handler.
   await application.evaluate(({ Menu }) => {
@@ -482,17 +542,33 @@ test('page context menu opens links in a float using the source profile', async 
     }
   })
   try {
-    let page = application.context().pages().find(page => page.url() === `${url}/tiled`)!
-    await page.locator('a').click({ button: 'right' })
-    await expect.poll(() => application.evaluate(() => (globalThis as any).floatingMenu?.items.some((item: any) => item.label === 'Open link in floating pane'))).toBe(true)
-    await application.evaluate(() => { let item = (globalThis as any).floatingMenu.items.find((item: any) => item.label === 'Open link in floating pane'); item.click() })
-    await expect.poll(async () => (await state()).model.sessions[0].windows[0].floating.length).toBe(1)
-    let added = (await state()).model.sessions[0].windows[0].panes.at(-1)
-    expect(added.profileId).toBe(pane.profileId)
-    expect((await state()).lockedAgentPanes).not.toContain(added.id)
-    await rpc('wait', { tab: added.id, selector: '#counter' })
-    expect((await state()).model.sessions[0].windows[0].panes.at(-1).url).toBe(`${url}/linked`)
-  } finally { await application.evaluate(() => (globalThis as any).restoreFloatingMenu()) }
+    let page = application.context().pages().find(page => page.url() === `${url}/link-menu`)!
+    for (let destination of ['New window', 'Floating pane', 'Right pane', 'Bottom pane']) {
+      await expect.poll(async () => (await views())[0].children.some(view => view.visible && view.url === page.url())).toBe(true)
+      await page.locator('a').click({ button: 'right' })
+      await openLinkIn(destination)
+      await expect.poll(async () => (await state()).model.clients[0].paneId).not.toBe(pane.id)
+      let current = await state(), selected = current.model.clients[0]
+      let window = current.model.sessions.flatMap((session: any) => session.windows).find((item: any) => item.id === selected.windowId)
+      let added = window.panes.find((item: any) => item.id === selected.paneId)
+      expect(added).toMatchObject({ profileId: pane.profileId, url: `${url}/linked` })
+      expect(current.lockedAgentPanes).not.toContain(added.id)
+      expect(window.id !== source.id).toBe(destination === 'New window')
+      if (destination === 'Floating pane') expect(window.floating).toMatchObject([{ paneId: added.id }])
+      if (destination === 'Right pane' || destination === 'Bottom pane') {
+        expect(window.layout).toMatchObject({ axis: destination === 'Right pane' ? 'horizontal' : 'vertical', first: { paneId: pane.id }, second: { paneId: added.id } })
+      }
+      await rpc('wait', { tab: added.id, selector: '#counter' })
+      await rpc('select-pane', { client: client.id, pane: pane.id })
+      await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(page.url())
+      await rpc('kill-pane', { pane: added.id, confirm: true })
+      await expect(page).toHaveURL(`${url}/link-menu`)
+    }
+  } finally {
+    await application.evaluate(() => (globalThis as any).restoreFloatingMenu())
+    await rpc('select-window', { client: client.id, window: client.windowId })
+    await rpc('kill-window', { window: source.id, confirm: true })
+  }
 })
 
 test('page context menu copies and saves plain and linked images', async () => {
@@ -794,8 +870,7 @@ test('page context menu resolves JavaScript-driven links', async () => {
   try {
     let page = application.context().pages().find(page => page.url() === `${url}/script-link`)!
     await page.locator('#script-link').click({ button: 'right' })
-    await expect.poll(() => application.evaluate(() => (globalThis as any).floatingMenu?.items.some((item: any) => item.label === 'Open link in floating pane'))).toBe(true)
-    await application.evaluate(() => { let item = (globalThis as any).floatingMenu.items.find((item: any) => item.label === 'Open link in floating pane'); item.click() })
+    await openLinkIn('Floating pane')
     await expect.poll(async () => (await state()).model.sessions[0].windows[0].panes.at(-1).url).toBe(`${url}/resolved-post`)
   } finally { await application.evaluate(() => (globalThis as any).restoreFloatingMenu()) }
 })
@@ -822,7 +897,7 @@ test('page context menu falls back to the hovered target and main frame', async 
       let contents = webContents.getAllWebContents().find(item => item.getURL() === pageUrl)!
       ;(contents as any).emit('context-menu', { preventDefault: () => undefined }, { linkURL: '', x: -100, y: -100, frame: undefined, selectionText: '', isEditable: false })
     }, `${url}/hovered-script-link`)
-    await expect.poll(() => application.evaluate(() => (globalThis as any).floatingMenu?.items.some((item: any) => item.label === 'Open link in floating pane'))).toBe(true)
+    await expectLinkMenu()
   } finally { await application.evaluate(() => (globalThis as any).restoreFloatingMenu()) }
 })
 

@@ -2070,10 +2070,18 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           )
         }
         if (linkUrl) {
+          let openLinkPane = (axis?: 'horizontal' | 'vertical') => {
+            if (!isLiveTabOpen(live)) return
+            void execute({ method: axis ? 'split-window' : 'new-pane', args: { client: clientId, pane: pane.id, profile: pane.profileId, url: linkUrl, axis } }, clientId).catch(reportError)
+          }
           template.push(
             { label: 'Open link', click: () => { if (isLiveTabOpen(live)) void guardedLoad(live, linkUrl).catch(reportError) } },
-            { label: 'Open link in floating pane', click: () => { void execute({ method: 'new-pane', args: { pane: tabById(model, tabId).pane.id, client: clientId, url: linkUrl } }, clientId).catch(reportError) } },
-            { label: 'Open link in new window', click: () => { openLinkWindow(linkUrl, true) } },
+            { label: 'Open link in…', submenu: [
+              { label: 'New window', click: () => { openLinkWindow(linkUrl, true) } },
+              { label: 'Floating pane', click: () => openLinkPane() },
+              { label: 'Right pane', click: () => openLinkPane('horizontal') },
+              { label: 'Bottom pane', click: () => openLinkPane('vertical') },
+            ] },
             { label: 'Copy link address', click: () => clipboard.writeText(linkUrl) },
           )
         } else if (!selectionText) {

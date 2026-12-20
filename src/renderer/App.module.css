@@ -146,6 +146,8 @@
 .pane[data-focused-pane="true"] { border-color: #83917b; }
 .pane[data-focused-pane="true"] > .addressBar { color: #c2ceb9; }
 .navigationControls { position: relative; display: flex; align-items: center; flex: 0 0 auto; gap: 2px; }
+.paneTitle { flex: 0 1 auto; min-width: 0; max-width: min(18ch, 24cqi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.addressBar:has(.paneTitle) .urlBar { flex-basis: 120px; }
 .navigationButton { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: inherit; }
 .navigationButton:hover:not(:disabled) { background: #303844; color: #f0f2f5; }
 .navigationButton:disabled { opacity: .35; cursor: default; }

@@ -584,7 +584,7 @@ test('links show their target, offer browser actions, and open popups in bmux wi
         selection?.addRange(range)
       })
       await website.locator('#popup').click({ button: 'right' })
-      await expect.poll(() => application.evaluate(() => (globalThis as any).fixtureMenuLabels)).toEqual(['Look Up', 'Translate', '', 'Open link', 'Open link in floating pane', 'Open link in new window', 'Copy link address', '', 'Copy', 'Select All'])
+      await expect.poll(() => application.evaluate(() => (globalThis as any).fixtureMenuLabels)).toEqual(['Look Up', 'Translate', '', 'Open link', 'Open link in…', 'Copy link address', '', 'Copy', 'Select All'])
       await expect.poll(() => website.evaluate(() => globalThis.getSelection()?.toString())).toBe('Popup')
     } finally {
       await application.evaluate(({ Menu }) => {
