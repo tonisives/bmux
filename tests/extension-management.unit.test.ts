@@ -5,7 +5,33 @@ import os from 'node:os'
 import path from 'node:path'
 import { createExtensions } from '../src/main/extensions'
 
-vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
+// Each fake session holds its extensions' storage by extension ID. A window
+// runs scripts against the storage of the extension page it loaded.
+let storage = vi.hoisted(() => new WeakMap<object, Record<string, Record<string, unknown>>>())
+vi.mock('electron', () => {
+  class BrowserWindow {
+    static getAllWindows = () => []
+    url = ''
+    destroyed = false
+    webContents: Record<string, unknown>
+    constructor({ webPreferences }: { webPreferences: { session: object } }) {
+      this.webContents = {
+        setAudioMuted: () => undefined,
+        setWindowOpenHandler: () => undefined,
+        executeJavaScript: async (script: string) => {
+          let values = storage.get(webPreferences.session)![new URL(this.url).hostname]
+          let get = async (keys: string | string[] | null) => structuredClone(keys === null ? values : Object.fromEntries([keys].flat().filter(key => key in values).map(key => [key, values[key]])))
+          let set = async (items: Record<string, unknown>) => { Object.assign(values, structuredClone(items)) }
+          return new Function('chrome', `return ${script}`)({ storage: { local: { get, set } } })
+        },
+      }
+    }
+    loadURL = async (url: string) => { this.url = url }
+    isDestroyed = () => this.destroyed
+    destroy = () => { this.destroyed = true }
+  }
+  return { BrowserWindow }
+})
 let workers = new Map<string, string>()
 vi.mock('../src/main/bitwarden-extension', () => ({ prepareBitwardenPackage: async (_directory: string, location: string) => workers.get(location) }))
 vi.mock('../src/main/extension-compatibility', () => ({ createExtensionCompatibility: () => ({ track: vi.fn() }) }))
@@ -127,4 +153,71 @@ it('reloads an extension once after bmux changes its worker', async () => {
   await expect.poll(stored).toBe('new')
   browser = (await start()).browser
   expect(browser.extensions.removeExtension).not.toHaveBeenCalled()
+})
+
+it('copies the latest Bitwarden sign-in only into copies that have never been signed in', async () => {
+  let { directory } = await fixture()
+  let bitwarden = async (version: string) => {
+    let location = path.join(directory, `bitwarden-${version}`)
+    await fs.mkdir(location)
+    await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Bitwarden Password Manager', version }))
+    return fs.realpath(location)
+  }
+  let stable = await bitwarden('2026.6.1'), preview = await bitwarden('2026.10.0')
+  let saved = (value: unknown) => ({ __json__: true, value: JSON.stringify(value) })
+  let signedIn = (user: string, lastSync: string) => ({
+    stateVersion: 70,
+    global_applicationId_appId: saved(`app-${user}`),
+    global_account_accounts: saved({ [user]: { email: `${user}@example.test` } }),
+    global_account_activeAccountId: saved(user),
+    [`user_${user}_token_accessToken`]: saved(`token-${user}`),
+    [`user_${user}_sync_lastSync`]: saved(lastSync),
+  })
+  let profiles: Record<string, { path: string; values: Record<string, unknown>; shareSignIn?: false }> = {
+    older: { path: stable, values: signedIn('older', '2026-12-01T00:00:00.000Z') },
+    latest: { path: stable, values: { ...signedIn('latest', '2026-12-15T00:00:00.000Z'), session_user_latest_ciphersMemory_decryptedCiphers: 'encrypted with the running session key' } },
+    // Becomes ready after the share has started waiting for it.
+    fresh: { path: stable, values: { global_applicationId_appId: 'fresh-app' } },
+    signedOut: { path: stable, values: { stateVersion: 70, global_account_accounts: saved({}) } },
+    excluded: { path: stable, values: { stateVersion: 70 }, shareSignIn: false },
+    otherVersion: { path: preview, values: { stateVersion: 71 } },
+  }
+  await fs.writeFile(path.join(directory, 'extensions.json'), JSON.stringify(Object.entries(profiles).map(([profile, { path, shareSignIn }]) => ({ profile, path, ...(shareSignIn === false ? { shareSignIn } : {}) }))))
+  let manager = createExtensions(directory, () => ({}))
+  let sessions = Object.fromEntries(Object.entries(profiles).map(([profile, { values }]) => {
+    let browser = session()
+    storage.set(browser, { 'fixture-id': structuredClone(values) })
+    return [profile, browser]
+  }))
+  let values = (profile: string) => storage.get(sessions[profile])!['fixture-id']
+  for (let profile of Object.keys(profiles)) await manager.attach(profile, sessions[profile])
+  setTimeout(() => { values('fresh').stateVersion = 70 }, 300)
+  await vi.waitFor(() => {
+    expect(sessions.fresh.extensions.loadExtension).toHaveBeenCalledTimes(2)
+    expect(sessions.fresh.extensions.getAllExtensions()).toHaveLength(1)
+  }, { timeout: 5000 })
+
+  let shared = Object.fromEntries(Object.entries(profiles.latest.values).filter(([key]) => !key.startsWith('session_')))
+  expect(values('fresh')).toEqual(shared)
+  expect(sessions.fresh.extensions.removeExtension).toHaveBeenCalledTimes(1)
+  for (let profile of ['older', 'latest', 'signedOut', 'excluded', 'otherVersion']) {
+    expect(values(profile)).toEqual(profiles[profile].values)
+    expect(sessions[profile].extensions.removeExtension).not.toHaveBeenCalled()
+  }
+  expect((await manager.list('excluded')).extensions).toMatchObject([{ shareSignIn: false }])
+  expect((await manager.list('fresh')).extensions).toMatchObject([{ shareSignIn: true }])
+
+  await manager.setShareSignIn('excluded', 'Bitwarden', true)
+  await vi.waitFor(() => expect(values('excluded')).toMatchObject({ global_account_activeAccountId: saved('latest') }))
+  expect(JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8')).some((entry: { shareSignIn?: boolean }) => 'shareSignIn' in entry)).toBe(false)
+  await manager.setShareSignIn('excluded', 'Bitwarden', false)
+  expect(JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8')).find((entry: { profile: string }) => entry.profile === 'excluded')).toMatchObject({ shareSignIn: false })
+})
+
+it('offers the sign-in setting only for Bitwarden', async () => {
+  let { directory, location } = await fixture()
+  let manager = createExtensions(directory, () => ({}))
+  await manager.attach('first', session()); await manager.load('first', location)
+  expect((await manager.list('first')).extensions[0]).not.toHaveProperty('shareSignIn')
+  await expect(manager.setShareSignIn('first', 'Fixture', false)).rejects.toThrow('Only Bitwarden')
 })

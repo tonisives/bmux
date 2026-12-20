@@ -3470,6 +3470,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (method === 'extension.load' || method === 'extension.enable') return extensions.enablePrivate(extensionKey, required(args, method === 'extension.load' ? 'path' : 'id'))
         if (method === 'extension.disable' || method === 'extension.remove') return extensions.disablePrivate(extensionKey, required(args, 'id'))
         if (method === 'extension.install-bitwarden') throw new Error('Install extensions in a regular profile before enabling them privately')
+        if (method === 'extension.share-sign-in') throw new Error('Private sessions do not share extension sign-ins')
       }
       if (method === 'extension.list') return extensions.list(profile.id)
       if (method === 'extension.load') return extensions.load(profile.id, required(args, 'path'))
@@ -3483,6 +3484,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (method === 'extension.enable') return extensions.enable(profile.id, required(args, 'id'))
       if (method === 'extension.disable') return extensions.disable(profile.id, required(args, 'id'))
       if (method === 'extension.remove') return extensions.remove(profile.id, required(args, 'id'))
+      if (method === 'extension.share-sign-in') {
+        if (typeof args.enabled !== 'boolean') throw new Error('enabled must be true or false')
+        return extensions.setShareSignIn(profile.id, required(args, 'id'), args.enabled)
+      }
       if (method === 'extension.open' || method === 'extension.options') {
         let client = sourceClientId ? model.clients.find(client => client.id === sourceClientId) : undefined
         let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
