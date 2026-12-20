@@ -1397,7 +1397,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let control = (name: string) => {
       pointerTarget = undefined
       let frame = pane && !client.zoomedPaneId ? focused.floats.get(pane.id) : undefined
-      let chrome = frame && ['address', 'find', 'vim-find'].includes(name) ? frame : focused.chrome
+      let chrome = frame && ['address', 'find'].includes(name) ? frame : focused.chrome
       if (frame && chrome !== frame) frame.webContents.send('focus-control', 'dismiss')
       chrome.webContents.focus()
       chrome.webContents.send('focus-control', name)
@@ -1406,7 +1406,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (action === 'vim-editor') { if (tab && !overlays.has(client.id)) void pageTools?.frameContexts(tab, `window.dispatchEvent(new Event('bmux:vim-editor'))`).catch(onError); return }
     if (action === 'click-mode') { void activateClickMode().catch(onError); return }
     if (action === 'sessions' && key && matchesBinding(key, { key: 'w', meta: true, control: true, alt: true, shift: true })) { control('session-search'); return }
-    if (action === 'find' && key === '/') { control('vim-find'); return }
     if (isFindRepeat(action) && tab) {
       let result = findResults[tab]
       if (result?.clientId === client.id) invoke({ method: 'find', args: { tab, text: result.text, next: true, forward: action === 'find-next' } })

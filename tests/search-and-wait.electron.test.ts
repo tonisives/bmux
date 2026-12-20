@@ -2168,8 +2168,9 @@ test('find reports counts, moves in both directions, and stays responsive during
     await openFind()
     let input = chrome.getByRole('textbox', { name: 'Find in page', exact: true }), counts = chrome.getByRole('status', { name: 'Find results', exact: true })
     await input.fill('lantern'); await expect(counts).toHaveText('1 / 3', { timeout: 2000 })
-    await input.press('Enter'); await expect(counts).toHaveText('2 / 3')
-    await input.press('Shift+Enter'); await expect(counts).toHaveText('1 / 3')
+    await input.press('Shift+Enter'); await expect(counts).toHaveText('3 / 3')
+    await expect(input).toBeEditable()
+    await chrome.getByRole('button', { name: 'Next match', exact: true }).click(); await expect(counts).toHaveText('1 / 3')
     await chrome.getByRole('button', { name: 'Previous match', exact: true }).click(); await expect(counts).toHaveText('3 / 3')
     await chrome.getByRole('button', { name: 'Next match', exact: true }).click(); await expect(counts).toHaveText('1 / 3')
     await input.fill('zzzz'); await expect(counts).toHaveText('No matches')
@@ -2185,7 +2186,7 @@ test('find reports counts, moves in both directions, and stays responsive during
   await expect.poll(async () => (await focusedFindContents()).url).toBe(`${url}/fixture`)
 })
 
-test('find accepts a slash search and repeats with n and Shift+N only on the page', async () => {
+test('find accepts slash and Command+F searches with Enter and repeats with n and Shift+N only on the page', async () => {
   let config = path.join(directory, 'config.yaml'), previous = await fs.readFile(config, 'utf8')
   let input = chrome.getByRole('textbox', { name: 'Find in page', exact: true })
   let counts = chrome.getByRole('status', { name: 'Find results', exact: true })
@@ -2244,10 +2245,13 @@ test('find accepts a slash search and repeats with n and Shift+N only on the pag
 
     await openFind()
     await input.fill('lantern'); await expect(counts).toHaveText('1 / 3')
-    await input.press('Control+Enter')
+    await input.press('Enter')
     await pageFocused()
     await expect(input).not.toBeEditable()
     await expect(mode).toBeVisible()
+    await expect(counts).toHaveText('1 / 3')
+    await press('n'); await expect(counts).toHaveText('2 / 3')
+    await press('n', true); await expect(counts).toHaveText('1 / 3')
     await chrome.getByRole('button', { name: 'Next match', exact: true }).click()
     await pageFocused()
     await expect(counts).toHaveText('2 / 3')

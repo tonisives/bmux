@@ -24,7 +24,7 @@ export let FloatingPane = () => {
   let [state, setState] = useState<PublicState | null>(null)
   let [error, setError] = useState('')
   let [address, setAddress] = useState('')
-  let [find, setFind] = useState<'find' | 'vim-find' | null>(null)
+  let [find, setFind] = useState(false)
   let [addressFocus, setAddressFocus] = useState(0)
   let input = useRef<HTMLInputElement>(null)
   let editing = useRef(false)
@@ -49,7 +49,7 @@ export let FloatingPane = () => {
     return unsubscribe
   }, [])
   useEffect(() => bridge.controls(control => {
-    setFind(control === 'find' || control === 'vim-find' ? control : null)
+    setFind(control === 'find')
     if (control === 'address') setAddressFocus(version => version + 1)
   }), [])
   useLayoutEffect(() => {
@@ -89,10 +89,10 @@ export let FloatingPane = () => {
   let showTool = (control: PaneToolControl) => { void run('pane.control', { control }) }
   let focusPage = () => { void run('select-pane') }
   let navigation = tab && state?.navigation[tab.id]
-  useEffect(() => { if (client?.paneId !== paneId) setFind(null) }, [client?.paneId])
-  let dismissFind = () => { setFind(null); void run('focus-page') }
+  useEffect(() => { if (client?.paneId !== paneId) setFind(false) }, [client?.paneId])
+  let dismissFind = () => { setFind(false); void run('focus-page') }
   return <section className={css.frame} data-floating-pane={paneId} data-focused={client?.paneId === paneId}>
-    {find && state ? <div className={css.findBar}><FindPrompt state={state} paneId={paneId} vim={find === 'vim-find'} dismiss={dismissFind} /></div> :
+    {find && state ? <div className={css.findBar}><FindPrompt state={state} paneId={paneId} dismiss={dismissFind} /></div> :
     <form className={css.address} onSubmit={submit} onContextMenu={menu}>
       <button className={css.knob} type="button" disabled={!!remote} onPointerDown={drag} data-drag-handle aria-label="Move floating pane" />
       <button type="button" onClick={back} aria-label="Back" disabled={remote ? !remote.controlling : !navigation || navigation.activeIndex <= 0}>←</button>
