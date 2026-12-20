@@ -21,16 +21,6 @@ import { useViewportPan } from './useViewportPan'
 import { useViewportCanvas } from './useViewportCanvas'
 import { scaledViewportSize, viewportPanScroll } from '../shared/viewport-pan'
 
-let useFloatingState = (setError: (message: string) => void) => {
-  let [state, setState] = useState<PublicState | null>(null)
-  useEffect(() => {
-    let unsubscribe = bridge.subscribe(setState)
-    void bridge.state().then(setState).catch(error => setError(String(error)))
-    return unsubscribe
-  }, [setError])
-  return state
-}
-
 export let FloatingPane = () => {
   let [error, setError] = useState('')
   let state = useFloatingState(setError)
@@ -136,6 +126,16 @@ let SplitHint = ({ edge }: { edge: SplitEdge }) => <div className={css.splitHint
 let bridge = (window as unknown as { bmux: Bridge }).bmux
 let paneId = location.hash.slice('#float='.length)
 let edges = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']
+
+let useFloatingState = (setError: (message: string) => void) => {
+  let [state, setState] = useState<PublicState | null>(null)
+  useEffect(() => {
+    let unsubscribe = bridge.subscribe(setState)
+    void bridge.state().then(setState).catch(error => setError(String(error)))
+    return unsubscribe
+  }, [setError])
+  return state
+}
 
 let useFixedViewport = (size: ViewportSize | undefined) => {
   let viewport = useRef<HTMLDivElement>(null)

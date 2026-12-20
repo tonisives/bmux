@@ -1270,7 +1270,7 @@ let RemoteAddress = ({ paneId, remote }: { paneId: string; remote: RemoteView })
       <button className={css.navigationButton} aria-label="Refresh" title="Refresh" disabled={!remote.controlling} onClick={reload}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7.5a5 5 0 1 0-.9 3.3M13 3.5v4h-4" /></svg></button>
     </div>
     {window && window.panes.length > 1 && <PaneTitle title={page?.title} />}
-    <div className={css.urlBar}>{control === 'address' && client?.paneId === paneId ? <AddressPrompt key={remote.pane ?? paneId} takeSelection={takeAddressSelection} /> : <input className={css.location} aria-label="Address" role="button" value={url} title={url} placeholder="Remote page" readOnly onClick={editFromClick} onPointerDown={beginSelection} onKeyDown={editFromKeyboard} onMouseDown={selectAddress} onPointerUp={editSelection} onPointerCancel={editSelection} onLostPointerCapture={editSelection} />}</div>
+    <div className={css.urlBar}>{control === 'address' && client?.paneId === paneId ? <AddressPrompt key={remote.pane ?? paneId} takeSelection={takeAddressSelection} /> : <input className={css.location} aria-label="Address" role="button" value={url} title={url} placeholder="Remote page" readOnly onClick={editFromClick} onKeyDown={editFromKeyboard} onMouseDown={selectAddress} onPointerDown={beginSelection} onPointerUp={editSelection} onPointerCancel={editSelection} onLostPointerCapture={editSelection} />}</div>
     <span className={css.remoteProfile} title={remote.profileName}>{remote.profileName}</span>
     <PaneAgentButton paneId={paneId} />
     <RemotePaneControls remote={remote} paneId={paneId} focused={client?.paneId === paneId} run={run} onError={onMessage} />
