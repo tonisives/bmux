@@ -9,6 +9,7 @@ import { useViewportPan } from './useViewportPan'
 import { useViewportCanvas } from './useViewportCanvas'
 import { scaledViewportSize, viewportPanScroll } from '../shared/viewport-pan'
 import { PaneTools, ProfileAvatar, ProfileConnectionIcon } from './PaneTools'
+import { compactTitle, PaneTitle } from './PaneTitle'
 import type { RemoteView } from '../shared/remote'
 import { DEFAULT_REMOTE_PREVIEWS } from '../shared/remote-preview-settings'
 import type { RemotePreviewSettings } from '../shared/remote-preview-settings'
@@ -780,8 +781,7 @@ let StatusWindow = ({ window, index, active, now }: { window: InternalWindow; in
   let remote = !!selection(state).session?.remote
   let pane = window.panes.find(pane => active && pane.id === client?.paneId) ?? window.panes[0]
   let tabId = pane?.id
-  let characters = Array.from(window.name)
-  let name = window.automaticName && characters.length > 18 ? `${characters.slice(0, 17).join('')}…` : window.name
+  let name = window.automaticName ? compactTitle(window.name) : window.name
   let label = `${index}:${name}${active ? '*' : ''}`
   let visitedAt = windowActivityTime(window)
   let playing = window.panes.filter(pane => state.audio[pane.id]?.playing)
@@ -1252,7 +1252,9 @@ let PaneAddress = ({ paneId }: { paneId?: string }) => {
 }
 let RemoteAddress = ({ paneId, remote }: { paneId: string; remote: RemoteView }) => {
   let { state, run, show, control, onMessage } = useUI()
-  let url = remote.panes.find(pane => pane.id === remote.pane)?.url ?? ''
+  let page = remote.panes.find(pane => pane.id === remote.pane)
+  let url = page?.url ?? ''
+  let { window, client } = selection(state)
   let open = () => show('address', paneId)
   let { beginSelection, editSelection, takeAddressSelection } = useDisplayedAddressSelection(open)
   let selectAddress = useAddressSelection()
@@ -1267,10 +1269,11 @@ let RemoteAddress = ({ paneId, remote }: { paneId: string; remote: RemoteView })
       <button className={css.navigationButton} aria-label="Forward" title="Forward" disabled={!remote.controlling} onClick={forward}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 10 8l-4.5 4.5" /></svg></button>
       <button className={css.navigationButton} aria-label="Refresh" title="Refresh" disabled={!remote.controlling} onClick={reload}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7.5a5 5 0 1 0-.9 3.3M13 3.5v4h-4" /></svg></button>
     </div>
-    <div className={css.urlBar}>{control === 'address' && selection(state).client?.paneId === paneId ? <AddressPrompt key={remote.pane ?? paneId} takeSelection={takeAddressSelection} /> : <input className={css.location} aria-label="Address" role="button" value={url} title={url} placeholder="Remote page" readOnly onClick={editFromClick} onKeyDown={editFromKeyboard} onMouseDown={selectAddress} onPointerDown={beginSelection} onPointerUp={editSelection} onPointerCancel={editSelection} onLostPointerCapture={editSelection} />}</div>
+    {window && window.panes.length > 1 && <PaneTitle title={page?.title} />}
+    <div className={css.urlBar}>{control === 'address' && client?.paneId === paneId ? <AddressPrompt key={remote.pane ?? paneId} takeSelection={takeAddressSelection} /> : <input className={css.location} aria-label="Address" role="button" value={url} title={url} placeholder="Remote page" readOnly onClick={editFromClick} onKeyDown={editFromKeyboard} onMouseDown={selectAddress} onPointerDown={beginSelection} onPointerUp={editSelection} onPointerCancel={editSelection} onLostPointerCapture={editSelection} />}</div>
     <span className={css.remoteProfile} title={remote.profileName}>{remote.profileName}</span>
     <PaneAgentButton paneId={paneId} />
-    <RemotePaneControls remote={remote} paneId={paneId} focused={selection(state).client?.paneId === paneId} run={run} onError={onMessage} />
+    <RemotePaneControls remote={remote} paneId={paneId} focused={client?.paneId === paneId} run={run} onError={onMessage} />
   </div>
 }
 let LocalPaneAddress = ({ paneId }: { paneId?: string }) => {
@@ -1318,6 +1321,7 @@ let LocalPaneAddress = ({ paneId }: { paneId?: string }) => {
         {(popup.direction === 'back' ? back : forward).map(entry => <NavigationMenuItem key={entry.index} entry={entry} select={selectHistory} />)}
       </div>}
     </div>}
+    {window && window.panes.length > 1 && <PaneTitle title={tab?.title} />}
     <div className={css.urlBar}>
       {tab && <ConnectionIndicator security={security} url={url ?? tab.url} open={openSiteInfo} />}
       {editing ? <AddressPrompt key={tab?.id ?? 'empty'} takeSelection={takeAddressSelection} /> : <input onClick={editFromClick} onPointerDown={beginSelection} onMouseDown={selectAddress} onPointerUp={editSelection} onPointerCancel={editSelection} onLostPointerCapture={editSelection} onKeyDown={editFromKeyboard} aria-label="Address" className={css.location} title={url} value={url && url !== 'about:blank' ? url : 'Cmd+L to open a URL'} role="button" readOnly />}

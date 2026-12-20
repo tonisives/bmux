@@ -6,7 +6,8 @@ without overlap. A float is not a separate operating-system window.
 
 ## Open and arrange
 
-- Right-click a link and choose **Open Link in Floating Pane**.
+- Right-click a link and choose **Open link in…** followed by **Floating pane**.
+  The same menu offers **New window**, **Right pane** and **Bottom pane**.
 - Right-click a pane's page or address bar and choose **Float Pane**.
 - In [Click Mode](keyboard.md#click-mode), double-tap Option, press `f`, then
   type the link hint. Choose `h` or `l` instead for a left or right split.
