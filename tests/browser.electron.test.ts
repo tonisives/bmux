@@ -962,7 +962,8 @@ for (let field of ['tiled URL', 'floating URL', 'window name', 'session name']) 
     await input.press('y'); await input.press('y')
     await expect.poll(() => application.evaluate(({ clipboard }) => clipboard.readText())).toBe('alpha bravo charlie')
     let modeBounds = (await indicator.boundingBox())!, fieldBounds = (await input.boundingBox())!
-    expect(modeBounds.x + modeBounds.width).toBeLessThanOrEqual(fieldBounds.x)
+    if (field === 'floating URL') expect(modeBounds.x).toBeGreaterThanOrEqual(fieldBounds.x + fieldBounds.width)
+    else expect(modeBounds.x + modeBounds.width).toBeLessThanOrEqual(fieldBounds.x)
     if (!field.endsWith('URL')) {
       let labelBounds = (await controls.locator('label[for="manage"]').boundingBox())!
       expect(labelBounds.x + labelBounds.width).toBeLessThanOrEqual(modeBounds.x)
@@ -1742,6 +1743,7 @@ test('pane address bars navigate independently and leave window switching availa
     let input = container.getByRole('textbox', { name: 'URL or search', exact: true })
     await expect(input).toBeFocused()
     await expect(input).toBeVisible()
+    expect((await input.boundingBox())!.width).toBeGreaterThan(24)
     await input.fill('pane')
     await expect(suggestions).toBeVisible()
     for (let ratio of [.4, .6]) {
@@ -3050,6 +3052,7 @@ for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable
   await cli('activate-client', { client: client.id })
   let displayed = chrome.locator(`[data-pane-id="${pane.id}"]`).getByRole('button', { name: 'Address', exact: true })
   let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
+  await expect(chrome.locator(`[data-pane-id="${pane.id}"] [data-pane-title]`)).toHaveText('bmux fixture')
   if (editing) {
     let left = (await displayed.boundingBox())!.x
     await displayed.click(); await expect(address).toBeFocused()
