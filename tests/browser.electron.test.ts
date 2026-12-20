@@ -962,7 +962,8 @@ for (let field of ['tiled URL', 'floating URL', 'window name', 'session name']) 
     await input.press('y'); await input.press('y')
     await expect.poll(() => application.evaluate(({ clipboard }) => clipboard.readText())).toBe('alpha bravo charlie')
     let modeBounds = (await indicator.boundingBox())!, fieldBounds = (await input.boundingBox())!
-    expect(modeBounds.x + modeBounds.width).toBeLessThanOrEqual(fieldBounds.x)
+    if (field === 'floating URL') expect(modeBounds.x).toBeGreaterThanOrEqual(fieldBounds.x + fieldBounds.width)
+    else expect(modeBounds.x + modeBounds.width).toBeLessThanOrEqual(fieldBounds.x)
     if (!field.endsWith('URL')) {
       let labelBounds = (await controls.locator('label[for="manage"]').boundingBox())!
       expect(labelBounds.x + labelBounds.width).toBeLessThanOrEqual(modeBounds.x)
@@ -1742,6 +1743,7 @@ test('pane address bars navigate independently and leave window switching availa
     let input = container.getByRole('textbox', { name: 'URL or search', exact: true })
     await expect(input).toBeFocused()
     await expect(input).toBeVisible()
+    expect((await input.boundingBox())!.width).toBeGreaterThan(24)
     await input.fill('pane')
     await expect(suggestions).toBeVisible()
     for (let ratio of [.4, .6]) {
@@ -3041,7 +3043,7 @@ test('long URL selection scrolls horizontally and retains native word and shift 
   } finally { await cli('detach-client', { client: client.id }) }
 })
 
-for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable' : 'displayed'} URL preserves native focus when released over the page`, async () => {
+for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable' : 'displayed'} URL preserves native focus when released over the page`, async ({}, info) => {
   let session = await cli('new-session', { name: `Address selection ${editing}` })
   let first = session.windows[0].panes[0]
   let pane = await cli('split-window', { pane: first.id, url: `${url}/select-the-right-side-of-this-url` })
@@ -3050,6 +3052,7 @@ for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable
   await cli('activate-client', { client: client.id })
   let displayed = chrome.locator(`[data-pane-id="${pane.id}"]`).getByRole('button', { name: 'Address', exact: true })
   let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
+  await expect(chrome.locator(`[data-pane-id="${pane.id}"] [data-pane-title]`)).toHaveText('bmux fixture')
   if (editing) {
     let left = (await displayed.boundingBox())!.x
     await displayed.click(); await expect(address).toBeFocused()
@@ -3060,7 +3063,10 @@ for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable
   }
   let input = editing ? address : displayed
   let originalSelection = editing ? await input.evaluate(input => ({ start: (input as HTMLInputElement).selectionStart, end: (input as HTMLInputElement).selectionEnd })) : undefined
+  await chrome.locator(`[data-pane-id="${pane.id}"]`).getByRole('group', { name: 'Pane address' }).screenshot({ path: info.outputPath(`split-address-${editing ? 'editing' : 'idle'}.png`) })
   let bounds = (await input.boundingBox())!
+  expect(bounds.width).toBeGreaterThan(40)
+  let start = Math.min(70, Math.floor(bounds.width / 2))
   let origin = await application.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find(window => window.isFocused())!.getContentBounds())
   let mouse = async (events: { type: number; x: number; y: number }[]) => {
     // Hold mouse-down long enough for macOS to begin dragging already-selected text.
@@ -3071,18 +3077,18 @@ for (let editing of [false, true]) test(`dragging over the ${editing ? 'editable
   let released = false
   let selected: { start: number | null; end: number | null }
   try {
-    await mouse([{ type: 5, x: x + 70, y }, { type: 1, x: x + 70, y }, { type: 6, x: x + 210, y }])
+    await mouse([{ type: 5, x: x + start, y }, { type: 1, x: x + start, y }, { type: 6, x: x + 210, y }])
     if (!editing) await expect.poll(() => input.evaluate(input => (input as HTMLInputElement).selectionEnd! - (input as HTMLInputElement).selectionStart!)).toBeGreaterThan(0)
     let inField = await input.evaluate(input => ({ start: (input as HTMLInputElement).selectionStart, end: (input as HTMLInputElement).selectionEnd }))
     await mouse([{ type: 6, x: x + 210, y: y + 60 }])
     if (!editing) {
       let toEnd = { start: inField.start, end: (await input.inputValue()).length }
       await expect.poll(() => input.evaluate(input => ({ start: (input as HTMLInputElement).selectionStart, end: (input as HTMLInputElement).selectionEnd }))).toEqual(toEnd)
-      await mouse([{ type: 6, x: x + 35, y: y + 60 }])
+      await mouse([{ type: 6, x: x + start / 2, y: y + 60 }])
       await expect.poll(() => input.evaluate(input => ({ start: (input as HTMLInputElement).selectionStart, end: (input as HTMLInputElement).selectionEnd }))).toEqual({ start: 0, end: inField.start })
     }
     selected = originalSelection && originalSelection.start !== originalSelection.end ? originalSelection : await input.evaluate(input => ({ start: (input as HTMLInputElement).selectionStart, end: (input as HTMLInputElement).selectionEnd }))
-    await mouse([{ type: 2, x: x + (editing ? 210 : 35), y: y + 60 }])
+    await mouse([{ type: 2, x: x + (editing ? 210 : start / 2), y: y + 60 }])
     released = true
   } finally {
     if (!released) await mouse([{ type: 2, x: x + 210, y: y + 60 }])
