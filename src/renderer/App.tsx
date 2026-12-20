@@ -132,9 +132,8 @@ export let App = () => {
     catch (error) { setMessage((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')); return undefined }
   }, [])
   let show = useCallback(async (request: Control | 'session-search', paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => {
-    let control: Control = request === 'session-search' ? 'sessions' : request
+    let parent = location.current, control: Control = request === 'session-search' ? 'sessions' : request
     if (control === 'sessions') setFocusSessionSearch(request === 'session-search')
-    let parent = location.current
     setInitialPlugin(plugin ?? null); setHistoryPopup(null)
     if (paneId) {
       let current = await bridge.state()
