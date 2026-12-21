@@ -9,9 +9,11 @@ import { createFieldHints } from './hints'
 import { mountInlineEditor } from './inline'
 import { copyHighlight, setCopyHighlight } from './copy-highlight'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
+import { createPageMode } from './page-mode'
+import { typingField } from './page-model'
 import css from './editor.css?inline'
 
-type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform) => void }
+type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform, pageMotions: boolean) => void }
 let scope = globalThis as typeof globalThis & { bmuxPageVim?: PageVim; bmuxVimEditing?: boolean }
 
 let relativeLineNumber = (line: number, state: EditorState) => {
@@ -28,17 +30,20 @@ let install = (): PageVim => {
   let clipboard = (operation: string, text?: string) => new Promise<string>(resolve => { let id = ++sequence; requests.set(id, resolve); clipboardScope.bmuxVimClipboard(JSON.stringify({ id, operation, text })) })
   let clipboardAuthorized = false
   let registers = Vim.getRegisterController(), pushText = registers.pushText.bind(registers)
+  let authorize = () => { clipboardAuthorized = true; setTimeout(() => { clipboardAuthorized = false }, 0) }
   registers.pushText = (...args) => {
+    let copy = args[1] === 'yank' && !active && motions.on ? motions.copy(!!args[3]) : undefined
+    if (copy) args[2] = copy.text
     pushText(...args)
     if (clipboardAuthorized && args[0] !== '_' && args[1] === 'yank') {
-      let confirm = active?.captureCopy()
+      let confirm = copy?.confirm ?? active?.captureCopy()
       void clipboard('write', registers.getRegister('"').toString()).then(() => confirm?.()).catch(() => undefined)
     }
   }
 
   let shortcuts: string[] = [], platform: NodeJS.Platform = 'darwin'
-  let enabled = true, active: { host: HTMLElement; close: (save: boolean) => void; captureCopy: () => () => void } | undefined
-  let open = (field: TextField) => {
+  let enabled = true, pageMotions = false, active: { host: HTMLElement; close: (save: boolean) => void; captureCopy: () => () => void } | undefined
+  let open = (field: TextField, key?: string) => {
     if (!enabled || active) return
     hints.hide()
     let original = readField(field), synced = original, host = document.createElement('div')
@@ -150,6 +155,7 @@ let install = (): PageVim => {
         field.focus({ preventScroll: true })
         selectField(field, savedSelection)
       }
+      motions.resume(field)
     }
     let close = async (commit: boolean) => {
       if (closing || finishing) return
@@ -224,7 +230,7 @@ let install = (): PageVim => {
       clearCopy()
       let key = event as KeyboardEvent
       if (!key.isTrusted && !forwardedKeys.has(key)) return
-      clipboardAuthorized = true; setTimeout(() => { clipboardAuthorized = false }, 0)
+      authorize()
       if (['p', 'P'].includes(key.key) && !key.metaKey && !key.ctrlKey && !key.altKey && !cm.state.vim?.insertMode && !cm.state.vim?.inputState.registerName && !root.querySelector('.cm-panel input')) {
         key.preventDefault(); key.stopImmediatePropagation()
         void clipboard('read').then(text => { if (closing) return; registers.getRegister('"').setText(text, text.endsWith('\n')); Vim.handleKey(cm, key.key, 'user') })
@@ -245,25 +251,39 @@ let install = (): PageVim => {
       })
     })
     view.focus()
+    if (key) Vim.handleKey(cm, key, 'user')
     requestAnimationFrame(() => { if (!closing && !finishing && !nativeWrite && !root.activeElement) view.contentDOM.focus({ preventScroll: true }) })
   }
-  let hints = createFieldHints(open)
+  let hints = createFieldHints(field => open(field))
+  let motions = createPageMode({
+    authorize, editing: () => !!active,
+    changed: on => { scope.bmuxVimEditing = on || !!active },
+    edit: (field, key) => {
+      let editable = enabled && textField(field)
+      if (editable) open(editable, key)
+      else field.focus()
+    },
+  })
   window.addEventListener('keydown', event => {
-    if (!enabled || active || event.isComposing || event.repeat || !shortcuts.some(binding => matchesBinding(binding, { key: event.key, code: event.code, meta: event.metaKey, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, platform))) return
+    if (!enabled && !pageMotions || active || event.isComposing || event.repeat || !shortcuts.some(binding => matchesBinding(binding, { key: event.key, code: event.code, meta: event.metaKey, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, platform))) return
     let element = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined
     let field = textField(element ?? null)
-    if (!field) return
-    event.preventDefault(); event.stopImmediatePropagation(); open(field)
+    if (field ? !enabled : !pageMotions || typingField(element ?? document.body)) return
+    event.preventDefault(); event.stopImmediatePropagation()
+    if (field) open(field)
+    else motions.toggle()
   }, true)
   window.addEventListener('bmux:vim-editor', () => {
-    if (!enabled || active || !document.hasFocus()) return
+    if (active || !document.hasFocus()) return
     let element = document.activeElement
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
     let field = textField(element)
-    if (field) open(field)
+    if (field) { if (enabled) open(field) }
+    else if (pageMotions && element?.tagName !== 'IFRAME') motions.toggle()
   })
-  return { configure: (value, bindings, os) => {
-    enabled = value; shortcuts = bindings; platform = os
+  return { configure: (value, bindings, os, pages) => {
+    enabled = value; shortcuts = bindings; platform = os; pageMotions = pages
+    if (!pageMotions) motions.exit()
     if (!enabled) active?.close(true)
     hints.configure(enabled && !active, shortcuts.join(' / '))
   } }

@@ -1,0 +1,16 @@
+:host { all: initial; }
+.layer { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.layer > * { position: absolute; box-sizing: border-box; }
+.number { font: 10px/1 ui-monospace, monospace; opacity: .6; transform: translate(-100%, -50%); white-space: pre; }
+.cursor { opacity: .45; border-radius: 1px; }
+.field { background: none !important; border: 2px solid; opacity: .8; border-radius: 3px; }
+.selection { background: #5a96ff59; }
+.match { background: #ffc8005e; }
+.copy { background: #84b56a73; }
+.engine { position: fixed; left: 0; right: 0; bottom: 0; pointer-events: none; }
+.cm-editor { position: static !important; }
+.cm-scroller { position: fixed !important; left: -9999px; top: 0; width: 800px; height: 600px; visibility: hidden; }
+.cm-panels { display: none; border: 0 !important; background: Canvas !important; color: CanvasText !important; font: 13px/2 ui-monospace, monospace; }
+.cm-panels:has(input) { display: block; }
+.cm-panels input { font: inherit; color: inherit; background: transparent; border: 0; outline: 0; }
+.cm-panels span:last-child { display: none; }

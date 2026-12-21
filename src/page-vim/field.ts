@@ -2,6 +2,8 @@ export type TextField = HTMLInputElement | HTMLTextAreaElement | HTMLElement
 
 export let textField = (element: Element | null): TextField | undefined => {
   if (!(element instanceof HTMLElement)) return
+  // GitHub covers code with an aria-readonly textarea that holds the whole file.
+  if (element.getAttribute('aria-readonly') === 'true') return
   if (element instanceof HTMLTextAreaElement) return !element.disabled && !element.readOnly ? element : undefined
   if (element instanceof HTMLInputElement) {
     // Codes and short structured values need the page's native typing behavior.

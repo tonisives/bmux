@@ -4273,9 +4273,9 @@ let BuiltinPluginSettings = ({ feature, matches }: { feature: BuiltinTool; match
   </>
 }
 
-type SettingsTab = 'general' | 'appearance' | 'memory' | 'keyboard'
+type SettingsTab = 'general' | 'appearance' | 'memory' | 'keyboard' | 'labs'
 type SettingsSearchItem = { tab: SettingsTab; label: string; section?: string; keywords?: string; target: string }
-let SETTINGS_TABS: { id: SettingsTab; label: string }[] = [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'memory', label: 'Memory' }, { id: 'keyboard', label: 'Keyboard' }]
+let SETTINGS_TABS: { id: SettingsTab; label: string }[] = [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'memory', label: 'Memory' }, { id: 'keyboard', label: 'Keyboard' }, { id: 'labs', label: 'Labs' }]
 let SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   { tab: 'general', label: 'Plugin summary', keywords: 'sent deliveries activity', target: '[data-setting-id="plugin-summary"]' },
   { tab: 'general', label: 'About bmux', section: 'Build information', keywords: 'version build commit date timestamp', target: '[data-setting-id="build-info"]' },
@@ -4295,6 +4295,7 @@ let SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   { tab: 'keyboard', label: 'Keyboard prefix', target: '[aria-label="Keyboard prefix"]' },
   { tab: 'keyboard', label: 'Save prefix', target: '[data-setting-id="save-prefix"]' },
   { tab: 'keyboard', label: 'Edit shortcuts in config', target: '[data-setting-id="edit-shortcuts"]' },
+  { tab: 'labs', label: 'Vim motions on pages', keywords: 'experimental vi normal visual mode relative line numbers yank copy', target: '[name="labs.pageMotions"]' },
 ]
 let SearchAppOptions = () => <>{SEARCH_APPS.map(app => <option key={app} value={app}>{({ google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing', brave: 'Brave Search' } as Record<string, string>)[app]}</option>)}</>
 let BuildInformation = () => {
@@ -4365,6 +4366,15 @@ let KeyboardSettings = ({ prefix, currentPrefix, changePrefix, savePrefix, edit,
   {(!matches || matches.has('[data-setting-id="save-prefix"]')) && <button data-setting-id="save-prefix" onClick={savePrefix} disabled={prefix === currentPrefix}>Save prefix</button>}
   {(!matches || matches.has('[data-setting-id="edit-shortcuts"]')) && <button data-setting-id="edit-shortcuts" onClick={edit}>Edit shortcuts in config</button>}
 </>
+let LabsSettings = ({ changeSetting, matches }: { changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; matches?: Set<string> }) => {
+  let { state } = useUI()
+  if (matches && !matches.has('[name="labs.pageMotions"]')) return null
+  let shortcut = Object.entries(state.keyboard?.shortcuts ?? DEFAULT_KEYBOARD.shortcuts).find(([, binding]) => shortcutAction(binding) === 'vim-editor')?.[0]
+  return <>
+    <label className={css.settingsRow}><span>Vim motions on pages</span><input type="checkbox" name="labs.pageMotions" checked={state.labs?.pageMotions === true} onChange={changeSetting} /></label>
+    <p className={css.settingsHint}>{shortcut ? `Press ${shortcut} on a page to start. Escape exits.` : 'Bind the vim-editor shortcut to start.'}</p>
+  </>
+}
 type SettingsSearchResultsProps = { results: SettingsSearchItem[]; changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; makeDefault: () => void; prefix: string; currentPrefix?: string; changePrefix: (event: ChangeEvent<HTMLInputElement>) => void; savePrefix: () => void; edit: () => void }
 let SettingsSearchResults = ({ results, changeSetting, makeDefault, prefix, currentPrefix, changePrefix, savePrefix, edit }: SettingsSearchResultsProps) => {
   let matches = new Set(results.map(item => item.target))
@@ -4375,6 +4385,7 @@ let SettingsSearchResults = ({ results, changeSetting, makeDefault, prefix, curr
     {tab.id === 'appearance' && <AppearanceSettings changeSetting={changeSetting} matches={matches} />}
     {tab.id === 'memory' && <MemorySettings changeSetting={changeSetting} matches={matches} />}
     {tab.id === 'keyboard' && <KeyboardSettings prefix={prefix} currentPrefix={currentPrefix} changePrefix={changePrefix} savePrefix={savePrefix} edit={edit} matches={matches} />}
+    {tab.id === 'labs' && <LabsSettings changeSetting={changeSetting} matches={matches} />}
   </section>)}{!results.length && <p role="status">No matching settings.</p>}</div>
 }
 let SettingsContent = () => {
@@ -4431,6 +4442,7 @@ let SettingsContent = () => {
       {tab === 'appearance' && <AppearanceSettings changeSetting={changeSetting} />}
       {tab === 'memory' && <MemorySettings changeSetting={changeSetting} />}
       {tab === 'keyboard' && <KeyboardSettings prefix={prefix} currentPrefix={state.keyboard?.prefix} changePrefix={changePrefix} savePrefix={savePrefix} edit={edit} />}
+      {tab === 'labs' && <LabsSettings changeSetting={changeSetting} />}
       </>}
     </section>
     {state.configError && <p className={css.error}>{state.configError}</p>}

@@ -20,7 +20,7 @@ let styleDocument = () => {
   return { promise, resolve }
 }
 type Target = { focus: ReturnType<typeof createKeyboardFocus>; contents: WebContents; profileId: string; registrations: string[]; registeredSources?: string; ready: Promise<void>; closed: boolean; version: number; styles: Partial<Record<'ads' | 'users', { css: string; key?: string }>>; styleWork: Promise<void>; styleDocument: ReturnType<typeof styleDocument>; frames?: ReturnType<typeof createFrameCosmetics>; busy?: boolean; error?: string; timer?: ReturnType<typeof setInterval> }
-type Options = { directory: string; settings: () => BrowserSettings; vimEditing?: () => boolean; clipboard?: (text?: string) => Promise<string>; mediaControl?: (tabId: string, contents: WebContents, origin: string, devices: MediaDevice[]) => void; keyboard?: () => KeyboardConfig; changed: () => void; visible: (contentsId: number) => boolean; adblock?: (contentsId: number) => boolean | undefined; styles: (url: string, ids: string[], classes: string[]) => string }
+type Options = { directory: string; settings: () => BrowserSettings; vimEditing?: () => boolean; pageMotions?: () => boolean; clipboard?: (text?: string) => Promise<string>; mediaControl?: (tabId: string, contents: WebContents, origin: string, devices: MediaDevice[]) => void; keyboard?: () => KeyboardConfig; changed: () => void; visible: (contentsId: number) => boolean; adblock?: (contentsId: number) => boolean | undefined; styles: (url: string, ids: string[], classes: string[]) => string }
 let require = createRequire(import.meta.url)
 let reader = fs.readFileSync(require.resolve('darkreader'), 'utf8')
 let world = 'bmux:appearance'
@@ -32,7 +32,7 @@ ${options.mediaControl ? mediaControlSource : ''}
 (() => {
   let apply = () => {
     if (!globalThis.bmuxPageVim) { ${pageVim}\n }
-    globalThis.bmuxPageVim.configure(${options.vimEditing?.() !== false}, ${JSON.stringify(Object.entries((options.keyboard?.() ?? DEFAULT_KEYBOARD).shortcuts).filter(([, binding]) => shortcutAction(binding) === 'vim-editor').map(([key]) => key))}, ${JSON.stringify(process.platform)});
+    globalThis.bmuxPageVim.configure(${options.vimEditing?.() !== false}, ${JSON.stringify(Object.entries((options.keyboard?.() ?? DEFAULT_KEYBOARD).shortcuts).filter(([, binding]) => shortcutAction(binding) === 'vim-editor').map(([key]) => key))}, ${JSON.stringify(process.platform)}, ${options.pageMotions?.() === true});
   };
   // CodeMirror probes the root element's style while its bundle initializes.
   if (document.documentElement) apply();

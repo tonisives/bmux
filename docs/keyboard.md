@@ -302,6 +302,26 @@ configured bmux bindings take precedence. See the
 [Vim navigation walkthrough](https://bmux.cc/articles/vim-navigation/) for a
 scrolling and text-input demonstration.
 
+### Vim motions on pages (Labs)
+
+Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
+With no text field focused, press the `vim-editor` shortcut to start and Escape
+to exit. Relative line numbers appear beside each rendered line.
+
+| Keys | Action |
+| --- | --- |
+| `h j k l`, `w b e`, `0 ^ $`, `f F t T ; ,`, `gg G`, `{ }`, `H M L`, counts | Move |
+| `y` + motion, `yy`, `yip` | Copy to the clipboard |
+| `v`, `V` | Select, then `y` to copy |
+| `*`, `#`, `/`, `?`, `n`, `N` | Search and highlight matches |
+| `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `zz`, `zt`, `zb` | Scroll |
+| `i`, `a`, `I`, `A` | Edit the field under the cursor. Escape in Normal mode returns to the page |
+| Enter | Open the link or button under the cursor |
+
+Lines follow document order, so a sidebar comes before or after the main column.
+Copied paragraphs drop soft wraps. The mode covers one frame and ends when a new
+page loads. Text drawn on a canvas and closed shadow roots are not reachable.
+
 A shortcut can specify an action and a context. For example, use Command+Z to
 zoom the active pane while retaining Undo in text fields:
 
