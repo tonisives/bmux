@@ -290,6 +290,7 @@ server.on('upgrade', (request, socket, head) => {
     }
     let attach = (connection: WebSocket) => {
       let current: Peer = { ...peer, socket: connection }
+      let sessionReport = Promise.resolve(true)
       peers.set(current.id, current)
       connection.on('pong', () => {
         if (peers.get(current.id) !== current || connection.readyState !== WebSocket.OPEN) return
@@ -317,6 +318,8 @@ server.on('upgrade', (request, socket, head) => {
           if (message.type === 'stream-release' && current.role === 'host') { if (typeof message.connection !== 'string') throw new Error('Invalid connection'); await leases.release(current.id,current.generation!,message.connection); return }
           if (message.type === 'activity' && current.role === 'host') { await activityHooks.record({owner:current.owner,id:current.id,service:current.service!,generation:current.generation!},message.event); send(current,{type:'activity-recorded',id:message.event.id}); return }
           if (message.type === 'attention' && current.role === 'host') {
+            // On reconnect a host can replay an alert immediately after its session list.
+            if (!await sessionReport || connection.readyState !== WebSocket.OPEN) return
             send(current,await recordHostAttention(pool,{...current,service:current.service!,generation:current.generation!},message)); return
           }
           if (message.type === 'attention-resolved' && current.role === 'host') { if (current.capabilities?.verifiedAttention) throw new Error('Use verified attention outcomes'); await pool.query("UPDATE bmux_attention SET resolved_at=now(),status='resolved',revision=revision+1 WHERE service=$1 AND host=$2 AND generation=$3 AND episode=$4 AND resolved_at IS NULL", [current.service,current.id,current.generation,message.episode]); send(current,{ type:'attention-resolved', episode:message.episode }); return }
@@ -347,10 +350,16 @@ server.on('upgrade', (request, socket, head) => {
             let machine = message.machine
             if (machine !== undefined && (!machine || typeof machine !== 'object' || Array.isArray(machine) || Object.keys(machine).some(key => !['name', 'platform', 'arch', 'version', 'revision'].includes(key)) || ['name', 'platform', 'arch'].some(key => typeof machine[key] !== 'string' || !machine[key].trim() || machine[key].length > 128 || /[\x00-\x1f\x7f]/.test(machine[key])) || ['version', 'revision'].some(key => machine[key] !== undefined && (typeof machine[key] !== 'string' || machine[key].length > 64 || /[\x00-\x1f\x7f]/.test(machine[key]))))) throw new Error('Invalid machine')
             if (current.kind === 'included' && (sessions.length!==1 || sessions[0].panes.length!==1 || !capabilities?.management || capabilities.sessionCreate || capabilities.pageCreate)) throw new Error('Invalid included browser capabilities')
-            if (!await presence.report(sessions, capabilities ?? {})) return connection.close(1008, 'Host registration required')
-            current.capabilities = capabilities
-            current.machine = machine
-            current.sessions = sessions
+            let registration = presence
+            sessionReport = sessionReport.then(async active => {
+              if (!active || connection.readyState !== WebSocket.OPEN) return false
+              if (!await registration.report(sessions, capabilities ?? {})) return false
+              current.capabilities = capabilities
+              current.machine = machine
+              current.sessions = sessions
+              return true
+            })
+            if (!await sessionReport) return connection.close(1008, 'Host registration required')
             await publish(); return
           }
           if (message.type === 'usage' && current.role === 'host') {

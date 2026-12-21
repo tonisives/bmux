@@ -359,6 +359,14 @@ try {
   let restarted=await connect(`ws://127.0.0.1:18888/connect?protocol=2&host=${host}&generation=${crypto.randomUUID()}`,{headers:{Authorization:`Bearer ${token}`}})
   await until(()=>restarted.messages.some(m=>m.type==='ready'))
   assert.equal((await pool.query('SELECT status FROM bmux_attention WHERE owner=$1 AND episode=$2',[owner,episode])).rows[0].status,'expired')
+  // The host advertises sessions, replays pending warnings and then advertises
+  // fingerprint readiness as soon as its initial catalog fetch finishes.
+  let sessions = [{ id:'session-one', name:'Work', panes:[{ id:'pane-one', title:'Page' }] }]
+  restarted.socket.send(JSON.stringify({ type:'sessions', sessions }))
+  restarted.socket.send(JSON.stringify({ type:'attention', session:'session-one', pane:'pane-one', episode:'warning-replay', reason:'account-warning', revision:1, status:'pending' }))
+  restarted.socket.send(JSON.stringify({ type:'sessions', sessions, capabilities:{ fingerprints:1 } }))
+  await until(() => restarted.messages.some(m => m.type === 'attention-recorded' && m.episode === 'warning-replay'))
+  await until(async () => (await pool.query('SELECT capabilities FROM bmux_host_presence WHERE host=$1 AND connected',[host])).rows[0]?.capabilities.fingerprints === 1)
   let webLogin = randomBytes(32).toString('hex'), webHash = digest(webLogin), logoutKey = generateKeyPairSync('ed25519').publicKey.export({format:'jwk'})
   await pool.query("INSERT INTO bmux_logins VALUES($1,$2,now()+interval '1 hour')",[webHash,owner])
   await pool.query('INSERT INTO bmux_web_auth(token_hash,owner) VALUES($1,$2)',[webHash,owner])
