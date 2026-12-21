@@ -162,7 +162,7 @@ test('floating pane agent controls follow the page, respect stacking and overrid
     await cli('dom', '-t', floating.id, '--no-start')
     await expect(dock.getByRole('button', { name: 'Unlock page for 5 minutes', exact: true })).toBeVisible()
     let native = (await views())[0], button = native.children.find(view => view.visible && view.url.endsWith('#plugin-overlay'))!.bounds
-    await promisify(execFile)('/usr/sbin/screencapture', ['-x', info.outputPath('floating-agent-locked.png')])
+    await dock.screenshot({ path: info.outputPath('floating-agent-locked.png') })
     await click(native.bounds.x + button.x + button.width - 17, native.bounds.y + button.y + button.height / 2)
     await expect.poll(async () => (await state()).lockedAgentPanes).not.toContain(floating.id)
     await expect(agent).toHaveAttribute('aria-selected', 'false')
