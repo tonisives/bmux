@@ -96,7 +96,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createControlLeases } from '../shared/remote'
 import { createRemoteCapture } from './remote-capture'
 import { assertFrameCapture, capturePageFrame, frameCaptureError } from './frame-capture'
-import { fitPluginOverlay, pluginOverlayHeight } from '../shared/plugin-overlay'
+import { collapsedOverlayWidth, fitPluginOverlay, pluginOverlayHeight } from '../shared/plugin-overlay'
 import type { PaneOverlayAgent, PluginOverlayBounds, PluginOverlayContent } from '../shared/plugin-overlay'
 import { captureViewportScreenshot } from './viewport-screenshot'
 import { deviceUserAgent, deviceUserAgentMetadata, deviceViewport, fittedDeviceBounds, parseDevicePersona, deviceLabel } from './device-persona'
@@ -660,9 +660,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let visible = virtualMouse.isVisible(pane.id)
     if (!visible && !(active && (agentInputDue(pane.id) || Date.now() - active.lastUsed < 60_000))) return
     let actor = active ?? pane.lastAgentInteraction ?? pane
+    let locked = agentInputLocked(pane.id), overridden = agentInputOverrides.has(pane)
     return {
       agentId: pane.agentId, name: actor.agentName || actor.agentId || 'Agent', purpose: actor.agentPurpose || '',
-      locked: agentInputLocked(pane.id), overridden: agentInputOverrides.has(pane),
+      locked, overridden, overridable: (locked || overridden) && !managedConnection(pane),
       cursor: visible ? 'visible' : virtualMouse.hiddenTabs.has(pane.id) ? 'hidden' : undefined
     }
   }
@@ -698,7 +699,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     pluginOverlayRuns.set(key + ':' + value.runId, { id: value.runId, ended: value.ended, failed })
     pluginOverlayBounds.set(key, { ...bounds, width: preferred?.width ?? 384, height: preferred?.height ?? 600 })
     // A collapsed dock owns only its buttons, leaving the rest of the page exposed.
-    if (bounds.collapsed) { let right = bounds.x + bounds.width * zoom, width = Math.min(bounds.width, tabs.length * 32 + 2); bounds = { ...bounds, width, x: right - width * zoom } }
+    if (bounds.collapsed) { let right = bounds.x + bounds.width * zoom, width = collapsedOverlayWidth(bounds, tabs.length, agent); bounds = { ...bounds, width, x: right - width * zoom } }
     return { ...value, bounds, zoom, tabs, selectedTab, agent, viewport }
   }
 

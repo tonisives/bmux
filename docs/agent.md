@@ -274,9 +274,9 @@ needed for these defaults:
   Agent activity locks human mouse and keyboard input to that page; a lock badge
   appears over the pane and in its toolbar. Input unlocks after commands finish
   and 20 seconds pass without activity. Browser controls and shortcuts remain
-  available. **Allow page input (5 min)** collapses the popup and lets you
-  interact with the page. Hiding the cursor leaves the lock in place. The agent
-  sends browser input events without moving the system mouse cursor.
+  available. Select the lock at the top right of the page to unlock it for
+  5 minutes, and again to lock it. Hiding the cursor leaves the lock in place.
+  The agent sends browser input events without moving the system mouse cursor.
   Before each click it follows a varied curve with small deviations,
   changing speed and timing, and lands exactly on the target.
   **Simulate mouse movement** in Bot > Limits toggles this for the profile.

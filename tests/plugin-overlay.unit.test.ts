@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fitPluginOverlay, pluginOverlayHeight, conciseConfidence, pluginOverlaySummary, parsePluginOverlay, validatePluginOverlayInput } from '../src/shared/plugin-overlay'
+import { collapsedOverlayWidth, fitPluginOverlay, pluginOverlayHeight, conciseConfidence, pluginOverlaySummary, parsePluginOverlay, validatePluginOverlayInput } from '../src/shared/plugin-overlay'
 
 let content = { title: 'Feed training', nodes: [{ title: 'Post', lines: ['A local fixture'], tone: 'cyan' }], controls: [{ id: 'ads', label: 'Skip ads', kind: 'toggle', value: false }, { id: 'mode', label: 'Mode', kind: 'choice', choices: ['Browse', 'Train'], value: 'Train' }] }
 test('overlay accepts bounded text controls and rejects malformed input', () => {
@@ -69,6 +69,13 @@ test('compact overlay uses a small native view and keeps its expanded size', () 
   expect(pluginOverlayHeight(bounds)).toBe(64)
   expect(pluginOverlayHeight({ ...bounds, compact: false })).toBe(500)
   expect(pluginOverlayHeight({ ...bounds, collapsed: true })).toBe(32)
+})
+
+test('collapsed overlay reserves space for the agent lock button', () => {
+  expect(collapsedOverlayWidth({ width: 384 }, 1)).toBe(34)
+  expect(collapsedOverlayWidth({ width: 384 }, 1, { overridable: false })).toBe(34)
+  expect(collapsedOverlayWidth({ width: 384 }, 2, { overridable: true })).toBe(98)
+  expect(collapsedOverlayWidth({ width: 60 }, 2, { overridable: true })).toBe(60)
 })
 
 test('AI confidence summaries omit duration explanations and keep the current action', () => {

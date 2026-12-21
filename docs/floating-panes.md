@@ -13,8 +13,8 @@ without overlap. A float is not a separate operating-system window.
   type the link hint. Choose `h` or `l` instead for a left or right split.
 - Drag the floating header to move it. Drag an edge or corner to resize it.
 - Select a float to bring it in front of other floats.
-- When an agent locks the page, open **Agent control** in the top right to
-  allow input for five minutes or restore the lock.
+- When an agent locks the page, select the lock in the top right to unlock it
+  for five minutes, and again to lock it.
 
 Floats belong to their internal window. Switching windows changes which floats
 are visible. Positions, dimensions, and stacking order are persisted.

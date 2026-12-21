@@ -1,0 +1,1 @@
+export let AgentLockIcon = ({ unlocked }: { unlocked: boolean }) => <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1" /><path d={unlocked ? 'M5 7V5a3 3 0 0 1 6 0' : 'M5 7V5a3 3 0 0 1 6 0v2'} /></svg>

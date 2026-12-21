@@ -91,7 +91,7 @@
 
 .panel { background: #181818; }
 .panel .dockHeader { height: 32px; padding: 0 0 0 8px; gap: 4px; }
-.panel[data-collapsed="true"] .dockHeader { padding: 0; border: 0; }
+.panel[data-collapsed="true"] .dockHeader { padding: 0; border: 0; gap: 0; }
 .panel .dockHeader .panelTabs { flex: 1; min-width: 0; gap: 2px; border: 0; overflow: auto; justify-content: flex-end; }
 .panel .dockHeader .panelTabs button { gap: 8px; min-width: 32px; height: 30px; padding: 6px 8px; border-radius: 0; }
 .panel .panelTabs button[aria-selected="true"] { flex-shrink: 1; min-width: 0; }
@@ -104,6 +104,12 @@
 
 .panel .panelTabs button:active { transform: translateY(1px); }
 .panel .panelTabs svg { width: 16px; height: 16px; }
+.panel .dockHeader .lockToggle { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 30px; color: #aab4bf; }
+.panel[data-collapsed="true"] .dockHeader .lockToggle { height: 100%; }
+.panel .dockHeader .lockToggle:hover { color: #eceef2; }
+.panel .dockHeader .lockToggle:active { transform: translateY(1px); }
+.panel .dockHeader .lockToggle:focus-visible { outline-offset: -2px; }
+.panel .dockHeader .lockToggle svg { width: 16px; height: 16px; }
 .panel[data-collapsed="true"] .dockHeader { height: 100%; }
 .panel[data-collapsed="true"] .dockHeader .panelTabs { height: 100%; justify-content: flex-start; gap: 0; overflow-y: hidden; scrollbar-width: none; }
 .panel[data-collapsed="true"] .panelTabs > div { height: 100%; flex: 0 0 auto; border: 0; }
@@ -120,6 +126,9 @@
 .viewportForm label { display: grid; gap: 4px; }
 .viewportForm input { width: 100%; font: inherit; color: #eceef2; background: #272727; border: 1px solid #444b59; padding: 4px 8px; }
 .viewportForm input:focus-visible { outline: 1px solid #bdc9b4; outline-offset: 3px; }
+.agentControls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.panel .agentControls button { padding: 6px 10px; border: 1px solid #505a66; background: #303944; color: #eceef2; }
+.panel .agentControls button:hover { background: #414d5c; border-color: #7d8998; }
 .body h2 { font-size: 14px; line-height: 20px; font-weight: 600; }
 
 .body > button[aria-label="Pan viewport"] { width: 32px; height: 32px; overflow: hidden; font-size: 0; border: 1px solid #666; }

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import type { Bridge } from '../shared/types'
 import type { PluginOverlayControl, PluginOverlayState, PaneOverlayTab } from '../shared/plugin-overlay'
+import { AgentLockIcon } from './AgentLockIcon'
 import css from './PluginOverlay.module.css'
 import appCss from './App.module.css'
 import bmuxIcon from './bmux-icon.png'
@@ -71,8 +72,16 @@ let OverlayTabs = ({ begin, update, end }: { begin:(event:PointerEvent)=>void;up
         {!['agent','viewport'].includes(tab.id) && <DismissTab tab={tab} />}
       </div>
     })}</nav>
+    {(overlay.bounds.collapsed || overlay.selectedTab !== 'agent') && <AgentLockToggle />}
     {!overlay.bounds.collapsed && <nav aria-label="Overlay controls"><button aria-label="Minimize page overlay" title="Minimize page overlay" onClick={minimize}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" /></svg></button></nav>}
   </header>
+}
+let AgentLockToggle = () => {
+  let { overlay, command } = useOverlay(), agent = overlay.agent
+  if (!agent?.overridable) return null
+  let toggle = () => void command('pane.overlay.agent-override', { enabled: !agent.overridden })
+  let label = agent.overridden ? 'Lock page' : 'Unlock page for 5 minutes'
+  return <button className={css.lockToggle} aria-label={label} title={label} onClick={toggle}><AgentLockIcon unlocked={agent.overridden} /></button>
 }
 let OverlayZoom = () => {
   let { overlay, command } = useOverlay()
@@ -94,8 +103,8 @@ let AgentPanel = () => {
   return <section aria-label="Agent control" className={css.body}>
     <h2>{agent.name}</h2><p role="status">{agent.locked ? 'Agent controlling · input locked' : agent.overridden ? 'Page input allowed for 5 minutes' : 'Agent idle'}</p>
     {agent.purpose && <p>{agent.purpose}</p>}
-    <div className={css.controls}>
-      {(agent.locked || agent.overridden) && <button onClick={override}>{agent.overridden ? 'Restore agent lock' : 'Allow page input (5 min)'}</button>}
+    <div className={css.agentControls}>
+      {agent.overridable && <button onClick={override}>{agent.overridden ? 'Restore agent lock' : 'Allow page input (5 min)'}</button>}
       {agent.cursor && <button onClick={toggleCursor}>{agent.cursor === 'visible' ? 'Hide agent cursor' : 'Show agent cursor'}</button>}
       <button onClick={info}>Agent information</button>
     </div>

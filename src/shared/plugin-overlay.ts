@@ -4,7 +4,7 @@ export type PluginDecision = { loading: boolean; options: { id: string; label: s
 export type PluginOverlayContent = { icon?: 'accounts' | 'plugin' | 'chart' | 'search'; decision?: PluginDecision; error?: PluginOverlayError; title: string; subtitle: string; status: string; nodes: { title: string; lines: string[]; tone: 'cyan' | 'green' | 'neutral' }[]; metrics: string; details: { title: string; text: string }[]; controls: PluginOverlayControl[]; copies?: { id: string; label: string; text?: string }[] }
 export type PluginOverlayBounds = { x: number; y: number; width: number; height: number; collapsed?: boolean; compact?: boolean }
 export type PaneOverlayTab = { id: string; title: string; icon: 'accounts' | 'plugin' | 'chart' | 'search' | 'agent' | 'viewport' }
-export type PaneOverlayAgent = { agentId?: string; name: string; purpose: string; locked: boolean; overridden: boolean; cursor?: 'visible' | 'hidden' }
+export type PaneOverlayAgent = { agentId?: string; name: string; purpose: string; locked: boolean; overridden: boolean; overridable: boolean; cursor?: 'visible' | 'hidden' }
 export type PaneOverlayViewport = { width: number; height: number; zoom: number; panning: boolean; recent: { width: number; height: number; zoom: number }[] }
 export type PluginOverlayState = { tabs?: PaneOverlayTab[]; selectedTab?: string; agent?: PaneOverlayAgent; viewport?: PaneOverlayViewport; runId: string; paneId: string; content: PluginOverlayContent; bounds: PluginOverlayBounds; zoom: number; ended: boolean; error?: string }
 export type PluginOverlayInput = { id: string; value?: string | boolean }
@@ -50,6 +50,7 @@ export let validatePluginOverlayInput = (control: PluginOverlayControl, value: u
   if (control.disabled || (control.kind === 'toggle' ? typeof value !== 'boolean' : control.kind === 'choice' ? typeof value !== 'string' || !control.choices?.includes(value) : control.kind === 'text' ? typeof value !== 'string' || value.length > 2000 : value !== undefined)) throw new Error('Invalid overlay input')
 }
 export let pluginOverlayHeight = (bounds: Pick<PluginOverlayBounds, 'height' | 'collapsed' | 'compact'>) => bounds.collapsed ? 32 : bounds.compact ? Math.min(64, bounds.height) : bounds.height
+export let collapsedOverlayWidth = (bounds: Pick<PluginOverlayBounds, 'width'>, tabs: number, agent?: Pick<PaneOverlayAgent, 'overridable'>) => Math.min(bounds.width, (tabs + (agent?.overridable ? 1 : 0)) * 32 + 2)
 type OverlayArea = { x: number; y: number; width: number; height: number }
 export let fitPluginOverlay = (bounds: PluginOverlayBounds | undefined, area: OverlayArea, zoom = 1, previousArea?: OverlayArea): PluginOverlayBounds => {
   let width = Math.min(Math.max(280, bounds?.width ?? 384), Math.max(1, area.width / zoom)), height = Math.min(Math.max(240, bounds?.height ?? 600), Math.max(1, area.height / zoom))
