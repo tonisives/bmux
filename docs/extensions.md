@@ -87,12 +87,16 @@ Bitwarden opens its unlock or sign-in window and rejects the current request wit
 `NotAllowedError`; unlock it and try again. An unlocked vault shows its own passkey
 window, which also has an option for a device or hardware key.
 
-Each proxy connection in a profile has its own Bitwarden sign-in. Sign in once on
-each connection whose sites use Bitwarden passkeys.
+Each profile and proxy connection has its own Bitwarden storage. If Bitwarden has
+never been signed in there, bmux copies the sign-in from the Bitwarden of the same
+version that synced most recently. It starts locked; unlock it and reload the page.
+Copies stay separate afterwards: locking or signing out in one leaves the others as
+they are, and bmux does not sign a copy in again once it has had an account. Turn off **Share sign-in** in Bitwarden's extension details to
+keep a profile out, both as a source and as a target. Private sessions never share.
 
 After you sign in, Bitwarden shows its icon in login fields. To hide it, use
-Bitwarden's **Settings → Autofill**. The icon does not appear while a connection is
-signed out; open Bitwarden from the toolbar instead.
+Bitwarden's **Settings → Autofill**. The icon does not appear while Bitwarden is
+signed out; open Bitwarden from the Extensions button instead.
 
 Sites that accept only hardware keys, such as npm's YubiKey 2FA, skip the question
 and wait for a key touch. Background conditional autofill does not ask or open a

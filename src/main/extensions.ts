@@ -7,8 +7,10 @@ import type { ExtensionHostOptions } from './extension-compatibility'
 import { findExtension } from './extension-lookup'
 import { extensionDetails } from '../shared/extension-details'
 import { prepareBitwardenPackage } from './bitwarden-extension'
+import { bitwardenAccountsScript, bitwardenCopyScript, bitwardenName, bitwardenSignedInAt, bitwardenSignInValues, bitwardenStoragePage } from './bitwarden-sign-in'
+import type { BitwardenAccounts } from './bitwarden-sign-in'
 
-type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; error?: string }
+type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; shareSignIn?: boolean; error?: string }
 type Manifest = { action?: { default_popup?: string }; browser_action?: { default_popup?: string }; options_ui?: { page?: string }; options_page?: string }
 type ActiveTab = { contents: WebContents; parent: BaseWindow }
 
@@ -18,6 +20,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   let privateEntries = new Map<string, Entry[]>()
   let registryError: string | undefined
   let sessions = new Map<string, Session>()
+  let attached = new Set<string>()
   let pending = new Map<string, Promise<void>>()
   let popups = new Map<string, BrowserWindow>()
   let compatibility = new Map<string, ReturnType<typeof createExtensionCompatibility>>()
@@ -38,8 +41,8 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   let queue: Promise<unknown> = Promise.resolve()
   let ready = fs.readFile(file, 'utf8').then(text => {
     let value: unknown = JSON.parse(text)
-    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || ['id', 'name', 'version', 'worker'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
-    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, worker: item.worker, enabled: item.enabled !== false }))
+    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || (item.shareSignIn !== undefined && typeof item.shareSignIn !== 'boolean') || ['id', 'name', 'version', 'worker'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
+    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, worker: item.worker, enabled: item.enabled !== false, ...(item.shareSignIn === false ? { shareSignIn: false } : {}) }))
   }).catch(error => { if (error.code !== 'ENOENT') registryError = 'Could not read extensions.json; repair or remove it before changing installed extensions' })
   let serial = <T>(operation: () => Promise<T>) => {
     let next = queue.then(operation)
@@ -48,7 +51,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   }
   let persist = async () => {
     await fs.mkdir(directory, { recursive: true })
-    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, worker, enabled }) => ({ profile, path, id, name, version, worker, enabled: enabled !== false })), null, 2), { mode: 0o600 })
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, worker, enabled, shareSignIn }) => ({ profile, path, id, name, version, worker, enabled: enabled !== false, ...(shareSignIn === false ? { shareSignIn } : {}) })), null, 2), { mode: 0o600 })
     await fs.rename(`${file}.tmp`, file)
   }
   let loadInstalled = async (session: Session, location: string, previous?: Entry) => {
@@ -84,6 +87,8 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       }
       // Queued changes can be waiting for this attach, so do not wait for them.
       if (workersChanged) void serial(persist).catch(() => undefined)
+      attached.add(profile)
+      requestSignInShare()
     })
     pending.set(profile, loading)
     return loading
@@ -103,11 +108,12 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let manifest = extension.manifest as Manifest
     return { ...extensionDetails(manifest), id: extension.id, name: extension.name, version: extension.version, path: extension.path, enabled: true, hasPopup: !!(manifest.action?.default_popup ?? manifest.browser_action?.default_popup), hasOptions: !!(manifest.options_ui?.page ?? manifest.options_page) }
   }
+  let signInSetting = (entry: Entry) => entry.name === bitwardenName ? { shareSignIn: entry.shareSignIn !== false } : {}
   let list = async (profile: string) => {
     let session = await getSession(profile)
     let extensions = await Promise.all(entries.filter(entry => entry.profile === profile).map(async entry => {
       let loaded = entry.id ? session.extensions.getExtension(entry.id) : undefined
-      if (loaded) return describe(loaded)
+      if (loaded) return { ...describe(loaded), ...signInSetting(entry) }
       let manifest = await fs.readFile(path.join(entry.path, 'manifest.json'), 'utf8').then(text => JSON.parse(text)).catch(() => null)
       if (typeof manifest?.description === 'string' && manifest.default_locale) {
         let message = /^__MSG_(.+)__$/.exec(manifest.description)
@@ -117,7 +123,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
           manifest.description = localized?.message ?? ''
         }
       }
-      return { ...extensionDetails(manifest), id: entry.id ?? entry.path, name: entry.name ?? manifest?.name ?? path.basename(entry.path), version: entry.version ?? manifest?.version ?? '', path: entry.path, enabled: entry.enabled !== false, hasPopup: false, hasOptions: false, error: entry.error }
+      return { ...extensionDetails(manifest), id: entry.id ?? entry.path, name: entry.name ?? manifest?.name ?? path.basename(entry.path), version: entry.version ?? manifest?.version ?? '', path: entry.path, enabled: entry.enabled !== false, hasPopup: false, hasOptions: false, error: entry.error, ...signInSetting(entry) }
     }))
     let paths = new Set(entries.filter(entry => entry.profile === profile).map(entry => entry.path))
     let available = await Promise.all([...new Set(entries.filter(entry => entry.profile !== profile && !paths.has(entry.path)).map(entry => entry.path))].map(async location => {
@@ -204,6 +210,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     entries = entries.filter(item => item !== previous)
     entries.push(entry)
     try { await persist() } catch (error) { entries = before; session.extensions.removeExtension(extension.id); throw error }
+    if (extension.name === bitwardenName) requestSignInShare()
     return describe(extension)
   })
   let installedEntry = async (profile: string, id: string) => {
@@ -220,6 +227,83 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     }
     session.extensions.removeExtension(entry.id)
   }
+  let inExtension = async <T>(session: Session, id: string, script: string) => {
+    let window = new BrowserWindow({ show: false, webPreferences: { session, nodeIntegration: false, contextIsolation: true, sandbox: true } })
+    window.webContents.setAudioMuted(true)
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    try {
+      await window.loadURL(`chrome-extension://${id}/${bitwardenStoragePage}`)
+      return await window.webContents.executeJavaScript(script) as T
+    } finally { if (!window.isDestroyed()) window.destroy() }
+  }
+  // Storage keeps accounts after sign-out, so a copy that has had one is never
+  // signed in again by bmux.
+  let hadAccount = new Set<string>()
+  let shareSignIn = async () => {
+    let copies = (await Promise.all(entries.map(async entry => {
+      let session = sessions.get(entry.profile)
+      let extension = entry.id ? session?.extensions.getExtension(entry.id) : undefined
+      if (!session || !extension || entry.name !== bitwardenName || entry.enabled === false || entry.shareSignIn === false || !attached.has(entry.profile)) return []
+      if (!await fs.access(path.join(entry.path, bitwardenStoragePage)).then(() => true, () => false)) return []
+      return [{ entry, session, extension, key: `${entry.profile}\n${extension.id}` }]
+    }))).flat()
+    let accounts = async (copy: typeof copies[number]) => {
+      // One unreadable copy must not stop the others.
+      let state = await inExtension<BitwardenAccounts>(copy.session, copy.extension.id, bitwardenAccountsScript).catch(() => undefined)
+      return state?.ready ? state : undefined
+    }
+    let targets: typeof copies = []
+    for (let copy of copies.filter(copy => !hadAccount.has(copy.key))) {
+      let state = await accounts(copy)
+      if (state?.accounts === null) targets.push(copy)
+      else if (state) hadAccount.add(copy.key)
+    }
+    if (!targets.length) return
+    let sources: (typeof copies[number] & { syncedAt: number })[] = []
+    for (let copy of copies.filter(copy => hadAccount.has(copy.key))) {
+      let state = await accounts(copy)
+      let syncedAt = state && bitwardenSignedInAt(state)
+      if (syncedAt !== undefined) sources.push({ ...copy, syncedAt })
+    }
+    let saved = new Map<string, Record<string, unknown>>()
+    for (let target of targets) {
+      let source = sources.filter(source => source.extension.version === target.extension.version).sort((a, b) => b.syncedAt - a.syncedAt)[0]
+      if (!source) continue
+      let values = saved.get(source.key) ?? bitwardenSignInValues(await inExtension<Record<string, unknown>>(source.session, source.extension.id, 'chrome.storage.local.get(null)'))
+      saved.set(source.key, values)
+      // Write and restart between registry changes, which can remove the target.
+      await serial(async () => {
+        let { entry, session, extension } = target
+        if (!entries.includes(entry) || entry.enabled === false || entry.shareSignIn === false || !session.extensions.getExtension(extension.id)) return
+        let copied = await inExtension<boolean>(session, extension.id, bitwardenCopyScript(values))
+        hadAccount.add(target.key)
+        if (!copied) return
+        // Start Bitwarden again so it reads the copied accounts.
+        unload(session, entry)
+        entry.id = (await session.extensions.loadExtension(entry.path)).id
+      })
+    }
+  }
+  // Waiting for a new Bitwarden must not hold registry changes, so shares run
+  // in their own queue.
+  let sharing: Promise<void> = Promise.resolve()
+  let shareQueued = false
+  let requestSignInShare = () => {
+    if (shareQueued) return
+    shareQueued = true
+    sharing = sharing.then(() => { shareQueued = false; return shareSignIn() }).catch(error => console.warn('bmux: Could not share the Bitwarden sign-in', error))
+  }
+  let setShareSignIn = (profile: string, id: string, enabled: boolean) => serial(async () => {
+    await getSession(profile)
+    if (registryError) throw new Error(registryError)
+    let entry = await installedEntry(profile, id)
+    if (entry.name !== bitwardenName) throw new Error('Only Bitwarden can share its sign-in')
+    let before = entry.shareSignIn
+    if (enabled) delete entry.shareSignIn; else entry.shareSignIn = false
+    try { await persist() } catch (error) { if (before === undefined) delete entry.shareSignIn; else entry.shareSignIn = before; throw error }
+    if (enabled) requestSignInShare()
+    return { id: entry.id ?? entry.path, shareSignIn: enabled }
+  })
   let enable = (profile: string, id: string) => serial(async () => {
     let session = await getSession(profile)
     if (registryError) throw new Error(registryError)
@@ -231,6 +315,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let before = { ...entry }
     Object.assign(entry, { enabled: true, id: extension.id, name: extension.name, version: extension.version, worker, error: undefined })
     try { await persist() } catch (error) { entries[entries.indexOf(entry)] = before; unload(session, { ...entry, id: extension.id }); throw error }
+    if (extension.name === bitwardenName) requestSignInShare()
     return describe(extension)
   })
   let disable = (profile: string, id: string) => serial(async () => {
@@ -265,7 +350,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let origin = `chrome-extension://${extension.id}`
     let url = new URL(popupPath, `${origin}/`)
     if (url.protocol !== 'chrome-extension:' || url.hostname !== extension.id) throw new Error('Invalid extension page URL')
-    let skipBitwardenIntro = page === 'popup' && extension.name === 'Bitwarden Password Manager' && extension.version === '2026.6.1'
+    let skipBitwardenIntro = page === 'popup' && extension.name === bitwardenName && extension.version === '2026.6.1'
     // Bitwarden 2026.6.1's introductory carousel waits forever when Electron
     // closes its background state-write message port. The login route works,
     // then its auth guard preserves the requested current-tab destination.
@@ -276,7 +361,8 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     if (!window || window.isDestroyed()) {
       window = new BrowserWindow({ width: page === 'options' ? 800 : 420, height: 640, useContentSize: true, resizable: page === 'options', maximizable: page === 'options', fullscreenable: false, show: false, title: extension.name, webPreferences: { session, nodeIntegration: false, contextIsolation: true, sandbox: true } })
       popups.set(key, window)
-      window.on('closed', () => popups.delete(key))
+      // A sign-in in this popup can be shared with copies never signed in.
+      window.on('closed', () => { popups.delete(key); if (extension.name === bitwardenName) requestSignInShare() })
       window.webContents.on('before-input-event', (event, input) => {
         if (input.type !== 'keyDown' || input.key.toLowerCase() !== 'w' || (!input.meta && !input.control) || input.alt || input.shift) return
         event.preventDefault()
@@ -322,5 +408,5 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     for (let host of compatibility.values()) host.dispose()
     compatibility.clear()
   }
-  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track }
+  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track, setShareSignIn }
 }

@@ -90,7 +90,7 @@ type HistoryPopup = { tabId: string; direction: 'back' | 'forward' }
 type BookmarkDestination = { profileId: string; folderId: string }
 type AddressSelection = { start: number; end: number; direction: 'forward' | 'backward' | 'none' }
 type Notification = { id: string; text: string; warning?: AutomationWarning; detectedAt?: number; cooldown?: { retryAfter: string; minutes: number }; profileId?: string; agents?: AutomationActor[]; dismiss?: () => void; actions?: { label: string; title?: string; disabled?: boolean; run: () => void }[]; paneLinks?: { label: string; title: string; closed?: boolean; run: () => void }[]; siteExclusion?: { profileId: string; host: string } }
-type BrowserExtension = ExtensionDetails & { id: string; name: string; version: string; path: string; enabled: boolean; hasPopup: boolean; hasOptions: boolean; error?: string }
+type BrowserExtension = ExtensionDetails & { id: string; name: string; version: string; path: string; enabled: boolean; hasPopup: boolean; hasOptions: boolean; shareSignIn?: boolean; error?: string }
 type ExtensionList = { extensions: BrowserExtension[]; available: Pick<BrowserExtension, 'name' | 'version' | 'path'>[]; errors: { path: string; error: string }[] }
 type BookmarkView = { scroll?: number; folders?: Record<string, boolean> }
 type UIContext = { focusSessionSearch: boolean; panelBack: PanelBack | null; settingsTarget: 'build' | null; setSettingsTarget: (target: 'build' | null) => void; agentDetails: AgentDetails; setAgentDetails: (details: AgentDetails) => void; bookmarkViews: Record<string, BookmarkView>; rememberBookmarkView: (profileId: string, view: BookmarkView) => void; settingsMemory: Map<string, { initial: unknown; value: unknown }>; initialPlugin: BuiltinTool | null; state: PublicState; control: Control | null; historyPopup: HistoryPopup | null; setHistoryPopup: (popup: HistoryPopup | null) => void; bookmarkDestination: BookmarkDestination | null; addressFocusVersion: number; setAddressSuggestionsVisible: (visible: boolean) => void; message: string; onMessage: (message: string) => void; run: (method: string, args?: Record<string, unknown>) => Promise<unknown>; show: (control: Control, paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => void; dismiss: () => void; revealPage: () => void; allBookmarkProfiles: boolean; setAllBookmarkProfiles: (enabled: boolean) => void; bookmarkSearches: Record<string, string>; rememberBookmarkSearch: (profileId: string, query: string) => void; bookmarkSelections: Record<string, string>; rememberBookmarkSelection: (profileId: string, bookmarkId: string) => void; acknowledgeDownload: (downloadId: string) => void; acknowledgedDownloads: Set<string> }
@@ -1753,6 +1753,17 @@ let ExtensionManager = () => {
     } finally { setBusy(false) }
   }
   let selected = listing?.extensions.find(extension => extension.path === selectedPath)
+  let toggleShare = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (!profile || !selected || busy) return
+    let profileId = profile.id, enabled = event.currentTarget.checked
+    setBusy(true)
+    try {
+      let result = await run('extension.share-sign-in', { profile: profileId, id: selected.id, enabled })
+      if (!result || currentProfile.current !== profileId) return
+      let updated = await run('extension.list', { profile: profileId })
+      if (updated && currentProfile.current === profileId) setListing(updated as ExtensionList)
+    } finally { setBusy(false) }
+  }
   let details = selected && <section aria-label="Extension details" className={css.extensionDetails}>
     <h2>{selected.name}</h2>
     {selected.description && <p>{selected.description}</p>}
@@ -1764,6 +1775,7 @@ let ExtensionManager = () => {
       {selected.manifestVersion && <div><dt>Manifest version</dt><dd>{selected.manifestVersion}</dd></div>}
     </dl>
     {selected.error && <p className={css.error}>{selected.error}</p>}
+    {selected.shareSignIn !== undefined && <label className={css.profileControl}><span>Share sign-in<small>If Bitwarden has never been signed in here, copy the sign-in from another profile.</small></span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Share sign-in" checked={selected.shareSignIn} onChange={toggleShare} disabled={busy} /></label>}
     {selected.manifestAvailable ? <>
       <h3>Permissions</h3>
       <p>Declared by the extension. Availability depends on bmux support.</p>

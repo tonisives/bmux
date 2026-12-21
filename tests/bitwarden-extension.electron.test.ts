@@ -8,6 +8,25 @@ import { installBitwardenExtension } from '../src/main/bitwarden-extension'
 
 let config = 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n'
 
+// Bitwarden offers its icon only to a signed-in account. This worker code saves
+// a locked one after Bitwarden has prepared its storage, then reports /saved.
+let saveLockedAccount = (origin: string) => {
+  let user = '00000000-0000-4000-8000-000000000001'
+  let token = [{ alg: 'none', typ: 'JWT' }, { sub: user, email: 'fixture@example.test', exp: 4102444800 }].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.fixture'
+  // Bitwarden refuses servers without HTTPS, which keeps this account offline.
+  let environment = { region: 'Self-hosted', urls: { base: origin } }
+  let account = {
+    global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } },
+    global_account_activeAccountId: user,
+    global_environment_environment: environment,
+    [`user_${user}_environment_environment`]: environment,
+    [`user_${user}_token_accessToken`]: token,
+  }
+  let saved = Object.fromEntries(Object.entries(account).map(([key, value]) => [key, { __json__: true, value: JSON.stringify(value) }]))
+  return `\n;(async () => { while ((await chrome.storage.local.get('stateVersion')).stateVersion == null) await new Promise(resolve => setTimeout(resolve, 100)); await chrome.storage.local.set(${JSON.stringify(saved)}); await fetch('${origin}/saved') })();`
+}
+let loginPage = '<!doctype html><form><label>Email <input id="email" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>'
+
 for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${release} keeps login ports working across profiles and idle time`, async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-extension-probe-'))
   await fs.writeFile(path.join(directory, 'config.yaml'), config)
@@ -34,8 +53,10 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`official Bitwarden ${releas
       await test.step(`Verify login and ports in ${profile}`, async () => {
         if (profile !== 'profile_default') await rpc('extension.load', { profile, path: installed.path })
         await rpc('extension.open', { profile, id: 'Bitwarden' })
-        await expect.poll(() => application.context().pages().some(page => page.url().startsWith('chrome-extension://'))).toBe(true)
-        let popup = application.context().pages().find(page => page.url().startsWith('chrome-extension://'))!
+        // bmux also opens short-lived Bitwarden pages to share a sign-in.
+        let isPopup = (page: { url: () => string }) => page.url().startsWith('chrome-extension://') && page.url().includes('/popup/')
+        await expect.poll(() => application.context().pages().some(isPopup)).toBe(true)
+        let popup = application.context().pages().find(isPopup)!
         await expect(popup.getByRole('textbox', { name: /email/i })).toBeVisible({ timeout: 20000 })
         await expect(popup.getByText('An error has occurred', { exact: true })).toHaveCount(0)
         await test.step('Recover actual Bitwarden memory reads after its port closes', async () => {
@@ -230,7 +251,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
     if (/^\/(saved|setting)/.test(request.url!)) { reports.push(request.url!); return response.end() }
     if (request.url !== '/login') { response.statusCode = 404; return response.end() }
     response.setHeader('Content-Type', 'text/html')
-    response.end('<!doctype html><form><label>Email <input id="email" type="email" autocomplete="username"></label><label>Password <input id="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>')
+    response.end(loginPage)
   })
   await new Promise<void>(resolve => server.listen(0, 'localhost', resolve))
   let origin = `http://localhost:${(server.address() as { port: number }).port}`, url = `${origin}/login`
@@ -244,21 +265,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
   try {
     let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
     let background = path.join(packagePath, 'background.js'), source = await fs.readFile(background, 'utf8')
-    // Bitwarden offers its icon only to a signed-in account. Save a locked one
-    // after Bitwarden has prepared its storage.
-    let user = '00000000-0000-4000-8000-000000000001'
-    let token = [{ alg: 'none', typ: 'JWT' }, { sub: user, email: 'fixture@example.test', exp: 4102444800 }].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.fixture'
-    // Bitwarden refuses servers without HTTPS, which keeps this account offline.
-    let environment = { region: 'Self-hosted', urls: { base: origin } }
-    let account = {
-      global_account_accounts: { [user]: { email: 'fixture@example.test', emailVerified: true, name: 'Fixture' } },
-      global_account_activeAccountId: user,
-      global_environment_environment: environment,
-      [`user_${user}_environment_environment`]: environment,
-      [`user_${user}_token_accessToken`]: token,
-    }
-    let saved = Object.fromEntries(Object.entries(account).map(([key, value]) => [key, { __json__: true, value: JSON.stringify(value) }]))
-    await fs.writeFile(background, `${source}\n;(async () => { while ((await chrome.storage.local.get('stateVersion')).stateVersion == null) await new Promise(resolve => setTimeout(resolve, 100)); await chrome.storage.local.set(${JSON.stringify(saved)}); await fetch('${origin}/saved') })();`)
+    await fs.writeFile(background, source + saveLockedAccount(origin))
     let chrome = await start()
     await chrome.evaluate(path => (window as any).bmux.command({ method: 'extension.load', args: { profile: 'profile_default', path } }), packagePath)
     await expect.poll(() => reports, { timeout: 20000 }).toContain('/saved')
@@ -282,6 +289,78 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} shows 
       await expect.poll(async () => (await frames()).some(frame => frame.includes('/overlay/menu-button.html')), { timeout: 3000 }).toBe(true)
     }).toPass({ timeout: 30000 })
     await page.screenshot({ path: testInfo.outputPath('field-icon.png') })
+  } finally {
+    await closeTestApplication(application)
+    await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() })
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} copies its sign-in into a profile where it was never signed in`, async ({}, testInfo) => {
+  let directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-shared-sign-in-')))
+  await fs.writeFile(path.join(directory, 'config.yaml'), config)
+  let reports: string[] = []
+  let server = http.createServer((request, response) => {
+    if (request.url === '/saved') { reports.push(request.url); return response.end() }
+    if (request.url !== '/login') { response.statusCode = 404; return response.end() }
+    response.setHeader('Content-Type', 'text/html')
+    response.end(loginPage)
+  })
+  await new Promise<void>(resolve => server.listen(0, 'localhost', resolve))
+  let origin = `http://localhost:${(server.address() as { port: number }).port}`, url = `${origin}/login`
+  let installed = process.env.BMUX_TEST_INSTALLED === '1'
+  let application: Awaited<ReturnType<typeof electron.launch>> | undefined
+  let start = async () => {
+    application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    return (method: string, args: Record<string, unknown>) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+  }
+  try {
+    let packagePath = await installBitwardenExtension(directory, path.join(directory, 'extension-packages', `bitwarden-${release}`), release)
+    let background = path.join(packagePath, 'background.js'), source = await fs.readFile(background, 'utf8')
+    await fs.writeFile(background, source + saveLockedAccount(origin))
+    let rpc = await start()
+    let signedIn = await rpc('profile.create', { name: 'Signed in' }) as { id: string }
+    await rpc('extension.load', { profile: signedIn.id, path: packagePath })
+    await expect.poll(() => reports, { timeout: 20000 }).toContain('/saved')
+    await closeTestApplication(application)
+    application = undefined
+
+    await fs.writeFile(background, source)
+    rpc = await start()
+    // Listing starts the signed-in profile's browser session and its Bitwarden.
+    await rpc('extension.list', { profile: signedIn.id })
+    await rpc('extension.load', { profile: 'profile_default', path: packagePath })
+    expect(await rpc('extension.list', { profile: 'profile_default' })).toMatchObject({ extensions: [{ name: 'Bitwarden Password Manager', shareSignIn: true }] })
+    let chrome = application!.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    await chrome.getByRole('button', { name: 'Address', exact: true }).click()
+    let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
+    await address.fill(url); await address.press('Enter')
+    await expect.poll(() => application!.context().pages().some(page => page.url() === url)).toBe(true)
+    let page = application!.context().pages().find(page => page.url() === url)!
+    let frames = () => application!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.mainFrame.framesInSubtree.map(frame => frame.url), url)
+    // Bitwarden restarts after the copy, so reload until the page has its new
+    // content script.
+    await expect(async () => {
+      await page.reload()
+      await page.locator('#email').click()
+      await page.locator('#password').click()
+      await expect.poll(async () => (await frames()).some(frame => frame.includes('/overlay/menu-button.html')), { timeout: 3000 }).toBe(true)
+    }).toPass({ timeout: 60000 })
+    await page.screenshot({ path: testInfo.outputPath('shared-sign-in.png') })
+
+    await chrome.getByRole('button', { name: 'Extensions', exact: true }).click()
+    let panel = chrome.getByRole('dialog', { name: 'Extensions', exact: true })
+    await panel.getByRole('tab', { name: 'Chrome extensions', exact: true }).click()
+    await panel.getByRole('button', { name: 'Details for Bitwarden Password Manager' }).click()
+    let details = panel.getByRole('region', { name: 'Extension details' })
+    let share = details.getByRole('switch', { name: 'Share sign-in' })
+    await expect(share).toBeChecked()
+    await details.screenshot({ path: testInfo.outputPath('share-sign-in-setting.png') })
+    await share.click()
+    await expect(share).not.toBeChecked()
+    expect(await rpc('extension.list', { profile: 'profile_default' })).toMatchObject({ extensions: [{ shareSignIn: false }] })
   } finally {
     await closeTestApplication(application)
     await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() })
