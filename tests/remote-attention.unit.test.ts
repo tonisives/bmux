@@ -86,12 +86,51 @@ it('completes a checked browser warning even when the recorded plugin has ended'
   } finally { fs.rmSync(directory,{recursive:true,force:true}) }
 })
 
+it('keeps a warning with its original owner when another actor visits the same site', () => {
+  let directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bmux-attention-test-'))
+  try {
+    let file = path.join(directory, 'attention.json'), ledger = createAttentionRequests(file)
+    let sessions = new Map([['one', 'first'], ['two', 'second']])
+    let actor = (paneId: string, agentId: string) => ({ paneId, agentId, hosts: ['one.example.com'] })
+    let profile = {
+      profileId: 'profile', startedAt: 1, lastUsed: 2, retryAfter: null,
+      warning: 'challenge' as const, warningHost: 'one.example.com', warningAt: 2,
+      actors: [actor('one', 'original')],
+    }
+    ledger.sync(sessions, [profile])
+    let [first] = ledger.active()
+    expect(first).toMatchObject({ pane: 'one', session: 'first', originator: 'original', reason: 'challenge' })
+    profile.actors.push(actor('two', 'other'))
+    ledger.sync(sessions, [profile])
+    expect(ledger.all()).toEqual([first])
+    expect(() => ledger.request('two', 'second', first.episode, 'other')).toThrow('another pane or agent')
+    expect(() => ledger.request('one', 'first', first.episode, 'other')).toThrow('another pane or agent')
+
+    sessions.delete('one')
+    ledger.sync(sessions, [profile])
+    expect(ledger.all()).toEqual([{ ...first, status: 'cancelled', revision: 2, resolvedAt: expect.any(Number) }])
+    ledger = createAttentionRequests(file)
+    ledger.sync(sessions, [profile])
+    expect(ledger.active()).toEqual([])
+
+    profile.warningAt++
+    ledger.sync(sessions, [profile])
+    let [next] = ledger.active()
+    expect(next).toMatchObject({ pane: 'two', session: 'second', originator: 'other' })
+    expect(next.episode).not.toBe(first.episode)
+    ledger.resolve('two', next.episode)
+    profile.actors = [actor('two', 'replacement')]
+    ledger.sync(sessions, [profile])
+    expect(ledger.active()).toEqual([])
+  } finally { fs.rmSync(directory, { recursive: true, force: true }) }
+})
+
 it('cancels a removed exact target without resolving another pane', async () => {
   let directory = fs.mkdtempSync(path.join(os.tmpdir(),'bmux-attention-test-'))
   try {
     let ledger = createAttentionRequests(path.join(directory,'attention.json'))
     ledger.request('one','session','first'); ledger.request('two','session','second')
-    ledger.cancelMissing(new Set(['two']))
+    ledger.sync(new Map([['two', 'session']]), [])
     expect(ledger.all()[0].status).toBe('cancelled')
     expect(ledger.active().map(item => item.pane)).toEqual(['two'])
   } finally { fs.rmSync(directory,{recursive:true,force:true}) }

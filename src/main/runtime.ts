@@ -12,10 +12,10 @@ import { createBrowseRecorder } from './browse-recorder'
 import { DEFAULT_SCROLLING, parseScrolling } from '../shared/scrolling'
 import { navigateWindowHistory } from './window-navigation'
 import { arrangePanes, maximizePane } from './pane-layout'
-import { createAttentionRequests, requiresTaskVerification } from './remote-attention'
+import { createAttentionRequests, requiresTaskVerification, warningEpisode } from './remote-attention'
 import { createRemoteManagement } from './remote-management'
 import { hostCredentialEncryption } from './host-credentials'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { PaneLayout } from './pane-layout'
 import { buildInfo } from '../shared/build-info'
 import { focusAgent } from './agent-focus'
@@ -3054,11 +3054,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let site = (url: string) => automationWebsiteHost(url)?.replace(/^www\./, '')
     let url = live.contents.getURL(), document = documents.get(pane.id)
     let warnings = () => (automationSafety?.status().profiles ?? []).filter(usage => usage.profileId === pane.profileId && usage.warning && site(`https://${usage.warningHost}`) === site(url))
-    let episode = (usage: ReturnType<typeof warnings>[number]) => `warning-${createHash('sha256').update(JSON.stringify([usage.profileId,usage.warningHost,usage.warning,usage.warningAt ?? usage.startedAt])).digest('hex')}`
-    let episodes = warnings().map(episode)
+    let episodes = warnings().map(warningEpisode)
     if (!episodes.length) return
     let page = await inspectAutomationPage(pane.id)
-    if (!page.ready || page.warning || !current() || live.contents.getURL() !== url || documents.get(pane.id) !== document || warnings().some(usage => !episodes.includes(episode(usage)))) return
+    if (!page.ready || page.warning || !current() || live.contents.getURL() !== url || documents.get(pane.id) !== document || warnings().some(usage => !episodes.includes(warningEpisode(usage)))) return
     automationSafety?.resume(pane.profileId, page)
     for (let request of attention.active().filter(request => episodes.includes(request.episode))) {
       if (request.status === 'pending') attention.resolve(request.pane, request.episode)
@@ -5259,13 +5258,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     rpc:management.rpc,
     sessionRevision:management.sessionRevision,
     attentions: () => {
-      attention.cancelMissing(new Set(walkPanes(model).map(item => item.pane.id)))
-      for (let profile of automationSafety?.status().profiles ?? []) if (profile.warning) {
-        let actor = (profile.actors ?? []).filter(actor => actor.hosts?.includes(profile.warningHost!) && walkPanes(model).some(item => item.pane.id === actor.paneId)).at(-1)
-        if (!actor || attention.active().some(item => item.pane === actor.paneId)) continue
-        let episode = `warning-${createHash('sha256').update(JSON.stringify([profile.profileId,profile.warningHost,profile.warning,profile.warningAt ?? profile.startedAt])).digest('hex')}`
-        attention.request(actor.paneId,paneById(model,actor.paneId).session.id,episode,actor.agentId,profile.warning)
-      }
+      let sessionsByPane = new Map(walkPanes(model).map(({ pane, session }) => [pane.id, session.id]))
+      attention.sync(sessionsByPane, automationSafety?.status().profiles ?? [])
       return attention.active().map(({ originator: _originator, attempts, ...item }) => ({ ...item, ...(attempts.length ? { attempt: attempts.at(-1) } : {}) }))
     },
     attentionHistory: () => attention.all().map(({ originator: _originator, attempts, ...item }) => ({ ...item, ...(attempts.length ? { attempt: attempts.at(-1) } : {}) })),

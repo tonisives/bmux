@@ -1,10 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import type { AutomationSafetyState } from '../shared/automation'
 import type { RemoteAttentionAttempt, RemoteAttentionStatus, RemoteResumeAcknowledgement } from '../shared/remote-attention'
 
 export type AttentionRequest = { pane: string; session: string; episode: string; reason: 'help' | 'challenge' | 'account-warning' | 'rate-limit'; createdAt: number; resolvedAt?: number; revision: number; status: RemoteAttentionStatus; originator?: string; attempts: (RemoteAttentionAttempt & { revision: number })[] }
 export let requiresTaskVerification = (item?: Pick<AttentionRequest, 'reason' | 'originator'>) => item?.reason === 'help' && !!item.originator
+export let warningEpisode = (profile: AutomationSafetyState['profiles'][number]) => {
+  let identity = [profile.profileId, profile.warningHost, profile.warning, profile.warningAt ?? profile.startedAt]
+  return `warning-${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`
+}
 
 export let createAttentionRequests = (file: string) => {
   let requests: AttentionRequest[] = [], unreadable = false
@@ -112,9 +117,18 @@ export let createAttentionRequests = (file: string) => {
     let timer = setTimeout(() => finish(new Error('Attention wait timed out; task remains paused')), Math.min(Math.max(timeout, 1), 3600000))
     listeners.add(check); check()
   })
-  let cancelMissing = (panes: Set<string>) => {
-    let missing = requests.filter(item => !item.resolvedAt && !panes.has(item.pane))
+  let sync = (sessionsByPane: ReadonlyMap<string, string>, profiles: AutomationSafetyState['profiles']) => {
+    let missing = requests.filter(item => !item.resolvedAt && !sessionsByPane.has(item.pane))
     if (missing.length) commit(() => { for (let item of missing) { item.status = 'cancelled'; item.resolvedAt = Date.now(); item.revision++ } })
+    for (let profile of profiles) {
+      if (!profile.warning) continue
+      let episode = warningEpisode(profile)
+      // The most recent actor can change while the same warning is still on screen.
+      if (requests.some(item => item.episode === episode)) continue
+      let actor = profile.actors?.filter(actor => actor.hosts?.includes(profile.warningHost!) && sessionsByPane.has(actor.paneId)).at(-1)
+      if (!actor || requests.some(item => item.pane === actor.paneId && !item.resolvedAt)) continue
+      request(actor.paneId, sessionsByPane.get(actor.paneId)!, episode, actor.agentId, profile.warning)
+    }
   }
-  return { request, assert, resolve, receipt, acknowledge, verify, wait, expire, cancelMissing, all: () => { expire(); return structuredClone(requests) }, active: () => { expire(); return structuredClone(requests.filter(item => !item.resolvedAt)) } }
+  return { request, assert, resolve, receipt, acknowledge, verify, wait, expire, sync, all: () => { expire(); return structuredClone(requests) }, active: () => { expire(); return structuredClone(requests.filter(item => !item.resolvedAt)) } }
 }

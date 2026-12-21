@@ -305,6 +305,23 @@ it('allows watch viewers to cap their video quality and correlates operation fai
   await vi.waitFor(() => expect(peer.send).toHaveBeenCalledWith(JSON.stringify({ type: 'error', request, code: 'WATCH_ONLY', error: 'Watch only access', retryable: false })), { interval: 1 })
 })
 
+it('retries attention reporting after a failed timer tick without interrupting the host', () => {
+  vi.useFakeTimers()
+  let { socket, runtime } = setup(undefined, false)
+  let warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    let fail = () => { throw new Error('Attention ledger unreadable') }
+    runtime.remote.attentions.mockImplementationOnce(fail).mockImplementationOnce(fail)
+    let target: AttentionTarget = { pane: 'pane', session: 'session', episode: 'warning', reason: 'challenge', createdAt: 1, revision: 1, status: 'pending' }
+    runtime.remote.attentionHistory.mockReturnValue([target])
+    vi.advanceTimersByTime(10000)
+    expect(warn).toHaveBeenCalledOnce()
+    expect(socket.sent.some(message => message.type === 'attention')).toBe(false)
+    vi.advanceTimersByTime(5000)
+    expect(socket.sent).toContainEqual({ type: 'attention', ...target })
+  } finally { warn.mockRestore() }
+})
+
 it('replays terminal attention history after a restart and after relay reconnect', () => {
   let { socket, runtime } = setup(undefined, false)
   let target: AttentionTarget = { pane: 'pane', session: 'session', episode: 'completed', reason: 'help', createdAt: 1, resolvedAt: 2, revision: 3, status: 'resolved', attempt: { id: randomUUID(), request: randomUUID(), acknowledgedAt: 1, completedAt: 2, revision: 2, outcome: 'verified' } }

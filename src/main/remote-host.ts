@@ -404,10 +404,17 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
     lastUsage = now
     send({ type: 'usage', day, sequence: ++sequence, started, succeeded, failed, active, browserMs })
   }
+  let attentionFailed = false
   let timer = setInterval(() => {
     usage()
     advertise()
-    reportAttention()
+    try {
+      reportAttention()
+      attentionFailed = false
+    } catch (error) {
+      if (!attentionFailed) console.warn('bmux: Could not report attention requests', error)
+      attentionFailed = true
+    }
     reportActivity()
     try { for (let [id, stream] of streams) {
       if (!allowed(stream.owner)) { disconnectViewer(stream.owner); continue }
