@@ -31,7 +31,7 @@ beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-host-unit-'))
   await fs.writeFile(path.join(directory, 'remote.json'), JSON.stringify({ url: 'http://127.0.0.1:18889', token: 'fixture' }), { mode: 0o600 })
 })
-afterEach(async () => { host?.close(); host = undefined; await fs.rm(directory, { recursive: true, force: true }) })
+afterEach(async () => { host?.close(); host = undefined; vi.useRealTimers(); await fs.rm(directory, { recursive: true, force: true }) })
 
 let setup = (request?: string, open = true, streamPermits = false) => {
   let peer = { answer: vi.fn(), candidate: vi.fn(), send: vi.fn(), close: vi.fn(), quality:vi.fn(async value => value) }
@@ -315,6 +315,59 @@ it('replays terminal attention history after a restart and after relay reconnect
   socket.emit('message', JSON.stringify({ type: 'attention-recorded', episode: target.episode, revision: target.revision }))
   ready()
   expect(socket.sent.filter(message => message.type === 'attention')).toHaveLength(2)
+})
+
+it('syncs fingerprints on connect, local edits and relay changes, with no idle requests', async () => {
+  vi.useFakeTimers()
+  let { runtime, socket } = setup(undefined, false)
+  let { bind, synchronize } = runtime.remote.fingerprints
+  let ready = JSON.stringify({ type: 'ready', iceServers: [], fingerprints: 1, fingerprintNotifications: 1 })
+  socket.emit('message', ready)
+  await vi.advanceTimersByTimeAsync(60000)
+  socket.emit('message', ready)
+  expect(synchronize).toHaveBeenCalledOnce()
+
+  let edited = bind.mock.calls[0][2] as () => void
+  edited()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(synchronize).toHaveBeenCalledTimes(2)
+
+  let complete!: () => void
+  synchronize.mockImplementationOnce(() => new Promise<undefined>(resolve => { complete = () => resolve(undefined) }))
+  let notify = () => socket.emit('message', JSON.stringify({ type: 'fingerprints-changed' }))
+  notify()
+  notify()
+  edited()
+  expect(synchronize).toHaveBeenCalledTimes(3)
+  complete()
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(synchronize).toHaveBeenCalledTimes(4)
+
+  socket.emit('close', '')
+  edited()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(synchronize).toHaveBeenCalledTimes(4)
+  sockets[2].emit('message', ready)
+  expect(synchronize).toHaveBeenCalledTimes(5)
+})
+
+it('retries a failed fingerprint fetch and cancels pending retries on shutdown', async () => {
+  vi.useFakeTimers()
+  let { runtime, socket } = setup(undefined, false)
+  let { synchronize } = runtime.remote.fingerprints
+  synchronize.mockRejectedValueOnce(new Error('Offline'))
+  socket.emit('message', JSON.stringify({ type: 'ready', iceServers: [], fingerprints: 1, fingerprintNotifications: 1 }))
+  await vi.advanceTimersByTimeAsync(999)
+  expect(synchronize).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(synchronize).toHaveBeenCalledTimes(2)
+  synchronize.mockRejectedValueOnce(new Error('Offline'))
+  socket.emit('message', JSON.stringify({ type: 'fingerprints-changed' }))
+  await vi.advanceTimersByTimeAsync(0)
+  host!.close()
+  host = undefined
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(synchronize).toHaveBeenCalledTimes(3)
 })
 
 it('applies fingerprints only to the owner’s selected live pane under its control lease', async () => {

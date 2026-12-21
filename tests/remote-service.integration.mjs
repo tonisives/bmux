@@ -41,15 +41,21 @@ let setClock = offset => new Promise(resolve => {
 try {
   await until(async () => { try { return (await fetch(`${origin}/health`)).ok } catch { return false } })
   {
+    let observer = await connect(`ws://127.0.0.1:18888/connect?protocol=2&host=${crypto.randomUUID()}&generation=${crypto.randomUUID()}`, { headers:{ Authorization:`Bearer ${token}` } })
+    await until(() => observer.messages.some(message => message.type === 'ready' && message.fingerprintNotifications === 1))
+    let changes = () => observer.messages.filter(message => message.type === 'fingerprints-changed')
     let fingerprint = { version:1,id:'fingerprint_phone',name:'Phone',viewport:{width:430,height:915} }
     let created = await post('/api/fingerprints',login,{ id:fingerprint.id,revision:null,value:{ ...fingerprint,password:'fixture-extra' } })
     assert.equal(created.status,200)
     let { record } = await created.json()
     assert.deepEqual(record.value,fingerprint)
+    await until(() => changes().length === 1)
+    assert.deepEqual(changes()[0], { type:'fingerprints-changed' })
     let hostEndpoint = `${origin}/api/host/fingerprints`
     let hostHeaders = { Authorization:`Bearer ${token}`,'Content-Type':'application/json' }
     assert.deepEqual(await fetch(hostEndpoint,{ headers:hostHeaders }).then(response=>response.json()),{ owner,records:[record] })
     assert.deepEqual(await fetch(`${origin}/api/fingerprints`,{ headers:{ Cookie:`bmux_session=${guestLogin}` } }).then(response=>response.json()),{ owner:guest,records:[] })
+    assert.equal((await post('/api/fingerprints',guestLogin,{ id:fingerprint.id,revision:null,value:fingerprint })).status,200)
     let hostWrite = (owner, change) => fetch(hostEndpoint,{ method:'POST',headers:hostHeaders,body:JSON.stringify({ owner,change }) })
     let update = { ...record,value:{ ...fingerprint,name:'New name' } }
     assert.equal((await hostWrite(guest,update)).status,401)
@@ -57,10 +63,14 @@ try {
     assert.equal(saved.status,200)
     let latest = (await saved.json()).record
     assert.notEqual(latest.revision,record.revision)
+    await until(() => changes().length === 2)
     assert.deepEqual(await hostWrite(owner,update).then(response=>response.json()),{ record:latest })
     assert.equal((await post('/api/fingerprints',login,{ ...record,value:null })).status,409)
     assert.equal((await post('/api/fingerprints',login,{ ...latest,value:null })).status,200)
     assert.equal((await hostWrite(owner,update)).status,409)
+    observer.socket.close()
+    await until(() => observer.socket.readyState === WebSocket.CLOSED)
+    assert.equal(changes().length, 3, 'Only committed changes to the host account trigger a refresh')
   }
   let recoveryUrl = new URL(url); recoveryUrl.port = '18891'
   let recoveryOrigin = 'http://127.0.0.1:18890'
@@ -419,6 +429,7 @@ try {
   await pool.query('DELETE FROM bmux_logins WHERE owner=$1',[guest])
   await pool.query('DELETE FROM bmux_passwords WHERE owner=$1',[owner])
   await pool.query('DELETE FROM bmux_password_attempts WHERE email=$1',[`${owner}@example.test`])
+  await pool.query('DELETE FROM bmux_fingerprints WHERE owner=ANY($1)',[[owner,guest]])
   await pool.query('DELETE FROM bmux_accounts WHERE owner=$1',[owner])
   await pool.end()
   if (failures) process.stderr.write('Connection service reported an error; inspect the isolated test run.\n')

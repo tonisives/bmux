@@ -16,6 +16,56 @@ import { remoteStreamQuality, type RemoteStreamQuality, type RemoteRPCRequest } 
 type PublicKey = { kty: string; crv: string; x: string }
 type Config = { url: string; token: string; identityFile?: string; service?: string }
 type Stream = { close: () => void; answer: (sdp: RTCSessionDescriptionInit) => void; candidate: (value: RTCIceCandidateInit) => void; send: (data: string) => void; quality: (quality: RemoteStreamQuality) => Promise<RemoteStreamQuality> }
+let connectFingerprints = (
+  catalog: ReturnType<typeof createRuntime>['remote']['fingerprints'],
+  origin: string, token: string, onReady: () => void,
+) => {
+  let controller = new AbortController()
+  let { signal } = controller
+  let enabled = false, pending = false
+  let running: Promise<void> | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined, delay = 1000
+
+  let sync = async () => {
+    clearTimeout(retry)
+    try {
+      // Changes arriving during a fetch need one more pass with a fresh snapshot.
+      do {
+        pending = false
+        await catalog.synchronize(origin, token, signal)
+        signal.throwIfAborted()
+        delay = 1000
+      } while (pending)
+      onReady()
+    } catch (error) {
+      if (!signal.aborted) {
+        retry = setTimeout(changed, delay)
+        delay = Math.min(delay * 2, 60000)
+      }
+      throw error
+    } finally {
+      running = undefined
+    }
+  }
+  let refresh = () => running ??= sync()
+  let changed = () => {
+    if (!enabled || signal.aborted) return
+    if (running) pending = true
+    else void refresh().catch(() => undefined)
+  }
+  catalog.bind(origin, token, changed)
+  return {
+    ready: (notifications: boolean) => {
+      // Older relays only send ready on connection and TURN renewal.
+      if (enabled && notifications) return
+      enabled = true
+      changed()
+    },
+    changed, refresh,
+    close: () => { controller.abort(); clearTimeout(retry) },
+  }
+}
+
 export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directory: string, configFile: string) => {
   let config = (): Config => {
     if (fs.statSync(configFile).mode & 0o077) throw new Error('Remote configuration must have mode 600')
@@ -27,17 +77,8 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
   }
   let initial = config(), identity = remoteIdentity(initial.identityFile ?? path.join(directory, 'remote-identity.pem'))
   runtime.remote.enablePreviews()
-  let fingerprintSync: Promise<void> | undefined, fingerprintSupport = false, fingerprintReady = false
-  let fingerprintAbort = new AbortController()
-  let fingerprints = runtime.remote.fingerprints
-  let syncFingerprints = (origin: string, token: string) => {
-    if (!fingerprintSupport) return Promise.resolve()
-    let signal = fingerprintAbort.signal
-    return fingerprintSync ??= fingerprints.synchronize(origin,token,signal).then(() => {
-      if (!signal.aborted) { fingerprintReady = true; advertise() }
-    }).finally(() => { if (!signal.aborted) fingerprintSync = undefined })
-  }
-  let currentEnrollment = initial
+  let fingerprintSync: ReturnType<typeof connectFingerprints> | undefined
+  let fingerprintReady = false
   let hostFile = path.join(directory, 'remote-host-id')
   if (!fs.existsSync(hostFile)) fs.writeFileSync(hostFile, randomUUID(), { mode: 0o600, flag: 'wx' })
   let hostId = fs.readFileSync(hostFile, 'utf8').trim(), generation = randomUUID()
@@ -177,13 +218,13 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
           }
           if (message.type === 'fingerprint.inspect' || message.type === 'fingerprint.apply') {
             if (!authorized.get(id)?.owner) throw new Error('OWNER_REQUIRED')
-            if (!fingerprintReady || !selected || !session || metadata || message.pane !== selected || message.session !== session.id) throw new Error('TARGET_UNAVAILABLE')
+            if (!fingerprintReady || !fingerprintSync || !selected || !session || metadata || message.pane !== selected || message.session !== session.id) throw new Error('TARGET_UNAVAILABLE')
             if (message.type === 'fingerprint.inspect') result = runtime.remote.inspectFingerprint(selected)
             else {
               if (typeof message.fingerprint !== 'string' || typeof message.settings !== 'string' || !Number.isSafeInteger(message.generation)) throw new Error('INVALID_REQUEST')
               let credentials = message.credentials
               if (credentials !== undefined && (!credentials || ![credentials.username,credentials.password].every(value => typeof value === 'string' && value.length > 0 && value.length <= 4096))) throw new Error('INVALID_REQUEST')
-              await syncFingerprints(new URL(currentEnrollment.url).origin,currentEnrollment.token)
+              await fingerprintSync.refresh()
               await runtime.remote.applyFingerprint(selected,message.fingerprint,message.settings,id,message.generation,credentials)
               result = runtime.remote.inspectFingerprint(selected)
             }
@@ -236,13 +277,10 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
   let connect = () => {
     if (stopped) return
     let current = config(), url = new URL('/connect', current.url)
-    currentEnrollment = current
-    fingerprintAbort.abort()
-    fingerprintAbort = new AbortController()
-    fingerprintSync = undefined
-    fingerprints.bind(url.origin,current.token)
-    fingerprintSupport = false
     fingerprintReady = false
+    fingerprintSync = connectFingerprints(runtime.remote.fingerprints, url.origin, current.token, () => {
+      if (!fingerprintReady) { fingerprintReady = true; advertise() }
+    })
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     url.searchParams.set('host', hostId); url.searchParams.set('generation', generation)
     url.searchParams.set('protocol', '2')
@@ -254,9 +292,9 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
       void (async () => {
         let message = JSON.parse(raw.toString())
         if (message.type === 'activity-recorded') { runtime.activity.acknowledge(message.id); return }
+        if (message.type === 'fingerprints-changed') { fingerprintSync?.changed(); return }
         if (message.type === 'ready') {
-          fingerprintSupport = message.fingerprints === 1
-          if (fingerprintSupport) void syncFingerprints(new URL(current.url).origin,current.token).catch(() => undefined)
+          if (message.fingerprints === 1) fingerprintSync?.ready(message.fingerprintNotifications === 1)
           accountRelay ??= startAccountRelay(runtime, current.url, current.token, hostId, generation, directory, runtime.remote.accountConfiguration); activitySupported = message.activityHooks === 1; iceServers = message.iceServers; streamPermits = message.streamPermits === true; backoff = 1000; lastSessions = ''; advertise(); reportActivity(); for (let item of attention.values()) item.acknowledged = false; reportAttention(); return }
         if (message.type === 'attention-recorded') { let item = attention.get(message.episode); if (item && item.target.revision === message.revision) item.acknowledged = true; return }
         if (message.type === 'stream-permit') { let pending = permits.get(message.request); if (pending) { clearTimeout(pending.timer); permits.delete(message.request); if (message.error) pending.reject(Object.assign(new Error(String(message.error)),{code:message.code})); else pending.resolve() } return }
@@ -348,7 +386,7 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
     })
     socket.on('close', () => {
       accountRelay?.close(); accountRelay = undefined
-      fingerprintAbort.abort(); fingerprintReady = false
+      fingerprintSync?.close(); fingerprintReady = false
       for (let pending of permits.values()) { clearTimeout(pending.timer); pending.reject(new Error('Relay disconnected')) } permits.clear()
       opening.clear()
       for (let id of streams.keys()) disconnect(id)
@@ -368,7 +406,6 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
   }
   let timer = setInterval(() => {
     usage()
-    if (socket?.readyState === WebSocket.OPEN && fingerprintSupport) void syncFingerprints(new URL(currentEnrollment.url).origin,currentEnrollment.token).catch(() => undefined)
     advertise()
     reportAttention()
     reportActivity()
@@ -381,7 +418,7 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
       }
     } } catch { for (let id of streams.keys()) disconnect(id) }
   }, 5000)
-  let close = () => { fingerprintAbort.abort(); fingerprints.disconnect(); accountRelay?.close(); opening.clear(); usage(); stopped = true; clearInterval(timer); clearTimeout(retry); for (let id of streams.keys()) disconnect(id); socket?.close() }
+  let close = () => { fingerprintSync?.close(); runtime.remote.fingerprints.disconnect(); accountRelay?.close(); opening.clear(); usage(); stopped = true; clearInterval(timer); clearTimeout(retry); for (let id of streams.keys()) disconnect(id); socket?.close() }
   let unsubscribeActivity = runtime.activity.subscribe(reportActivity)
   connect()
   return {

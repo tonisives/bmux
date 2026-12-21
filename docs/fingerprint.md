@@ -11,8 +11,11 @@ browser profile. If an older pane has different settings, choose **Apply and
 refresh**. When you save a change, bmux offers to refresh matching panes on
 that host.
 
-Enrolled hosts sync saved fingerprints across the same relay account. In
-Remote, open **Fingerprint** on the selected session. Take control to apply a
+Enrolled hosts sync saved fingerprints when they connect. When you edit a
+fingerprint, the relay notifies connected hosts on your account over WebSocket
+so they can fetch the latest list.
+
+In Remote, open **Fingerprint** on the selected session. Take control to apply a
 profile to the selected page. **Update available** appears when that page is
 using a version that has since changed.
 

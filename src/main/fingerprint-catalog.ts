@@ -13,6 +13,7 @@ let cleanRecord = (record: FingerprintRecord) => {
 
 export let createFingerprintCatalog = (model: Model, persist: () => void) => {
   let scope = '', binding = ''
+  let onEdit: (() => void) | undefined
   let sync = () => model.fingerprintSync ??= { scopes: {} }
   let active = () => scope ? sync().scopes[scope] : undefined
   let find = (id: string, inScope = scope): FingerprintProfile | undefined => {
@@ -39,12 +40,14 @@ export let createFingerprintCatalog = (model: Model, persist: () => void) => {
       model.fingerprints = value ? [...records,value] : records
     }
     persist()
+    onEdit?.()
   }
-  let bind = (origin: string, token: string) => {
+  let bind = (origin: string, token: string, edited?: () => void) => {
+    onEdit = edited
     binding = hash(JSON.stringify([origin,token]))
     scope = model.fingerprintSync?.binding?.key === binding ? model.fingerprintSync.binding.scope : ''
   }
-  let disconnect = () => { scope = ''; binding = '' }
+  let disconnect = () => { scope = ''; binding = ''; onEdit = undefined }
   let refreshLocks = (id: string, value: FingerprintProfile | null) => {
     if (value) for (let profile of model.profiles) {
       if (profile.fingerprintLock?.scope === scope && profile.fingerprintLock.value.id === id) profile.fingerprintLock.value = value
@@ -95,8 +98,10 @@ export let createFingerprintCatalog = (model: Model, persist: () => void) => {
       if (response.status === 409) {
         if (current) {
           let latest = library.records[pending.id]
-          if (current.original && latest && JSON.stringify(latest.value) === JSON.stringify(current.original)) current.revision = latest.revision
-          else current.conflict = true
+          if (current.original && latest && JSON.stringify(latest.value) === JSON.stringify(current.original)) {
+            current.revision = latest.revision
+            onEdit?.()
+          } else current.conflict = true
         }
       } else if (current === pending) {
         delete library.pending[pending.id]

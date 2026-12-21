@@ -25,7 +25,6 @@ let turnUrls = required('BMUX_TURN_URLS').split(',')
 let pool = new Pool({ connectionString: required('DATABASE_URL'), max: 4 })
 // pg removes failed idle clients; handling this event keeps the relay alive.
 pool.on('error', error => console.error('Idle database connection lost', { code: (error as Error & { code?: string }).code }))
-let fingerprints = fingerprintCatalog(pool)
 let activityHooks = createActivityHooks(pool)
 let managed = process.env.BMUX_MANAGED_BILLING === 'true'
 let leases = createStreamLeases(pool, managed)
@@ -48,7 +47,7 @@ let keyId = (key: { kty?: string; crv?: string; x?: string }) => {
   return digest(key.x)
 }
 type ListedSession = { canClose?: boolean; canClosePages?: boolean; id: string; name: string; lastActivityAt?: number; panes: { id: string; title: string }[] }
-type Peer = { socket: WebSocket; owner: string; id: string; role: 'host' | 'viewer'; service?: string; generation?: string; key: unknown; alive: boolean; iceExpiresAt?: number; sessions?: ListedSession[]; machine?: RemoteMachine; tokenHash?: string; nativeSession?: string; capabilities?: RemoteCapabilities; kind?: string }
+type Peer = { socket: WebSocket; owner: string; id: string; role: 'host' | 'viewer'; service?: string; generation?: string; key: unknown; alive: boolean; fingerprintsPending?: boolean; iceExpiresAt?: number; sessions?: ListedSession[]; machine?: RemoteMachine; tokenHash?: string; nativeSession?: string; capabilities?: RemoteCapabilities; kind?: string }
 let peers = new Map<string, Peer>()
 let registeringHosts = new Set<string>()
 let tickets = new Map<string, { owner: string; id: string; key: unknown; expires: number; desktop: boolean; tokenHash: string; nativeSession?: string }>()
@@ -62,6 +61,14 @@ let mobileAuth = createMobileAuth({ pool, origin: publicOrigin, googleClientId: 
   for (let peer of peers.values()) if (peer.role === 'viewer' && peer.tokenHash === tokenHash) peer.socket.terminate()
 } })
 let send = (peer: Peer, value: unknown) => { if (peer.socket.readyState !== WebSocket.OPEN || peer.socket.bufferedAmount >= 262144) return false; peer.socket.send(JSON.stringify(value)); return true }
+let notifyFingerprints = (host: Peer) => {
+  host.fingerprintsPending = !send(host, { type: 'fingerprints-changed' })
+}
+let fingerprints = fingerprintCatalog(pool, owner => {
+  for (let peer of peers.values()) {
+    if (peer.role === 'host' && peer.owner === owner) notifyFingerprints(peer)
+  }
+})
 let permission = async (user: string, host: Peer): Promise<'watch' | 'control' | undefined> => {
   if (user === host.owner) return 'control'
   if (host.kind === 'included') return undefined
@@ -96,7 +103,7 @@ let refreshIce = (peer: Peer) => {
   if ((peer.iceExpiresAt ?? 0) > Date.now() + 120000) return
   let configuration = ice(peer.id)
   // Running hosts already accept ready messages; renewal does not replace their streams.
-  if (send(peer, { type: 'ready', id: peer.id, ...configuration, streamPermits: true, activityHooks: 1, fingerprints: 1 })) peer.iceExpiresAt = configuration.iceExpiresAt
+  if (send(peer, { type: 'ready', id: peer.id, ...configuration, streamPermits: true, activityHooks: 1, fingerprints: 1, fingerprintNotifications: 1 })) peer.iceExpiresAt = configuration.iceExpiresAt
 }
 let server = http.createServer((request, response) => {
   let connectionDeadline = Date.now() + 30000
@@ -287,6 +294,7 @@ server.on('upgrade', (request, socket, head) => {
       connection.on('pong', () => {
         if (peers.get(current.id) !== current || connection.readyState !== WebSocket.OPEN) return
         current.alive = true
+        if (current.fingerprintsPending) notifyFingerprints(current)
         if (presence) void presence.heartbeat().then(active => {
           if (!active) connection.close(1008, 'Host registration required')
         }).catch(() => connection.close(1011, 'Presence unavailable'))

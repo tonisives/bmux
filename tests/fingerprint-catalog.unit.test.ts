@@ -78,6 +78,23 @@ it('preserves the offline draft on a stale write and retains a lock after catalo
   expect(a.conflicts()).toEqual([])
 })
 
+it('signals local changes without re-uploading records received from the relay', async () => {
+  fixture()
+  let catalog = createFingerprintCatalog(initialModel(), vi.fn()), edited = vi.fn()
+  catalog.bind(origin, 'first', edited)
+  await catalog.synchronize(origin, 'first', signal)
+  catalog.update(preset.id, preset)
+  expect(edited).toHaveBeenCalledOnce()
+  await catalog.synchronize(origin, 'first', signal)
+  await catalog.synchronize(origin, 'first', signal)
+  expect(edited).toHaveBeenCalledOnce()
+  catalog.update(preset.id, null)
+  expect(edited).toHaveBeenCalledTimes(2)
+  catalog.disconnect()
+  catalog.update(preset.id, preset)
+  expect(edited).toHaveBeenCalledTimes(2)
+})
+
 it('compares settings independently of names and serialized key order', () => {
   expect(fingerprintSettings(preset)).toBe(fingerprintSettings({ ...preset,name:'Renamed',viewport:{height:800,width:400} }))
   expect(fingerprintSettings(preset)).not.toBe(fingerprintSettings({ ...preset,viewport:{height:800,width:401} }))
