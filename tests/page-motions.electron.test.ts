@@ -132,6 +132,8 @@ test('insert keys edit fields and return to the page, without exposing passwords
 test('page motions own keys while active and give them back on exit', async () => {
   await page.evaluate(() => { (window as any).keys = []; scrollTo(0, 0) })
   await start()
+  // Playwright clicks do not move native focus out of the Settings dialog used above.
+  await application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
   await sendNativeKeys(application, [{ keyCode: 'j' }])
   await expect(overlay()).toHaveAttribute('data-line', '1')
   expect(await page.evaluate(() => scrollY)).toBe(0)
