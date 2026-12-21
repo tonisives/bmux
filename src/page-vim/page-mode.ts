@@ -10,7 +10,6 @@ import css from './page.css?inline'
 type Options = { edit: (field: HTMLElement, key: string) => void; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 let rebuilt = Annotation.define<boolean>()
-let clickable = 'a[href],button,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[onclick]'
 
 let deepActive = () => {
   let element = document.activeElement
@@ -303,9 +302,9 @@ export let createPageMode = (options: Options) => {
       let { line, ch } = head(), run = runAt(model.lines[line], ch)
       if (run.field) options.edit(run.field, 'i')
       else {
-        // Cards often stretch an empty link over their text instead of wrapping it.
+        // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
         let box = cursorBox(model.lines[line], ch), over = box && deepestAt((box.left + box.right) / 2, (box.top + box.bottom) / 2)[0]
-        ;((closestAcross(run.element, clickable) ?? closestAcross(over, clickable)) as HTMLElement | undefined)?.click()
+        ;(over instanceof HTMLElement ? over : run.element as HTMLElement).click?.()
       }
       return
     } else if (action === 'screen' && event.key === 'z') { screenKey = true; return }

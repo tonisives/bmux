@@ -306,7 +306,7 @@ scrolling and text-input demonstration.
 
 Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
 With no text field focused, press the `vim-editor` shortcut to start and Escape
-to exit. Relative line numbers appear beside each rendered line.
+to exit; after a search, the first Escape clears the highlights. Relative line numbers appear beside each rendered line.
 
 | Keys | Action |
 | --- | --- |

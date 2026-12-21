@@ -14,9 +14,9 @@ let fixture = `<!doctype html><title>Page motions fixture</title><link rel="styl
 <p id="wrapped">The journal keeps every payment until the result is known, so a <b>refused</b> send is never repeated by the worker.</p>
 <p id="target">second paragraph with a <a href="/next">journal link</a></p>
 <input id="comment" placeholder="Leave a comment"><input id="secret" type="password" value="hunter2" placeholder="Token">
-<div id="collapsed">hidden words</div><table>${code}</table></main>
+<div id="tree" role="treeitem">tree item</div><div id="collapsed">hidden words</div><table>${code}</table></main>
 <script src="/fixture.js"></script>`
-let script = `window.keys = []; document.addEventListener('keydown', event => window.keys.push(event.key))`
+let script = `window.keys = []; document.addEventListener('keydown', event => window.keys.push(event.key)); document.querySelector('#tree').addEventListener('click', event => { event.currentTarget.textContent = 'opened' })`
 let styles = `body { font: 16px/24px monospace; margin: 40px; } main { width: 500px; } input { display: block; width: 300px; height: 30px; } td { white-space: pre; } td.number { user-select: none; } #collapsed { height: 0; overflow: hidden; }`
 
 test.beforeAll(async () => {
@@ -124,6 +124,8 @@ test('insert keys edit fields and return to the page, without exposing passwords
   await page.keyboard.type('i'); await expect(page.locator('#secret')).toBeFocused()
   await page.keyboard.press('Escape'); await expect(page.locator('#secret')).not.toBeFocused()
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  // The first Escape clears the search highlight, the second leaves the mode.
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(1)
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
@@ -137,6 +139,8 @@ test('page motions own keys while active and give them back on exit', async () =
   expect(await page.evaluate(() => (window as any).keys.filter((key: string) => key !== 'Control'))).toEqual([])
   await sendNativeKeys(application, [{ keyCode: 'j' }])
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
-  await start(); await find('journal link'); await page.keyboard.press('Enter')
+  await start(); await find('tree item'); await page.keyboard.press('Enter')
+  await expect(page.locator('#tree')).toHaveText('opened')
+  await find('journal link'); await page.keyboard.press('Enter')
   await expect(page).toHaveURL(`${origin}/next`)
 })
