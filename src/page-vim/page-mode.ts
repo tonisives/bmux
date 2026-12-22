@@ -296,7 +296,13 @@ export let createPageMode = (options: Options) => {
       schedule()
     }, 120)
   }
-  let startOf = (lines: ReturnType<typeof visible>) => lines.find(({ line }) => closestAcross(line.runs[0].element, 'main,article,[role="main"]')) ?? lines[0]
+  // Start in the section that shows the most text.
+  let startOf = (lines: ReturnType<typeof visible>) => {
+    let main = lines.filter(({ line }) => closestAcross(line.runs[0].element, 'main,article,[role="main"]')), found = main.length ? main : lines, sizes = new Map<number, number>()
+    for (let { line } of found) sizes.set(line.section, (sizes.get(line.section) ?? 0) + line.text.length)
+    let section = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0]
+    return found.find(({ line }) => line.section === section)
+  }
   let place = (line: number, ch: number) => view.dispatch({ selection: { anchor: offsetOf(line, ch) } })
   let pending = () => { let input = state().inputState; return screenKey || !!input.operator || input.keyBuffer.length > 0 || input.prefixRepeat.length > 0 || input.registerName !== undefined }
 
