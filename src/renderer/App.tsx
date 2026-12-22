@@ -4295,7 +4295,7 @@ let SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   { tab: 'keyboard', label: 'Keyboard prefix', target: '[aria-label="Keyboard prefix"]' },
   { tab: 'keyboard', label: 'Save prefix', target: '[data-setting-id="save-prefix"]' },
   { tab: 'keyboard', label: 'Edit shortcuts in config', target: '[data-setting-id="edit-shortcuts"]' },
-  { tab: 'labs', label: 'Vim motions on pages', keywords: 'experimental vi normal visual mode relative line numbers yank copy', target: '[name="labs.pageMotions"]' },
+  { tab: 'labs', label: 'Vim motions on pages', keywords: 'experimental vi normal visual relative line numbers yank copy', target: '[name="labs.pageMotions"]' },
 ]
 let SearchAppOptions = () => <>{SEARCH_APPS.map(app => <option key={app} value={app}>{({ google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing', brave: 'Brave Search' } as Record<string, string>)[app]}</option>)}</>
 let BuildInformation = () => {
