@@ -17,24 +17,33 @@ let fixture = `<!doctype html><title>Page motions fixture</title><link rel="styl
 let script = `window.keys = []; document.addEventListener('keydown', event => window.keys.push(event.key)); document.querySelector('#tree').addEventListener('click', event => { event.currentTarget.textContent = 'opened' })`
 let styles = `body { font: 16px/24px monospace; margin: 40px; } main { width: 500px; } input { display: block; width: 300px; height: 30px; } td { white-space: pre; } td.number { user-select: none; } #collapsed { height: 0; overflow: hidden; }`
 
-let launch = async (desktop: Desktop, enabled: boolean) => {
+let files = Array.from({ length: 14 }, (_, index) => `<p>file ${index + 1}</p>`).join(''), paragraphs = Array.from({ length: 20 }, (_, index) => `<p>article ${index + 1}</p>`).join('')
+let sections = `<!doctype html><title>Page sections fixture</title><link rel="stylesheet" href="/sections.css">
+<header><b>Site</b><button id="open" type="button">Type / to search</button></header><h2>Hidden heading</h2>
+<div><nav>${files}</nav><article><h1>Issue</h1><ul><li><input id="task" type="checkbox"><span>write the mark first</span></li></ul>${paragraphs}</article></div>
+<dialog><input id="query" role="combobox" aria-label="Search"></dialog><script src="/sections.js"></script>`
+let sectionStyles = `body { font: 14px/24px monospace; margin: 24px; width: 460px; } header { display: flex; justify-content: space-between; } h1, p, ul { margin: 0; padding: 0; font-size: 14px; } h2 { position: absolute; clip-path: circle(0); } div { display: flex; } nav { width: 130px; } article { width: 300px; } li { list-style: none; }`
+let sectionScript = `let dialog = document.querySelector('dialog'); document.querySelector('#open').addEventListener('click', () => setTimeout(() => { dialog.showModal(); document.querySelector('#query').focus() }, 150))`
+
+let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready = '#comment') => {
   let directory = desktop.directory
   config = path.join(directory, 'config.yaml')
-  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
-    response.writeHead(200, { 'Content-Type': request.url === '/fixture.js' ? 'text/javascript' : request.url === '/fixture.css' ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
-    response.end(request.url === '/fixture.js' ? script : request.url === '/fixture.css' ? styles : request.url === '/next' ? '<!doctype html><title>Next</title><p>next page</p>' : fixture)
+    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p>' }
+    response.writeHead(200, { 'Content-Type': url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
+    response.end(bodies[url] ?? fixture)
   })
   application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   await chrome.getByRole('button', { name: 'Address', exact: true }).click()
   let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
-  await address.pressSequentially(`${origin}/review`); await address.press('Enter')
-  await expect.poll(() => application.context().pages().some(page => page.url() === `${origin}/review`)).toBe(true)
-  page = application.context().pages().find(page => page.url() === `${origin}/review`)!
-  await expect(page.locator('#comment')).toBeVisible()
+  await address.pressSequentially(`${origin}${route}`); await address.press('Enter')
+  await expect.poll(() => application.context().pages().some(page => page.url() === `${origin}${route}`)).toBe(true)
+  page = application.context().pages().find(page => page.url() === `${origin}${route}`)!
+  await expect(page.locator(ready)).toBeVisible()
 }
 
 let overlay = () => page.locator('[data-bmux-vim-page]')
@@ -144,4 +153,69 @@ test('page motions own keys while active and give them back on exit', async ({ d
   await expect(page.locator('#tree')).toHaveText('opened')
   await find('journal link'); await page.keyboard.press('Enter')
   await expect(page).toHaveURL(`${origin}/next`)
+})
+
+let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
+let startSections = async () => {
+  await page.locator('h1').click(); await page.keyboard.press('Control+e')
+  await section(2)
+}
+
+test('page sections number one column at a time and keep their own cursor', async ({ desktop }, info) => {
+  await launch(desktop, true, '/sections', '#open')
+  await startSections()
+  // One straight gutter, one number per row.
+  await expect.poll(() => overlay().locator('.number').count()).toBeGreaterThan(5)
+  let gutter = await overlay().locator('.number').evaluateAll(numbers => numbers.map(number => { let box = number.getBoundingClientRect(); return { right: Math.round(box.right), top: Math.round(box.top) } }))
+  expect(new Set(gutter.map(number => number.right)).size).toBe(1); expect(new Set(gutter.map(number => number.top)).size).toBe(gutter.length)
+  await page.keyboard.type('4j')
+  let line = await overlay().getAttribute('data-line')
+  await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await expect(overlay()).toHaveAttribute('data-line', line!)
+  await page.keyboard.press('Control+h'); await section(1)
+  await page.keyboard.type('G'); let last = await overlay().getAttribute('data-line')
+  await page.keyboard.type('5j'); await section(1); await expect(overlay()).toHaveAttribute('data-line', last!)
+  await page.screenshot({ path: info.outputPath('page-sections.png') })
+  await page.keyboard.press('Control+l'); await section(2); await expect(overlay()).toHaveAttribute('data-line', line!)
+  await page.keyboard.press('Control+h'); await section(1); await expect(overlay()).toHaveAttribute('data-line', last!)
+  // The header is one row, and the concealed heading below it has no line.
+  await page.keyboard.press('Control+k'); await section(0); await expect(overlay().locator('.number')).toHaveCount(0)
+  await page.keyboard.type('yy'); await expect.poll(copied).toBe('Site Type / to search\n')
+  await page.keyboard.type('j'); await section(1); await page.keyboard.type('k'); await section(0)
+  await find('article 9'); await section(2)
+})
+
+test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
+  await launch(desktop, true, '/sections', '#open')
+  await startSections()
+  await page.keyboard.press('Control+k'); await section(0)
+  // The dialog opens late; keys typed before it does still reach its field.
+  await page.keyboard.type('ifoo')
+  await expect(page.locator('#query')).toBeFocused(); await expect(page.locator('#query')).toHaveValue('foo')
+  await page.keyboard.type(' bar'); await expect(page.locator('#query')).toHaveValue('foo bar')
+  await page.keyboard.press('Escape'); await expect(page.locator('dialog')).not.toBeVisible()
+  await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL'); await section(0)
+  await find('mark first'); await section(2); await page.keyboard.press('Enter')
+  await expect(page.locator('#task')).toBeChecked()
+  await page.keyboard.type('3jw'); let place = [await overlay().getAttribute('data-line'), await overlay().getAttribute('data-column')]
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await page.keyboard.press('Control+e')
+  await expect(overlay()).toHaveAttribute('data-line', place[0]!); await expect(overlay()).toHaveAttribute('data-column', place[1]!)
+})
+
+test('native Ctrl+L crosses page sections before bmux panes', async ({ desktop }) => {
+  await launch(desktop, true, '/sections', '#open')
+  let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+  let state = await chrome.evaluate(() => (window as any).bmux.state()), client = state.model.clients[0], left = client.paneId
+  let right = await rpc('split-window', { pane: left, url: `${origin}/next` })
+  await rpc('wait', { tab: right.id, selector: 'p' })
+  await rpc('activate-client', { client: client.id }); await rpc('select-pane', { client: client.id, pane: left })
+  let selected = (pane: string) => expect(chrome.locator(`[data-pane-id="${pane}"]`)).toHaveAttribute('data-focused-pane', 'true')
+  await selected(left); await rpc('focus-page', { client: client.id })
+  await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${origin}/sections`)
+  await startSections()
+  let press = (keyCode: string) => sendNativeKeys(application, [{ keyCode, modifiers: ['control'] }])
+  await press('h'); await section(1); await selected(left)
+  await press('l'); await section(2); await selected(left)
+  await press('l'); await selected(right.id)
+  await press('h'); await selected(left); await section(2)
 })

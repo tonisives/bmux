@@ -309,19 +309,25 @@ scrolling and text-input demonstration.
 
 Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
 With no text field focused, press the `vim-editor` shortcut to start and Escape
-to exit; after a search, the first Escape clears the highlights. Relative line numbers appear beside each rendered line.
+to exit; after a search, the first Escape clears the highlights. Starting again resumes where you left off.
 
 | Keys | Action |
 | --- | --- |
 | `h j k l`, `w b e`, `0 ^ $`, `f F t T ; ,`, `gg G`, `{ }`, `H M L`, counts | Move |
 | `y` + motion, `yy`, `yip` | Copy to the clipboard |
 | `v`, `V` | Select, then `y` to copy |
-| `*`, `#`, `/`, `?`, `n`, `N` | Search and highlight matches |
+| `*`, `#`, `/`, `?`, `n`, `N` | Search the whole page and highlight matches |
+| `Ctrl+H`, `Ctrl+J`, `Ctrl+K`, `Ctrl+L` | Move to the section on that side |
 | `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `zz`, `zt`, `zb` | Scroll |
-| `i`, `a`, `I`, `A` | Edit the field under the cursor. Escape in Normal mode returns to the page |
-| Enter | Open the link or button under the cursor |
+| `i`, `a`, `I`, `A` | Edit the field under the cursor, or open the search a button leads to. Escape in Normal mode returns to the page |
+| Enter | Open the link or button under the cursor, or toggle the checkbox of a list item |
 
-Lines follow document order, so a sidebar comes before or after the main column.
+Sidebars, columns and floating bars are separate sections. Relative line numbers
+show in the current section, and each section keeps its own cursor. Counts, `gg`
+and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
+`Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at
+the edge of the page.
+
 Copied paragraphs drop soft wraps. The mode covers one frame and ends when a new
 page loads. Text drawn on a canvas and closed shadow roots are not reachable.
 

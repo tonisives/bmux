@@ -1,12 +1,16 @@
 import { readField, textField } from './field'
+import { findSections } from './page-sections'
 
 export type Box = { left: number; right: number; top: number; bottom: number }
 // One rendered stretch of a text node, or a form field. Offsets map each character to its source.
 export type Run = { ch: number; text: string; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement }
 // `wrap` is the text a soft line break replaced; it is undefined where a line really ends.
-export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; wrap?: string }
-export type PageModel = { lines: PageLine[]; text: string; truncated: boolean; roots: ShadowRoot[]; find: (node: Node, offset: number) => { line: number; ch: number } | undefined }
-export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; space: boolean; hard: boolean }
+export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; wrap?: string }
+// A run of lines the cursor moves through on its own, such as a sidebar.
+export type Section = { from: number; to: number; fixed: boolean }
+export type PageModel = { root: Element; lines: PageLine[]; sections: Section[]; text: string; truncated: boolean; roots: ShadowRoot[]; find: (node: Node, offset: number) => { line: number; ch: number } | undefined }
+// `layer` scrolls or sticks apart from the text around it. `across` is the width its scrollable ancestors show.
+export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; across?: Box; rtl?: boolean }
 
 let nodeLimit = 12000
 let skipped = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SELECT', 'IFRAME', 'OBJECT', 'VIDEO', 'AUDIO', 'CANVAS', 'IMG', 'METER', 'PROGRESS'])
@@ -21,7 +25,6 @@ export let closestAcross = (element: Element | undefined, selector: string) => {
     if (found) return found
   }
 }
-let tableRow = (element: Element) => closestAcross(element, 'tr,[role="row"]')
 
 // Fields the user can type into. Passwords and codes keep the page's own input.
 export let typingField = (element: Element): HTMLElement | undefined => {
@@ -37,6 +40,9 @@ let fieldText = (field: HTMLElement) => {
 export let parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement ?? (element.getRootNode() as ShadowRoot).host ?? null
 
 let everywhere: Box = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity }
+let nowhere: Box = { left: 0, right: 0, top: 0, bottom: 0 }
+// Clips that hide an element while screen readers still find it.
+let concealed = (style: CSSStyleDeclaration) => /^(circle|ellipse)\(0|^inset\((50|100)%/.test(style.clipPath) || /^(absolute|fixed)$/.test(style.position) && /^rect\((\S+), \1, \1, \1\)$/.test(style.clip)
 export let overlap = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) })
 // The area ancestors leave visible. Scrollable ancestors only count when asked: their text can be reached.
 export let createClips = (scrollable: boolean) => {
@@ -46,7 +52,7 @@ export let createClips = (scrollable: boolean) => {
     let result = known.get(element)
     if (!result) {
       let style = getComputedStyle(element)
-      result = style.position === 'fixed' ? everywhere : clip(parentOf(element))
+      result = concealed(style) ? nowhere : style.position === 'fixed' ? everywhere : clip(parentOf(element))
       let cuts = (value: string) => value === 'hidden' || value === 'clip' || scrollable && value !== 'visible'
       let horizontal = cuts(style.overflowX), vertical = cuts(style.overflowY)
       if ((horizontal || vertical) && style.display !== 'inline' && style.display !== 'contents') {
@@ -60,22 +66,51 @@ export let createClips = (scrollable: boolean) => {
   return clip
 }
 
-// Joins fragments on one visual row, so table cells and inline markup read as a single line.
+type Row = { parts: Fragment[]; mixed: boolean; next?: Row; wrap?: string }
+let gapBetween = (a: Box, b: Box) => Math.max(a.left - b.right, b.left - a.right)
+// Joins text on one visual row into a single line, so every row has one number.
 export let joinLines = (fragments: Fragment[]): PageLine[] => {
-  let lines: PageLine[] = [], last: Fragment | undefined
-  for (let fragment of fragments) {
-    let line = lines.at(-1), gap = last ? fragment.box.left - last.box.right : 0, height = last ? last.box.bottom - last.box.top : 0
-    let joined = line && last && !fragment.hard && sameRow(last.box, fragment.box) && gap > -2 && (gap < height * 8 || !!tableRow(last.element) && tableRow(last.element) === tableRow(fragment.element))
-    if (!joined) {
-      if (line && last && !fragment.hard && last.block === fragment.block) line.wrap = fragment.space ? ' ' : ''
-      line = { runs: [], text: '', box: fragment.box, block: fragment.block }
+  let lines: PageLine[] = [], rows: Row[] = [], places = new Map<number, Row[]>(), last: { row: Row; part: Fragment } | undefined
+  let finish = () => {
+    // Order rows from top to bottom within each layer; a layer keeps its place in the page.
+    let layers = new Map<Element | undefined, Row[]>()
+    for (let row of rows) { let { layer } = row.parts[0], list = layers.get(layer); if (list) list.push(row); else layers.set(layer, [row]) }
+    for (let layer of layers.values()) layer.sort((a, b) => a.parts[0].box.top - b.parts[0].box.top)
+    let ordered = rows.map(row => layers.get(row.parts[0].layer)!.shift()!)
+    for (let [index, row] of ordered.entries()) {
+      let { block, rtl, fixed, section = 0 } = row.parts[0], line: PageLine = { runs: [], text: '', box: row.parts[0].box, block, section, fixed: !!fixed }, before: Fragment | undefined
+      if (row.mixed) row.parts.sort((a, b) => rtl ? b.box.right - a.box.right : a.box.left - b.box.left)
+      for (let part of row.parts) {
+        if (before && (part.space || gapBetween(before.box, part.box) > (before.box.bottom - before.box.top) / 8)) line.text += ' '
+        line.runs.push({ ch: line.text.length, text: part.text, element: part.element, node: part.node, offsets: part.offsets, field: part.field })
+        line.text += part.text; line.box = union(line.box, part.box); before = part
+      }
+      if (row.next && row.next === ordered[index + 1]) line.wrap = row.wrap
       lines.push(line)
-    } else if (fragment.space || gap > height / 4) line!.text += ' '
-    line!.runs.push({ ch: line!.text.length, text: fragment.text, element: fragment.element, node: fragment.node, offsets: fragment.offsets, field: fragment.field })
-    line!.text += fragment.text
-    line!.box = union(line!.box, fragment.box)
-    last = fragment
+    }
+    rows = []; places.clear(); last = undefined
   }
+  let keys = ({ box }: Fragment) => Array.from({ length: Math.min(60, Math.floor(box.bottom / 16) - Math.floor(box.top / 16) + 1) }, (_, index) => Math.floor(box.top / 16) + index)
+  let fits = (row: Row, fragment: Fragment) => {
+    if (row.parts[0].layer !== fragment.layer) return false
+    let near = row.parts.reduce((a, b) => gapBetween(b.box, fragment.box) < gapBetween(a.box, fragment.box) ? b : a)
+    return gapBetween(near.box, fragment.box) > -2 && sameRow(near.box, fragment.box)
+  }
+  for (let fragment of fragments) {
+    if (last && last.part.section !== fragment.section) finish()
+    let previous = last?.row, row = previous && fits(previous, fragment) ? previous : keys(fragment).flatMap(key => places.get(key) ?? []).find(row => fits(row, fragment))
+    if (row) {
+      if (row !== previous || fragment.box.left < last!.part.box.left) row.mixed = true
+      row.parts.push(fragment); row.next = undefined
+    } else {
+      row = { parts: [fragment], mixed: false }
+      if (previous && !fragment.hard && last!.part.block === fragment.block) { previous.next = row; previous.wrap = fragment.space ? ' ' : '' }
+      rows.push(row)
+    }
+    for (let key of keys(fragment)) { let list = places.get(key); if (!list) places.set(key, [row]); else if (!list.includes(row)) list.push(row) }
+    last = { row, part: fragment }
+  }
+  finish()
   return lines
 }
 
@@ -147,18 +182,34 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     items = items.slice(start, start + nodeLimit)
   }
 
-  type Style = { visible: boolean; mode: string; block: Element }
+  type Style = { visible: boolean; mode: string; block: Element; rtl: boolean; layer?: Element; fixed?: Element }
   let styles = new Map<Element, Style>()
   let blockOf = (element: Element): Element => {
     let current: Element | null = element
     while (current && current !== root && /^(inline|contents|ruby)/.test(getComputedStyle(current).display) && getComputedStyle(current).display !== 'inline-block') current = parentOf(current)
     return current ?? root
   }
+  let layers = new Map<Element, { layer?: Element; fixed?: Element }>()
+  let layerOf = (element: Element | null): { layer?: Element; fixed?: Element } => {
+    if (!element || element === root) return {}
+    let known = layers.get(element)
+    if (!known) {
+      let { position, overflowY } = getComputedStyle(element)
+      if (position === 'fixed') known = { layer: element, fixed: element }
+      else {
+        known = layerOf(parentOf(element))
+        if (position === 'sticky' || /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight + 1) known = { ...known, layer: element }
+      }
+      layers.set(element, known)
+    }
+    return known
+  }
   let styleOf = (element: Element) => {
     let known = styles.get(element)
     if (!known) {
-      known = { visible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }), mode: getComputedStyle(element).getPropertyValue('white-space-collapse') || 'collapse', block: element }
-      if (known.visible) known.block = blockOf(element)
+      let style = getComputedStyle(element)
+      known = { visible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }), mode: style.getPropertyValue('white-space-collapse') || 'collapse', block: element, rtl: style.direction === 'rtl' }
+      if (known.visible) Object.assign(known, { block: blockOf(element) }, layerOf(element))
       styles.set(element, known)
     }
     return known
@@ -169,12 +220,13 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     range.setStart(node, from); range.setEnd(node, to)
     return [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
   }
-  let clip = createClips(false)
+  let clip = createClips(false), panes = createClips(true)
   let push = (fragment: Omit<Fragment, 'space' | 'hard'>) => {
     // Collapsed text is laid out but can never be seen, so the cursor must skip it.
     let box = overlap(fragment.box, clip(fragment.element))
     if (box.right - box.left < 2 || box.bottom - box.top < (fragment.box.bottom - fragment.box.top) / 2) return
-    fragments.push({ ...fragment, box, space, hard }); space = false; hard = false
+    let { layer, fixed, rtl } = styleOf(fragment.element)
+    fragments.push({ ...fragment, box, space, hard, layer, fixed, rtl, across: panes(fragment.element) }); space = false; hard = false
   }
   for (let item of items) {
     if (item.broken) { hard = true; space = false }
@@ -221,8 +273,14 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (trailing) space = true
   }
 
-  let lines = joinLines(fragments), places = new Map<Node, { line: number; run: Run }[]>()
+  for (let [index, section] of findSections(fragments, root).entries()) fragments[index].section = section
+  fragments.sort((a, b) => a.section! - b.section!)
+  let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>()
   for (let [index, line] of lines.entries()) {
+    let section = sections.at(-1)
+    if (section && lines[section.from].section === line.section) section.to = index
+    else sections.push({ from: index, to: index, fixed: line.fixed })
+    line.section = sections.length - 1
     // Boxes use document coordinates so page scrolling does not invalidate them.
     line.box = { left: line.box.left + scrollX, right: line.box.right + scrollX, top: line.box.top + scrollY, bottom: line.box.bottom + scrollY }
     for (let run of line.runs) {
@@ -231,7 +289,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     }
   }
   return {
-    lines, truncated, roots, text: lines.map(line => line.text).join('\n'),
+    root, lines, sections, truncated, roots, text: lines.map(line => line.text).join('\n'),
     find: (node, offset) => {
       let list = places.get(node)
       if (!list) return

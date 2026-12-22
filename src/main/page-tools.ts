@@ -233,6 +233,7 @@ ${options.mediaControl ? mediaControlSource : ''}
     readyForScripts: () => Promise.all([...targets.values()].map(target => target.ready)),
     list: (): BrowserToolsState['scripts'] => scripts.map(({ id, name, enabled, error }) => ({ id, name, enabled, error })),
     editing: (tabId: string) => targets.get(tabId)?.focus.editing(),
+    sections: (tabId: string) => targets.get(tabId)?.focus.sections() ?? [],
     frameContexts: (tabId: string, expression: string) => targets.get(tabId)?.frames?.contexts(expression) ?? Promise.resolve([]),
     error: (tabId: string) => targets.get(tabId)?.error,
     attach: (tabId: string, profileId: string, contents: WebContents, bootstrap = true) => {
