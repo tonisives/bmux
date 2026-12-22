@@ -162,7 +162,14 @@ test('viewport lock keeps split pages fixed across resizing, client handoff and 
           await scrolling.evaluate(element => {
             element.setAttribute('data-scroll-complete', 'false')
             let target = element === document.documentElement ? document : element
-            target.addEventListener('scrollend', () => element.setAttribute('data-scroll-complete', 'true'), { once: true })
+            // The preceding vertical reset can still deliver its own scrollend.
+            let start = element.scrollLeft
+            let finish = () => {
+              if (element.scrollLeft === start) return
+              target.removeEventListener('scrollend', finish)
+              element.setAttribute('data-scroll-complete', 'true')
+            }
+            target.addEventListener('scrollend', finish)
           })
           let target = await application.evaluate((_electron, point) => (globalThis as any).remoteLayoutScroll(point), { x: rect.x + 100, y: outside ? rect.y + rect.height - 20 : rect.y + 100 })
           await fs.writeFile(info.outputPath(`native-wheel-${outside ? 'outside' : 'page'}.json`), JSON.stringify({ target, rect }))

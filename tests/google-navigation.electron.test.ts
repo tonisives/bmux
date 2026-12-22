@@ -1,13 +1,11 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
-import { closeTestApplication } from './electron-fixture'
 import { sendNativeKeys } from './native-focus'
 
-let application: ElectronApplication, page: Page, chrome: Page, directory: string, server: http.Server
+let application: ElectronApplication, page: Page, chrome: Page
 let fixture = `<!doctype html><style>
 body { margin: 40px; font: 18px sans-serif; } main { padding-top: 160px; } article { height: 360px; }
 a h3 { display: block; margin-top: 70px; } a .site { display: block; transform: translateY(-130px); }
@@ -17,13 +15,12 @@ ${Array.from({ length: 5 }, (_, i) => `<article><a id="result-${i}" href="#opene
 <a id="contents" href="#contents-opened"><span>Contents link</span></a>
 </div></main>`
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-google-navigation-'))
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
   await fs.writeFile(path.join(directory, 'config.yaml'), 'browser:\n  adblock: false\n  autoUpdateFilters: false\nkeyboard: {}\nplugins:\n  bmux.google-search: { enabled: true, hooks: false }\n')
-  server = http.createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(fixture) })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  let url = `http://127.0.0.1:${(server.address() as { port: number }).port}/search`
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  let origin = await desktop.serve((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(fixture) })
+  let url = `${origin}/search`
+  application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   await chrome.getByRole('button', { name: 'Address', exact: true }).click()
@@ -33,11 +30,6 @@ test.beforeAll(async () => {
   page = application.context().pages().find(page => page.url() === url)!
   await expect(page.locator('#result-0')).toBeVisible()
   await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(url)
-})
-
-test.afterAll(async () => {
-  try { await closeTestApplication(application) }
-  finally { server?.close(); if (directory) await fs.rm(directory, { recursive: true, force: true }) }
 })
 
 let isolated = async (expression: string, worldName = 'bmux:click-mode') => application.evaluate(async ({ webContents }, { expression, worldName, url }) => {
@@ -99,7 +91,7 @@ test('Google navigation plugin selects and scrolls results with native arrow key
   await keys('Escape')
 })
 
-test('Google navigation automatic hooks can be enabled in Extensions and select results after loading a search', async () => {
+test('Google navigation automatic hooks can be enabled in Extensions and select results after loading a search', async ({ desktop }) => {
   await application.context().route('https://www.google.com/search**', route => route.fulfill({ contentType: 'text/html', body: fixture }))
   await chrome.getByRole('button', { name: 'Command prompt' }).click()
   let command = chrome.getByRole('combobox', { name: 'Command', exact: true })
@@ -112,7 +104,7 @@ test('Google navigation automatic hooks can be enabled in Extensions and select 
   await hooks.click()
   await expect(hooks).toBeChecked()
   await expect.poll(async () => {
-    let config = await fs.readFile(path.join(directory, 'config.yaml'), 'utf8')
+    let config = await fs.readFile(path.join(desktop.directory, 'config.yaml'), 'utf8')
     return (await import('yaml')).parse(config).plugins['bmux.google-search']
   }).toEqual({ enabled: true, hooks: true })
   await settings.getByRole('button', { name: 'Back to plugins' }).click()

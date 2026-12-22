@@ -1,5 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -59,14 +59,15 @@ test.beforeAll(async () => {
     } else await openssl('x509', '-req', '-in', `${kind}.csr`, ...(kind === 'self-signed' ? ['-signkey', `${kind}.key`] : ['-CA', 'root.pem', '-CAkey', 'root.key', '-CAcreateserial']), '-out', `${kind}.pem`, '-days', kind === 'expired' ? '-1' : '1', '-extfile', `${kind}.ext`)
     urls[kind] = await listen(https.createServer({ key: await fs.readFile(path.join(directory, `${kind}.key`)), cert: await fs.readFile(path.join(directory, `${kind}.pem`)) }, respond), true)
   }
-  await fs.writeFile(path.join(directory, 'state.json'), JSON.stringify(model))
-  await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
-  application = await electron.launch({ args: [process.cwd(), '--host-resolver-rules=MAP *.bmux.test 127.0.0.1'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+})
+test.beforeEach(async ({ desktop }) => {
+  await fs.writeFile(path.join(desktop.directory, 'state.json'), JSON.stringify(model))
+  await fs.writeFile(path.join(desktop.directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
+  application = await desktop.launch({ args: [process.cwd(), '--host-resolver-rules=MAP *.bmux.test 127.0.0.1'] })
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
 })
 test.afterAll(async () => {
-  await closeTestApplication(application)
   for (let server of servers) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
   // GitHub Actions discards its desktop after this job; local Tart keeps its keychain.
   if (rootFingerprint && !process.env.CI) await execute('sudo', ['-n', 'security', 'delete-certificate', '-t', '-Z', rootFingerprint, '/Library/Keychains/System.keychain'], { timeout: 10000 })

@@ -1,17 +1,16 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import { observeNativeFocus, recordNativeFocus, sendNativeKeys } from './native-focus'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
 import http from 'node:http'
 import { parse, stringify } from 'yaml'
 import { Server as ProxyServer } from 'proxy-chain'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
-let directory: string, application: ElectronApplication, chrome: Page, page: Page, url: string, server: http.Server, proxy: ProxyServer, proxyRequests = 0
+let directory: string, application: ElectronApplication, chrome: Page, page: Page, url: string, proxy: ProxyServer, proxyRequests = 0
 let identityRequests = new Map<string, http.IncomingHttpHeaders>()
 let holdProxyTest = false, pendingProxyTest: (() => void) | undefined
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
@@ -63,12 +62,16 @@ let closeShortcut = async (key: string) => {
   }, key)
 }
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-command-search-'))
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
+  proxyRequests = 0
+  identityRequests.clear()
+  holdProxyTest = false
+  pendingProxyTest = undefined
   await fs.mkdir(path.join(directory, 'plugins/fixture'), { recursive: true })
   await fs.writeFile(path.join(directory, 'plugins/fixture/plugin.yaml'), stringify({ schema_version: 1, id: 'fixture', name: 'Fixture plugin', version: '1', actions: [{ id: 'greet', title: 'Fixture greeting', command: ['node', '-e', 'process.exit(0)'], capabilities: [] }] }))
   await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ keyboard: { prefix: 'Ctrl+X', shortcuts: { 'Cmd+Alt+D': 'browser-tools', 'Cmd+Alt+P': 'plugin:fixture/greet' }, prefixBindings: { q: 'close-pane', Q: 'close-window' } }, browser: { autoUpdateFilters: false }, plugins: { fixture: { enabled: true }, 'bmux.nordvpn': { enabled: true } } }))
-  server = http.createServer((request, response) => {
+  let origin = await desktop.serve((request, response) => {
     if (request.url?.includes('/safe-area-trusted')) {
       response.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "require-trusted-types-for 'script'; trusted-types 'none'" })
       response.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#888"><title>Trusted mobile app fixture</title><style>
@@ -105,11 +108,11 @@ test.beforeAll(async () => {
     }
     response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<!doctype html><title>Command search fixture</title><style>body{background:#e8eef8;color:#173353;font:24px sans-serif;padding:32px}</style><h1>Command search fixture</h1><p>A visible native page behind the command finder.</p>')
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); url = `http://127.0.0.1:${(server.address() as any).port}/fixture`
+  url = `${origin}/fixture`
   proxy = new ProxyServer({ host: '127.0.0.1', port: 0, prepareRequestFunction: request => { proxyRequests++; return { requestAuthentication: request.username !== 'fixture-user' || request.password !== 'fixture-password' } } })
   proxy.on('requestFailed', () => undefined); await proxy.listen()
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
-  application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0', BMUX_PROXY_TEST_URL: `http://127.0.0.1:${(server.address() as any).port}/ip` } })
+  application = await desktop.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { BMUX_AGENT_ID: 'test-agent', BMUX_PROXY_TEST_URL: `${origin}/ip` } })
   await observeNativeFocus(application)
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
@@ -132,7 +135,7 @@ test.afterEach(async ({}, info) => {
   await application.context().tracing.stop({ path: trace })
   if (trace) await info.attach('trace', { path: trace, contentType: 'application/zip' })
 })
-test.afterAll(async () => { await closeTestApplication(application); await proxy?.close(true); if (server) await new Promise<void>(resolve => server.close(() => resolve())); if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+test.afterEach(async () => { await proxy?.close(true) })
 
 test('command finder accepts fuzzy selection and restores the native page', async () => {
   await expect.poll(nativeVisible).toBe(true)
@@ -1902,7 +1905,6 @@ test('pane layout shortcuts arrange grids, columns and rows and expand one axis'
   }
 })
 
-
 test('switchc focuses the targeted split within a window and across windows', async () => {
   let current = await state(), client = current.model.clients.find((item: { id: string }) => item.id === current.clientId)
   let firstUrl = `${url}/switchc-first`, secondUrl = `${url}/switchc-second`
@@ -2056,7 +2058,6 @@ test('shortcut follow-ups switch sessions and let other keys reach the page', as
     for (let session of sessions) await rpc('kill-session', { session, confirm: true })
   }
 })
-
 
 test('fingerprint profiles restore device and viewport and import across profiles', async () => {
   let initial = await state(), initialClient = initial.model.clients.find((item: any) => item.id === initial.clientId)!

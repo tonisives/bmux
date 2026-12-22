@@ -1,13 +1,11 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
 import { stringify } from 'yaml'
 
-let directory: string, application: ElectronApplication, chrome: Page, page: Page, url: string, server: http.Server, tabId: string
+let directory: string, application: ElectronApplication, chrome: Page, page: Page, url: string, tabId: string
 let adRequests = 0
 let rpc = (method: string, args: Record<string, unknown> = {}) => test.step(`Browser tools command: ${method}`, () => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args }), { timeout: 15000 })
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
@@ -18,15 +16,14 @@ let command = async (line: string) => {
   let prompt = chrome.getByRole('combobox', { name: 'Command', exact: true })
   await prompt.fill(line); await prompt.press('Enter'); await activate()
 }
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-browser-tools-'))
-  server = http.createServer((request, response) => {
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
+  adRequests = 0
+  url = await desktop.serve((request, response) => {
     if (request.url?.startsWith('/bmux-ad.js')) { adRequests++; response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end('window.adLoaded = true'); return }
     response.writeHead(200, { 'Content-Type': 'text/html', ...(request.url?.startsWith('/strict') ? { 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'nonce-fixture'; style-src 'nonce-fixture'" } : {}) })
     response.end(`<!doctype html><html><head><title>Browser tools fixture</title><script nonce="fixture">window.startObserved = window.earlyFlag || 'missing'</script><style nonce="fixture">body{background:white;color:black;font:20px sans-serif;padding:24px}input{display:block;margin:8px}.bmux-ad{height:50px;background:red}</style></head><body><h1>Browser tools fixture</h1><div class="bmux-ad">Advertisement</div><p class="custom">Custom style</p><form><label>Name<input id="name" autocomplete="name"></label><label>Email<input id="email" type="email"></label><input type="password" id="password"><input id="cc-number" autocomplete="cc-number"><input id="hidden" type="hidden"><button type="button">Continue</button></form><script src="/bmux-ad.js?private-query=fixture"></script></body></html>`)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   await fs.writeFile(path.join(directory, 'early.js'), "globalThis.earlyFlag = 'before-inline'")
   await fs.writeFile(path.join(directory, 'style.css'), '.custom { color: rgb(120, 20, 30) !important }')
   await fs.writeFile(path.join(directory, 'config.yaml'), '# Preserve this comment\n' + stringify({ keyboard: {}, browser: { autoUpdateFilters: false, rules: ['/bmux-ad.js$script', '127.0.0.1##.bmux-ad'], userscripts: [
@@ -34,7 +31,7 @@ test.beforeAll(async () => {
     { id: 'style', file: './style.css', enabled: true, matches: [`${url}/*`] },
   ] } }))
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
-  application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()] })
   if (process.env.BMUX_TEST_TRACE === '1') await application.evaluate(({ app, webContents }) => {
     let pending = new Map<number, { id: number; method: string; started: number }>(), sequence = 0
     let observe = (contents: Electron.WebContents) => {
@@ -62,11 +59,6 @@ test.beforeAll(async () => {
   page = application.context().pages().find(page => page.url() === `${url}/fixture`)!
   tabId = (await state()).model.sessions[0].windows[0].panes[0].id
   await expect(page.locator('h1')).toBeVisible()
-})
-test.afterAll(async () => {
-  await closeTestApplication(application)
-  if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 test.afterEach(async ({}, info) => {
   if (info.status === info.expectedStatus) return
@@ -440,13 +432,10 @@ test('bundled form actions save encrypted data and reject profile, document, and
   await expect(picker).toBeVisible(); await activate(); await picker.press('Enter')
   await expect(page.locator('#name')).toHaveValue('Disposable Name')
   await expect(page.locator('#email')).toHaveValue('fixture@example.test')
-  let current = await state(), bot = current.model.sessions[0].windows[0].panes.find((pane: any) => pane.profileId === 'profile_bot')
-  if (!bot) {
-    let pane = current.model.sessions[0].windows[0].panes[0]
-    bot = await rpc('split-window', { pane: pane.id, profile: 'bot', url: `${url}/bot` })
-    await rpc('wait', { tab: bot.id, selector: 'h1' })
-    await rpc('select-pane', { client: current.clientId, pane: pane.id })
-  }
+  let current = await state(), pane = current.model.sessions[0].windows[0].panes[0]
+  let bot = await rpc('split-window', { pane: pane.id, profile: 'bot', url: `${url}/bot` })
+  await rpc('wait', { tab: bot.id, selector: 'h1' })
+  await rpc('select-pane', { client: current.clientId, pane: pane.id })
   expect(await rpc('forms.list', { tab: bot.id })).toEqual([])
   await expect(rpc('forms.fill', { tab: bot.id, id: form.id })).rejects.toThrow('not found')
   await page.locator('#name').evaluate(node => node.setAttribute('type', 'password'))

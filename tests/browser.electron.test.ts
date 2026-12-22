@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test, type Desktop } from './desktop-fixture'
 import { closeTestApplication } from './electron-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import http from 'node:http'
@@ -19,7 +20,6 @@ let root = process.cwd()
 let application: ElectronApplication
 let directory: string
 let url: string
-let server: http.Server
 let heldResponses = new Set<http.ServerResponse>()
 let heldRequests = 0
 let slowFixture = 0
@@ -85,9 +85,9 @@ let waitForServer = async () => {
   })
   await expect.poll(() => serverPid().catch(() => null), { timeout: 20000 }).toBe(application.process().pid)
 }
-let launch = async () => {
+let launch = async (desktop: Desktop) => {
   let packaged = process.env.BMUX_TEST_PACKAGED === '1'
-  application = await electron.launch({ ...(packaged ? { executablePath: path.join(root, 'build/bmux.app/Contents/MacOS/bmux') } : {}), args: [...(packaged ? [] : [root]), '--background'], env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '1' } })
+  application = await desktop.launch({ ...(packaged ? { executablePath: path.join(root, 'build/bmux.app/Contents/MacOS/bmux') } : {}), args: [...(packaged ? [] : [root]), '--background'], env: { BMUX_AGENT_ID: 'test-agent', BMUX_BACKGROUND: '1' } })
   application.process().stderr?.on('data', chunk => console.log('ELECTRON', String(chunk).slice(0, 1500)))
   await waitForServer()
   // Let startup finish before entering the main process through the inspector.
@@ -96,16 +96,21 @@ let launch = async () => {
 let frontmost = async () => (await exec('/usr/bin/osascript', ['-e', 'tell application "System Events" to get unix id of first application process whose frontmost is true'])).stdout.trim()
 let fixture = `<!doctype html><html><head><title>bmux fixture</title><style>body{margin:0;font:20px sans-serif;background:#e8eef8}header{padding:30px;background:#173353;color:white}section{height:2500px;padding:30px}footer{height:200px;background:#bd4135;color:white;padding:30px}</style></head><body><header>Fixture top</header><section><input id="text" placeholder="Type here"><button id="inc" onclick="window.count++;document.querySelector('#count').textContent=window.count">Increment</button><span id="count">0</span><a id="popup" href="/popup" target="_blank" rel="noopener">Popup</a><a id="background-link" href="/popup">Background link</a><a href="/download">Download</a></section><footer id="bottom">BOTTOM OF FULL PAGE</footer><script>window.count=0;window.identity=Math.random();window.ticks=0;setInterval(()=>window.ticks++,100);</script></body></html>`
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-electron-'))
-  server = http.createServer((request, response) => {
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
+  heldRequests = slowFixture = 0
+  heldResponses.clear()
+  pendingPages.clear()
+  deferredLinkRequests.clear()
+  await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
+  url = await desktop.serve((request, response) => {
     if (request.url?.startsWith('/deferred-link?')) {
       let previous = deferredLinkRequests.get(request.url)
       deferredLinkRequests.set(request.url, { count: (previous?.count ?? 0) + 1, referrer: request.headers.referer })
     }
     if (request.url === '/pending-tab') { pendingPages.add(response); response.on('close', () => pendingPages.delete(response)); return }
     if (request.url === '/redirect-abort') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<!doctype html><script>location.replace("/slow-redirected")</script>'); return }
-    if (request.url === '/history-redirect') { response.writeHead(302, { Location: `http://localhost:${(server.address() as { port: number }).port}/history-redirect-step` }); response.end(); return }
+    if (request.url === '/history-redirect') { response.writeHead(302, { Location: `http://localhost:${new URL(url).port}/history-redirect-step` }); response.end(); return }
     if (request.url === '/history-redirect-step') { response.writeHead(302, { Location: '/history-redirect-final' }); response.end(); return }
     if (request.url === '/navigation-failure') { response.destroy(); return }
     if (request.url === '/tab-icon.svg') { response.writeHead(200, { 'Content-Type': 'image/svg+xml' }); response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#588e73"/></svg>'); return }
@@ -116,20 +121,13 @@ test.beforeAll(async () => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     response.end(request.url === '/paint-second' ? fixture.replace('#e8eef8', '#cdf0dc') : fixture)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  await launch()
+  await launch(desktop)
 })
 test.afterEach(async ({}, info) => {
-  await recordNativeFocus(application, info)
-  if (info.status !== info.expectedStatus) console.log('FOCUS_DIAGNOSTICS', { frontmostPid: await frontmost(), expectedPid: application.process().pid })
-})
-test.afterAll(async () => {
   for (let response of heldResponses) response.end()
   for (let response of pendingPages) response.end()
-  await closeTestApplication(application)
-  if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  await recordNativeFocus(application, info)
+  if (info.status !== info.expectedStatus) console.log('FOCUS_DIAGNOSTICS', { frontmostPid: await frontmost(), expectedPid: application.process().pid })
 })
 
 test('memory diagnostics map background pages without changing selection or page state', async () => {
@@ -227,7 +225,7 @@ test('closing a shared window preserves full native page rendering after reload'
   await cli('extension.remove', { profile: first.panes[0].profileId, id: extension.id })
 })
 
-test('profiles, clients, handoff, hidden automation, and restart', async () => {
+test('profiles, clients, handoff, hidden automation, and restart', async ({ desktop }) => {
   expect(await application.evaluate(({ app }) => app.commandLine.getSwitchValue('force-webrtc-ip-handling-policy'))).toBe('disable_non_proxied_udp')
   let initial = await cli('state')
   expect(initial.model.clients).toHaveLength(0)
@@ -369,7 +367,7 @@ test('profiles, clients, handoff, hidden automation, and restart', async () => {
   expect(await cli('eval', { tab: botTab.id, expression: 'localStorage.getItem("profile")' })).toBe('bot')
 
   await closeTestApplication(application)
-  await launch()
+  await launch(desktop)
   expect((await cli('list-sessions'))[0].windows).toHaveLength(3)
   await cli('wait', { tab: mainTab.id, selector: '#text' })
   await cli('wait', { tab: botTab.id, selector: '#text' })
@@ -676,12 +674,12 @@ test('middle and Command clicks defer background links until activation', async 
   }
 })
 
-test('initial blank history is removed after navigation and restart', async () => {
+test('initial blank history is removed after navigation and restart', async ({ desktop }) => {
   let session = await cli('new-session', { name: 'initial-blank-history' })
   let pane = session.windows[0].panes[0]
   await cli('navigate', { pane: pane.id, url: `${url}/initial-page` })
   for (let restarted of [false, true]) {
-    if (restarted) { await closeTestApplication(application); await launch() }
+    if (restarted) { await closeTestApplication(application); await launch(desktop) }
     await cli('eval', { pane: pane.id, expression: 'document.readyState' })
     await expect.poll(async () => (await cli('state')).navigation[pane.id]?.entries.map((entry: { url: string }) => entry.url)).toEqual([`${url}/initial-page`])
     await cli('back', { pane: pane.id })
@@ -1320,7 +1318,7 @@ test('mouse history buttons target their pane and pane shortcuts keep native key
   }
 })
 
-test('permissions, downloads, pane cleanup, crash recovery, and native-client restore', async () => {
+test('permissions, downloads, pane cleanup, crash recovery, and native-client restore', async ({ desktop }) => {
   let session = (await cli('list-sessions'))[0]
   let window = session.windows[0]
   let profile = await cli('profile.create', { name: 'recovery', background: true })
@@ -1357,7 +1355,7 @@ test('permissions, downloads, pane cleanup, crash recovery, and native-client re
   let client = await cli('attach-session', { session: session.id })
   await cli('select-window', { client: client.id, window: sourceWindow.id })
   await closeTestApplication(application)
-  application = await electron.launch({ args: [root], env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ env: { BMUX_AGENT_ID: 'test-agent' } })
   await application.evaluate(async ({ app }) => { await app.whenReady() })
   await waitForServer()
   await expect.poll(async () => (await cli('list-clients')).length).toBe(1)
@@ -1371,7 +1369,7 @@ test('permissions, downloads, pane cleanup, crash recovery, and native-client re
   await fs.writeFile(path.join(root, 'artifacts/resource-sample.json'), JSON.stringify({ livePanes: metrics.panes, clients: metrics.visibleClients, workingSetMB: Math.round(totalWorkingSetKB / 1024), processes: metrics.processes }, null, 2))
 })
 
-test('removes a pane after an interrupted navigation and reports the recovery on restart', async () => {
+test('removes a pane after an interrupted navigation and reports the recovery on restart', async ({ desktop }) => {
   let session = await cli('new-session', { name: 'navigation crash recovery' })
   let retained = session.windows[0].panes[0]
   let crashed = await cli('split-window', { pane: retained.id, url: `${url}/crash-candidate` })
@@ -1381,7 +1379,7 @@ test('removes a pane after an interrupted navigation and reports the recovery on
   await closeTestApplication(application)
   await fs.writeFile(path.join(directory, 'navigation-crash.json'), JSON.stringify({ version: 2, paneId: crashed.id, tabId: crashed.id, url: 'https://chromewebstore.google.com/detail/example' }))
   await fs.writeFile(path.join(directory, 'browser-run.json'), JSON.stringify({ version: 1, recovery: false }))
-  application = await electron.launch({ args: [root], env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ env: { BMUX_AGENT_ID: 'test-agent' } })
   await application.evaluate(async ({ app }) => { await app.whenReady() })
   await waitForServer()
   await expect.poll(async () => (await cli('state')).startupNotice).toBe('Removed a pane after chromewebstore.google.com crashed bmux during navigation.')
@@ -1395,57 +1393,43 @@ test('removes a pane after an interrupted navigation and reports the recovery on
   await notice.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(notice).toHaveCount(0)
   await cli('detach-client', { client: client.id })
-  await closeTestApplication(application)
-  await launch()
 })
 
-test('restores concurrently normally and one at a time after an application crash', async () => {
-  let sharedDirectory = directory
-  let originalConfig = await fs.readFile(path.join(sharedDirectory, 'config.yaml'), 'utf8')
-  for (let response of heldResponses) response.end()
+test('restores concurrently normally and one at a time after an application crash', async ({ desktop }) => {
+  let originalConfig = await fs.readFile(path.join(directory, 'config.yaml'), 'utf8')
   await closeTestApplication(application)
-  // Earlier tests leave slow pages in the shared profile. Restore only this fixture.
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-serialized-restore-'))
   let eagerConfig = parseDocument(originalConfig)
   eagerConfig.setIn(['memory', 'lazyRestore'], false)
   await fs.writeFile(path.join(directory, 'config.yaml'), eagerConfig.toString())
-  try {
-    await launch()
-    let session = await cli('new-session', { name: 'serialized restore' })
-    let first = session.windows[0].panes[0]
-    let second = await cli('split-window', { pane: first.id })
-    await closeTestApplication(application)
-    let stateFile = path.join(directory, 'state.json')
-    let persisted = JSON.parse(await fs.readFile(stateFile, 'utf8'))
-    let saved = persisted.sessions.find((item: { id: string }) => item.id === session.id)
-    saved.windows[0].panes.find((pane: { id: string }) => pane.id === first.id).url = `${url}/slow-serialized-restore`
-    saved.windows[0].panes.find((pane: { id: string }) => pane.id === second.id).url = `${url}/serialized-restore-second`
-    await fs.writeFile(stateFile, JSON.stringify(persisted, null, 2))
-    let before = heldRequests
-    await launch()
-    await expect.poll(() => heldRequests).toBeGreaterThan(before)
-    await expect.poll(async () => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(true)
-    for (let response of heldResponses) response.end()
-    await closeTestApplication(application)
-    await fs.writeFile(path.join(directory, 'browser-run.json'), JSON.stringify({ version: 1, recovery: false }))
-    before = heldRequests
-    await launch()
-    await expect.poll(() => heldRequests).toBeGreaterThan(before)
-    await expect.poll(async () => JSON.parse(await fs.readFile(path.join(directory, 'navigation-crash.json'), 'utf8')).paneId).toBe(first.id)
-    expect(await application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(false)
-    for (let response of heldResponses) response.end()
-    await expect.poll(async () => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(true)
-    await expect.poll(() => fs.access(path.join(directory, 'navigation-crash.json')).then(() => false, () => true)).toBe(true)
-  } finally {
-    for (let response of heldResponses) response.end()
-    await closeTestApplication(application)
-    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    directory = sharedDirectory
-    await launch()
-  }
+  await launch(desktop)
+  let session = await cli('new-session', { name: 'serialized restore' })
+  let first = session.windows[0].panes[0]
+  let second = await cli('split-window', { pane: first.id })
+  await closeTestApplication(application)
+  let stateFile = path.join(directory, 'state.json')
+  let persisted = JSON.parse(await fs.readFile(stateFile, 'utf8'))
+  let saved = persisted.sessions.find((item: { id: string }) => item.id === session.id)
+  saved.windows[0].panes.find((pane: { id: string }) => pane.id === first.id).url = `${url}/slow-serialized-restore`
+  saved.windows[0].panes.find((pane: { id: string }) => pane.id === second.id).url = `${url}/serialized-restore-second`
+  await fs.writeFile(stateFile, JSON.stringify(persisted, null, 2))
+  let before = heldRequests
+  await launch(desktop)
+  await expect.poll(() => heldRequests).toBeGreaterThan(before)
+  await expect.poll(async () => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(true)
+  for (let response of heldResponses) response.end()
+  await closeTestApplication(application)
+  await fs.writeFile(path.join(directory, 'browser-run.json'), JSON.stringify({ version: 1, recovery: false }))
+  before = heldRequests
+  await launch(desktop)
+  await expect.poll(() => heldRequests).toBeGreaterThan(before)
+  await expect.poll(async () => JSON.parse(await fs.readFile(path.join(directory, 'navigation-crash.json'), 'utf8')).paneId).toBe(first.id)
+  expect(await application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(false)
+  for (let response of heldResponses) response.end()
+  await expect.poll(async () => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), `${url}/serialized-restore-second`)).toBe(true)
+  await expect.poll(() => fs.access(path.join(directory, 'navigation-crash.json')).then(() => false, () => true)).toBe(true)
 })
 
-test('imports Brave bookmark folders, opens them in the correct profile, and persists them', async () => {
+test('imports Brave bookmark folders, opens them in the correct profile, and persists them', async ({ desktop }) => {
   let source = path.join(directory, 'brave-fixture')
   await fs.mkdir(path.join(source, 'Default'), { recursive: true })
   await fs.writeFile(path.join(source, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Imported work' } } } }))
@@ -1532,7 +1516,7 @@ test('imports Brave bookmark folders, opens them in the correct profile, and per
   expect(await cli('eval', { pane: pane.id, expression: 'localStorage.getItem("profile")' })).toBeNull()
   await cli('detach-client', { client: client.id })
   await closeTestApplication(application)
-  await launch()
+  await launch(desktop)
   let profile = (await cli('profile.list')).find((profile: { id: string }) => profile.id === profileId)
   expect(profile.bookmarks[0].children[0].children).toHaveLength(3)
   expect(profile.bookmarks[0].children[0].children[0].title).toBe('Imported fixture')
@@ -1937,7 +1921,6 @@ test('stalled loads cannot block shortcuts, independent windows, or live keyboar
   await cli('detach-client', { client: client.id })
   for (let response of heldResponses) response.end()
 })
-
 
 test('CLI page navigation keys scroll an unselected pane without moving selection', async () => {
   let session = await cli('new-session', { name: 'agent-scroll' })
@@ -2449,7 +2432,6 @@ test('right clicking a background window tab opens actions for that window', asy
   }
 })
 
-
 test('pinned status windows use icons, stay on the left and toggle from menus and shortcuts', async ({}, info) => {
   let session = await cli('new-session', { name: 'pinned-windows' })
   let first = session.windows[0]
@@ -2538,12 +2520,12 @@ test('pinned status windows use icons, stay on the left and toggle from menus an
   }
 })
 
-test('accessibility preferences and custom window and pane shortcuts reload and survive restart', async () => {
+test('accessibility preferences and custom window and pane shortcuts reload and survive restart', async ({ desktop }) => {
   let config = path.join(directory, 'config.yaml')
   await fs.writeFile(config, 'accessibility: true\nkeyboard:\n  prefix: Ctrl+2\n  shortcuts:\n    "Cmd+[": previous-window\n    "Cmd+]": next-window\n    Cmd+ShiftRight: move-window-right\n    Cmd+ShiftLeft: move-window-left\n    "Cmd+H": pane-left\n    "Cmd+J": pane-down\n    "Cmd+K": pane-up\n    "Cmd+L": pane-right\n    "Cmd+\\\\": split-right\n    "Cmd+Shift+\\\\": split-down\n')
   await expect.poll(async () => (await cli('state')).keyboard.prefix).toBe('Ctrl+2')
   await expect.poll(async () => (await cli('diagnostics')).accessibilityFeatures).toContain('nativeAPIs')
-  await closeTestApplication(application); await launch()
+  await closeTestApplication(application); await launch(desktop)
   expect(await application.evaluate(({ app }) => app.isAccessibilitySupportEnabled())).toBe(true)
   let session = await cli('new-session', { name: 'custom-shortcuts' })
   let second = await cli('new-window', { session: session.id })
@@ -2615,7 +2597,6 @@ test('accessibility preferences and custom window and pane shortcuts reload and 
   await expect.poll(async () => (await cli('state')).accessibility).toBe(false)
   await cli('detach-client', { client: client.id })
 })
-
 
 test('permission notice leaves the native page interactive and reopens for new requests', async () => {
   let profile = await cli('profile.create', { name: 'permission-popup', background: true })
@@ -3726,7 +3707,7 @@ test('status tabs show loading and favicon, with optional close control', async 
   await cli('detach-client', { client: client.id })
 })
 
-test('restores cached favicons for inactive windows and sessions without loading their pages', async () => {
+test('restores cached favicons for inactive windows and sessions without loading their pages', async ({ desktop }) => {
   let session = await cli('new-session', { name: 'cached-favicons', profile: 'default' })
   let active = session.windows[0].panes[0]
   await cli('navigate', { pane: active.id, url: `${url}/cached-favicon/active` })
@@ -3745,7 +3726,7 @@ test('restores cached favicons for inactive windows and sessions without loading
   await closeTestApplication(application)
   let cached = JSON.parse(await fs.readFile(path.join(directory, 'favicons.json'), 'utf8'))
   expect(cached).toContainEqual([`${inactive.profileId}\n${url}`, icon])
-  await launch()
+  await launch(desktop)
 
   let restored = await cli('state')
   for (let id of paneIds) expect(restored.favicons[id]).toBe(icon)
@@ -3767,10 +3748,8 @@ test('restores cached favicons for inactive windows and sessions without loading
   await cli('detach-client', { client: client.id })
 })
 
-test('window activity ignores viewing while visits and real input stay separate', async () => {
-  let sharedDirectory = directory
+test('window activity ignores viewing while visits and real input stay separate', async ({ desktop }) => {
   await closeTestApplication(application)
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-window-visits-'))
   let oldVisit = Date.now() - 2 * 86400000, legacyVisit = oldVisit - 2 * 86400000, recentAction = Date.now() - 13 * 60000
   let model = initialModel(), session = model.sessions[0], window = session.windows[0]
   let secondPane = newPane(window.panes[0].profileId)
@@ -3784,86 +3763,79 @@ test('window activity ignores viewing while visits and real input stay separate'
   await fs.writeFile(path.join(directory, 'state.json'), JSON.stringify(model))
   await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\nmemory:\n  lazyRestore: false\n')
   let savedWindow = async (id = window.id) => (await cli('list-windows', { session: session.id })).find((item: { id: string }) => item.id === id)
-  try {
-    await launch()
-    expect((await cli('state')).configError).toBeNull()
-    await expect.poll(() => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), secondPane.url)).toBe(true)
-    await cli('wait', { tab: secondPane.id, selector: '#inc' })
-    await cli('wait', { tab: legacy.panes[0].id, selector: '#inc' })
-    expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
-    expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
-    let client = await cli('attach-session', { session: session.id })
-    let chrome = await rendererForClient(client.id)
-    await cli('activate-client', { client: client.id })
-    await cli('dom', { tab: secondPane.id })
-    await cli('eval', { tab: secondPane.id, expression: 'document.title' })
-    await cli('screenshot', { tab: legacy.panes[0].id, output: test.info().outputPath('inspection.png') })
-    expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
-    expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
-    let status = chrome.locator('[data-window-list]')
-    let statusAge = (id: string) => status.locator(`[data-window-id="${id}"] time`)
-    await expect(statusAge(window.id)).toHaveText('13m')
-    await expect(statusAge(legacy.id)).toHaveText('4d')
-    await expect(statusAge(window.id)).toHaveAttribute('data-age', 'recent')
-    await expect(statusAge(window.id)).toHaveCSS('color', 'rgb(167, 200, 141)')
-    for (let position of ['bottom', 'top']) {
-      await fs.writeFile(path.join(directory, 'config.yaml'), `statusBar: ${position}\nkeyboard: {}\nbrowser:\n  autoUpdateFilters: false\nmemory:\n  lazyRestore: false\n`)
-      await expect(chrome.locator('[data-status-bar]')).toHaveAttribute('data-status-bar', position)
-      await expect(statusAge(window.id)).toBeVisible()
-    }
-    await status.screenshot({ path: test.info().outputPath('compact-window-ages.png') })
-    let openSessions = async () => {
-      await chrome.getByRole('button', { name: 'Command prompt', exact: true }).click()
-      let command = chrome.getByRole('combobox', { name: 'Command', exact: true })
-      await command.fill('sessions'); await command.press('Enter')
-      return chrome.getByRole('group', { name: 'Choose session', exact: true })
-    }
-    let picker = await openSessions()
-    await expect(picker.locator(`[data-window-row="${window.id}"] time`)).toHaveCount(1)
-    await expect(picker.locator(`[data-window-row="${window.id}"] time`)).toHaveText('2d ago')
-    await expect(picker.locator(`[data-window-row="${legacy.id}"] time`)).toHaveText('4d ago')
-    await chrome.getByRole('dialog', { name: 'Sessions', exact: true }).screenshot({ path: test.info().outputPath('window-last-visits.png') })
-    await picker.locator(`[data-window-row="${legacy.id}"]`).click()
-    await expect(picker).toHaveCount(0)
-    await expect.poll(async () => (await savedWindow(legacy.id)).lastVisitedAt).toBeGreaterThan(oldVisit)
-    await expect(statusAge(legacy.id)).toHaveText('4d')
-    expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
-    let input = async (type: 'mouseMove' | 'mouseDown' | 'mouseWheel') => application.evaluate(({ webContents }, { target, type }) => {
-      let page = webContents.getAllWebContents().find(contents => contents.getURL() === target)!
-      if (type === 'mouseWheel') page.sendInputEvent({ type, x: 200, y: 200, deltaY: 40, deltaX: 0 })
-      else page.sendInputEvent({ type, x: 200, y: 200, movementX: type === 'mouseMove' ? 10 : 0, movementY: 0, button: 'left' })
-      if (type === 'mouseDown') page.sendInputEvent({ type: 'mouseUp', x: 200, y: 200, button: 'left' })
-    }, { target: legacy.panes[0].url, type })
-    for (let type of ['mouseMove', 'mouseDown', 'mouseWheel'] as const) {
-      let previous = (await savedWindow(legacy.id)).panes[0].lastActivityAt
-      await expect.poll(async () => { await input(type); return (await savedWindow(legacy.id)).panes[0].lastActivityAt }, { message: `${type} refreshes the activity timestamp` }).toBeGreaterThan(previous)
-      await expect(statusAge(legacy.id)).toHaveText('jn')
-    }
-    await cli('navigate', { tab: secondPane.id, url: `${url}/visits-background` })
-    await cli('wait', { tab: secondPane.id, selector: '#inc' })
-    await cli('click', { pane: secondPane.id, selector: '#inc', agentId: 'timestamp-agent' })
-    await expect.poll(async () => (await savedWindow()).panes[1].lastActivityAt).toBeGreaterThan(recentAction)
-    await expect(statusAge(window.id)).toHaveText('jn')
-    expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
-    let agentActionAt = (await savedWindow()).panes[1].lastActivityAt
-    await cli('dom', { tab: secondPane.id })
-    await cli('eval', { tab: secondPane.id, expression: 'document.title' })
-    expect((await savedWindow()).panes[1].lastActivityAt).toBe(agentActionAt)
-    await cli('select-window', { client: client.id, window: window.id })
-    await cli('focus-page', { client: client.id })
-    let page = application.context().pages().find(page => page.url() === window.panes[0].url)!
-    await page.getByRole('button', { name: 'Increment', exact: true }).click()
-    await expect.poll(async () => (await savedWindow()).lastVisitedAt).toBeGreaterThan(oldVisit)
-    let visited = (await savedWindow()).lastVisitedAt
-    await closeTestApplication(application); await launch()
-    await cli('wait', { tab: secondPane.id, selector: '#inc' })
-    expect((await savedWindow()).lastVisitedAt).toBe(visited)
-  } finally {
-    await closeTestApplication(application)
-    await fs.rm(directory, { recursive: true, force: true })
-    directory = sharedDirectory
-    await launch()
+  await launch(desktop)
+  expect((await cli('state')).configError).toBeNull()
+  await expect.poll(() => application.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), secondPane.url)).toBe(true)
+  await cli('wait', { tab: secondPane.id, selector: '#inc' })
+  await cli('wait', { tab: legacy.panes[0].id, selector: '#inc' })
+  expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
+  expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
+  let client = await cli('attach-session', { session: session.id })
+  let chrome = await rendererForClient(client.id)
+  await cli('activate-client', { client: client.id })
+  await cli('dom', { tab: secondPane.id })
+  await cli('eval', { tab: secondPane.id, expression: 'document.title' })
+  await cli('screenshot', { tab: legacy.panes[0].id, output: test.info().outputPath('inspection.png') })
+  expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
+  expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
+  let status = chrome.locator('[data-window-list]')
+  let statusAge = (id: string) => status.locator(`[data-window-id="${id}"] time`)
+  await expect(statusAge(window.id)).toHaveText('13m')
+  await expect(statusAge(legacy.id)).toHaveText('4d')
+  await expect(statusAge(window.id)).toHaveAttribute('data-age', 'recent')
+  await expect(statusAge(window.id)).toHaveCSS('color', 'rgb(167, 200, 141)')
+  for (let position of ['bottom', 'top']) {
+    await fs.writeFile(path.join(directory, 'config.yaml'), `statusBar: ${position}\nkeyboard: {}\nbrowser:\n  autoUpdateFilters: false\nmemory:\n  lazyRestore: false\n`)
+    await expect(chrome.locator('[data-status-bar]')).toHaveAttribute('data-status-bar', position)
+    await expect(statusAge(window.id)).toBeVisible()
   }
+  await status.screenshot({ path: test.info().outputPath('compact-window-ages.png') })
+  let openSessions = async () => {
+    await chrome.getByRole('button', { name: 'Command prompt', exact: true }).click()
+    let command = chrome.getByRole('combobox', { name: 'Command', exact: true })
+    await command.fill('sessions'); await command.press('Enter')
+    return chrome.getByRole('group', { name: 'Choose session', exact: true })
+  }
+  let picker = await openSessions()
+  await expect(picker.locator(`[data-window-row="${window.id}"] time`)).toHaveCount(1)
+  await expect(picker.locator(`[data-window-row="${window.id}"] time`)).toHaveText('2d ago')
+  await expect(picker.locator(`[data-window-row="${legacy.id}"] time`)).toHaveText('4d ago')
+  await chrome.getByRole('dialog', { name: 'Sessions', exact: true }).screenshot({ path: test.info().outputPath('window-last-visits.png') })
+  await picker.locator(`[data-window-row="${legacy.id}"]`).click()
+  await expect(picker).toHaveCount(0)
+  await expect.poll(async () => (await savedWindow(legacy.id)).lastVisitedAt).toBeGreaterThan(oldVisit)
+  await expect(statusAge(legacy.id)).toHaveText('4d')
+  expect((await savedWindow(legacy.id)).panes[0].lastActivityAt).toBe(legacyVisit)
+  let input = async (type: 'mouseMove' | 'mouseDown' | 'mouseWheel') => application.evaluate(({ webContents }, { target, type }) => {
+    let page = webContents.getAllWebContents().find(contents => contents.getURL() === target)!
+    if (type === 'mouseWheel') page.sendInputEvent({ type, x: 200, y: 200, deltaY: 40, deltaX: 0 })
+    else page.sendInputEvent({ type, x: 200, y: 200, movementX: type === 'mouseMove' ? 10 : 0, movementY: 0, button: 'left' })
+    if (type === 'mouseDown') page.sendInputEvent({ type: 'mouseUp', x: 200, y: 200, button: 'left' })
+  }, { target: legacy.panes[0].url, type })
+  for (let type of ['mouseMove', 'mouseDown', 'mouseWheel'] as const) {
+    let previous = (await savedWindow(legacy.id)).panes[0].lastActivityAt
+    await expect.poll(async () => { await input(type); return (await savedWindow(legacy.id)).panes[0].lastActivityAt }, { message: `${type} refreshes the activity timestamp` }).toBeGreaterThan(previous)
+    await expect(statusAge(legacy.id)).toHaveText('jn')
+  }
+  await cli('navigate', { tab: secondPane.id, url: `${url}/visits-background` })
+  await cli('wait', { tab: secondPane.id, selector: '#inc' })
+  await cli('click', { pane: secondPane.id, selector: '#inc', agentId: 'timestamp-agent' })
+  await expect.poll(async () => (await savedWindow()).panes[1].lastActivityAt).toBeGreaterThan(recentAction)
+  await expect(statusAge(window.id)).toHaveText('jn')
+  expect((await savedWindow()).lastVisitedAt).toBe(oldVisit)
+  let agentActionAt = (await savedWindow()).panes[1].lastActivityAt
+  await cli('dom', { tab: secondPane.id })
+  await cli('eval', { tab: secondPane.id, expression: 'document.title' })
+  expect((await savedWindow()).panes[1].lastActivityAt).toBe(agentActionAt)
+  await cli('select-window', { client: client.id, window: window.id })
+  await cli('focus-page', { client: client.id })
+  let page = application.context().pages().find(page => page.url() === window.panes[0].url)!
+  await page.getByRole('button', { name: 'Increment', exact: true }).click()
+  await expect.poll(async () => (await savedWindow()).lastVisitedAt).toBeGreaterThan(oldVisit)
+  let visited = (await savedWindow()).lastVisitedAt
+  await closeTestApplication(application); await launch(desktop)
+  await cli('wait', { tab: secondPane.id, selector: '#inc' })
+  expect((await savedWindow()).lastVisitedAt).toBe(visited)
 })
 
 test('session picker toggles sound for background sessions and windows in tree and recent views', async () => {
@@ -4129,7 +4101,7 @@ test('external relaunch without a document reuses the existing application windo
   expect(await cli('list-clients')).toEqual(before)
 })
 
-test('restored inactive pages wake when addressed by an agent', async () => {
+test('restored inactive pages wake when addressed by an agent', async ({ desktop }) => {
   let session = (await cli('list-sessions'))[0]
   let pane = session.windows[0].panes[0]
   let inactiveWindow = await cli('new-window', { session: session.id, url: `${url}/lazy-restore` })
@@ -4142,7 +4114,7 @@ test('restored inactive pages wake when addressed by an agent', async () => {
   await cli('wait', { pane: inactive.id, selector: '#text' })
   await cli('wait', { pane: bot.id, selector: '#text' })
   await closeTestApplication(application)
-  await launch()
+  await launch(desktop)
   let before = (await cli('memory')).current.panes
   expect(before.find((item: { paneId: string }) => item.paneId === inactive.id).webContentsId).toBeNull()
   expect(before.find((item: { paneId: string }) => item.paneId === protectedPane.id).webContentsId).not.toBeNull()
@@ -4160,7 +4132,6 @@ test('idle unloading keeps protected panes and wakes safe panes on demand', asyn
   document.setIn(['memory', 'idleUnloadMinutes'], 1)
   await fs.writeFile(configFile, document.toString())
   await cli('settings.reload')
-  // Earlier cases may have exhausted the shared profile's automation session.
   let profile = await cli('profile.create', { name: 'Idle unload fixture' })
   let session = await cli('new-session', { name: 'Idle unload fixture', profile: profile.id })
   let pane = session.windows[0].panes[0]

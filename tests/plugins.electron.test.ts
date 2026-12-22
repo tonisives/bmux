@@ -1,14 +1,12 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
 import { parse, stringify } from 'yaml'
 import { observeNativeFocus, recordNativeFocus } from './native-focus'
 
-let directory: string, application: ElectronApplication, chrome: Page, url: string, server: http.Server
+let directory: string, application: ElectronApplication, chrome: Page, url: string
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let openSettings = async (dialog: ReturnType<Page['getByRole']>) => { for (let section of await dialog.locator('details').all()) if (await section.getAttribute('open') === null) await section.locator('summary').click() }
 let startBrowsing = async (dialog: ReturnType<Page['getByRole']>, destination = 'New window') => {
@@ -82,8 +80,8 @@ if (action === 'pick') {
  }
 } else if (action === 'capture') { host('result',host('screenshot',{fullPage:false,encoding:'base64',format:'jpeg',quality:60,maxDimension:768})); }
 `
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-plugin-ui-'))
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
   let folder = path.join(directory, 'plugins/test'); await fs.mkdir(folder, { recursive: true })
   await fs.cp(path.resolve('examples/plugins/local.page-tools'), path.join(directory, 'plugins/local.page-tools'), { recursive: true })
   await fs.writeFile(path.join(folder, 'run.mjs'), script)
@@ -100,8 +98,7 @@ console.log(JSON.stringify(values));`)
   let action = (id: string) => ({ id, title: id, command: ['node', './run.mjs', id], capabilities: ['browser.read', 'browser.write', 'ui'], timeout_seconds: 40 })
   await fs.writeFile(path.join(folder, 'plugin.yaml'), stringify({ schema_version: 1, id: 'test', name: 'Fixture plugin', category: 'Social Media', description: 'Feed browsing and all platform tools.', version: '1', actions: ['pick', 'stale', 'slow', 'wait', 'hidden', 'title', 'capture', 'overlay', 'graph', 'startup'].map(action).concat([{ ...action('launch'), group: 'Browsing', title: 'Simulate feed browsing', description: 'Browse in a new muted window using the active profile. Choose a preset, then adjust settings before starting. This longer description must wrap within its column at every window size.', configuration_command: ['node', './settings.mjs'], configuration_save_command: ['node', './settings.mjs', 'save'], presets: [{ id: 'quick', title: 'Quick browsing', description: 'Five minutes with no interactions.', values: { seconds: '300', ads: false } }, { id: 'training', title: 'Caption training', values: { seconds: '60', ads: true } }], capabilities: ['browser.manage', 'browser.read', 'browser.write', 'ui'], launch_url: 'https://example.test/feed', parameters: [{name:'watch_range',title:'Brief watch time',kind:'text',range:{min:1,max:120,step:1,unit:'s'},default:'8-12',section:'Playback'}, {name:'persona',title:'Persona',kind:'text',multiline:true,section:'Persona'}, { name: 'seconds', title: 'Duration in seconds', kind: 'text', section: 'Session' }, { name: 'ads', title: 'Skip ads', kind: 'boolean', section: 'Interactions', advanced: true }, { name: 'review', title: 'Action approval', kind: 'choice', choices: ['auto', 'confirm'], section: 'Session' }, { name: 'preset', title: 'Browsing pace', kind: 'choice', choices: ['observed-fast', 'observed-balanced', 'remote'], section: 'Playback', advanced: true }, { name: 'ai_source', title: 'AI source', kind: 'choice', choices: ['included', 'personal'], section: 'AI and observation', advanced: true, description: 'BMUX subscription uses your included monthly allowance. A personal OpenAI API key is billed separately by OpenAI.' }, ...[{ name: 'ai', title: 'Visual AI decisions' }, { name: 'train', title: 'Caption training' }, { name: 'visual', title: 'Page overlay' }].map(field => ({ ...field, kind: 'boolean', section: 'AI and observation', advanced: true })), ...[{ name: 'interactive', title: 'Browse comments and profiles' }, { name: 'allow_like', title: 'Allow one like this session' }].map(field => ({ ...field, kind: 'boolean', section: 'Interactions', advanced: true })), { name: 'session', title: 'Session ID', kind: 'text', hidden: true }] } as any, { ...action('password'), group: 'Publishing', parameters: [{ name: 'password', title: 'Fixture password', kind: 'password', required: true }] } as any]), hooks: [{ ...action('ready'), event: 'page-ready', matches: ['http://127.0.0.1:*/*'] }, { ...action('changed'), event: 'url-change', matches: ['http://127.0.0.1:*/*'] }] }))
   await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ automation: { agents: { requireId: true, requireType: true, definitions: { tmux: { fields: { paneId: { label: 'Terminal pane', required: true } } } } } }, browser: { autoUpdateFilters: false }, keyboard: { shortcuts: { 'Cmd+Shift+L': 'plugin:test/pick' } }, plugins: { second: { enabled: true }, test: { enabled: true, hooks: true }, 'local.page-tools': { enabled: true } } }))
-  server = http.createServer((_request, response) => { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>Plugin fixture</title><h1>Plugin fixture</h1><input id="username" autocomplete="username"><input id="password" type="password"><input id="hidden" type="hidden"><p id="note">Native page content</p>') })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); url = `http://127.0.0.1:${(server.address() as any).port}`
+  url = await desktop.serve((_request, response) => { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>Plugin fixture</title><h1>Plugin fixture</h1><input id="username" autocomplete="username"><input id="password" type="password"><input id="hidden" type="hidden"><p id="note">Native page content</p>') })
   let manifest = parse(await fs.readFile(path.join(folder, 'plugin.yaml'), 'utf8'))
   manifest.actions.find((action: any) => action.id === 'launch').launch_url = url + '/feed'
   let launch = manifest.actions.find((action: any) => action.id === 'launch')
@@ -115,7 +112,7 @@ if(process.argv[2]==='save')Object.assign(item().values,input);else if(input.act
 fs.writeFileSync(file,JSON.stringify(library))}
 console.log(JSON.stringify({summary:['Daily likes: 8/20 used · 12 remaining','Weekly follows: 3/10 used · 7 remaining'],values:item().values,profiles:{active:library.active,items:library.items.map(({id,name})=>({id,name})),templates:[{id:'research',name:'AI Researcher'}]}}));`)
   await fs.writeFile(path.join(folder, 'plugin.yaml'), stringify(manifest))
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0', BMUX_DEBUG: '1' } })
+  application = await desktop.launch({ env: { BMUX_DEBUG: '1' } })
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   await chrome.waitForLoadState('domcontentloaded')
@@ -130,11 +127,6 @@ console.log(JSON.stringify({summary:['Daily likes: 8/20 used · 12 remaining','W
   })
   await observeNativeFocus(application)
   let current = await state(); await rpc('activate-client', { client: current.clientId })
-})
-test.afterAll(async () => {
-  await closeTestApplication(application).catch(() => undefined)
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 test.afterEach(async ({}, info) => { await recordNativeFocus(application, info) })
 test.beforeEach(async ({}, info) => {
@@ -525,6 +517,8 @@ test('Social Media details launch one settings form and a muted window with the 
   await sharedTabs.getByRole('tab', { name: 'Remote', exact: true }).click()
   await expect(sharedDetails.getByRole('heading', { name: 'Remote sharing', exact: true })).toBeVisible()
   await expect(sharedDetails.getByLabel('Fetch remote previews')).toBeVisible()
+  // Leaving Browsing dismisses its form asynchronously and restores panel focus.
+  await expect(panel).toBeVisible()
   await sharedTabs.getByRole('tab', { name: 'Remote', exact: true }).press('Home')
   await expect(sharedTabs.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true')
   await platform.click()
@@ -768,7 +762,6 @@ test('browsing profiles switch saved settings in place without starting a window
   await chrome.keyboard.press('Escape')
 })
 
-
 test('overlay errors replace post details with a clear recovery view', async () => {
   let id = await run('overlay')
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('#plugin-overlay'))).toBe(true)
@@ -881,7 +874,6 @@ test('plugin decision tree highlights answers and moves settings and usage into 
   await expect.poll(async () => (await rpc('plugin.runs')).find((run: any) => run.id === id).status).toBe('cancelled')
 })
 
-
 test('page Stop cancels social browsing so another session can start', async () => {
   let current = await state(), client = current.model.clients.find((item: any) => item.id === current.clientId)
   let id = await run('overlay', { pane: client.paneId })
@@ -892,7 +884,6 @@ test('page Stop cancels social browsing so another session can start', async () 
   await expect.poll(async () => (await rpc('plugin.runs')).find((run: any) => run.id === next).status).toBe('running')
   await rpc('plugin.cancel', { id: next })
 })
-
 
 test('four visible panes each retain a static plugin overlay zoom with independent controls', async () => {
   let current = await state(), client = current.model.clients.find((item: any) => item.id === current.clientId)
@@ -1047,7 +1038,6 @@ test('browsing can use the current pane without creating a window', async () => 
   expect(await rpc('list-windows', { session: client.sessionId })).toHaveLength(windows.length)
 })
 
-
 test('plugins and viewport controls share one independently zoomed tabbed pane view', async () => {
   await chrome.keyboard.press('Escape'); await activate()
   let current = await state(), client = current.model.clients.find((item: any) => item.id === current.clientId)
@@ -1163,7 +1153,6 @@ test('plugins and viewport controls share one independently zoomed tabbed pane v
     await rpc('kill-window', { window: created.id, confirm: true })
   }
 })
-
 
 test('social plugin startup shows its confirmation before any empty post or decision tree', async () => {
   await chrome.keyboard.press('Escape'); await activate()

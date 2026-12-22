@@ -1,17 +1,17 @@
 import { installDesktopWorkspaceFixture } from './desktop-workspace-fixture'
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import { observeNativeFocus, recordNativeFocus, sendNativeKeys } from './native-focus'
 import type { ElectronApplication, Page, Locator } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
 import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { initialModel, newSession, newWindow } from '../src/main/model'
 
-let application: ElectronApplication, chrome: Page, page: Page, directory: string, url: string, server: http.Server
+let application: ElectronApplication, chrome: Page, page: Page, directory: string, url: string
+let server: http.Server
 let model = initialModel(), session = model.sessions[0], pane = session.windows[0].panes[0], original = pane.id
 let docsWindow = newWindow('docs', pane.profileId), notesWindow = newWindow('notes', pane.profileId)
 let exec = promisify(execFile)
@@ -67,7 +67,6 @@ let holdPageLayout = () => application.evaluate(({ ipcMain }) => {
 let releasePageLayout = () => application.evaluate(() => (globalThis as any).bmuxTestReleaseLayout?.())
 
 test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-search-wait-'))
   server = http.createServer((request, response) => {
     if (request.url === '/api/hosts') {
       let signedIn = request.headers.cookie?.includes('bmux_session=fixture-token')
@@ -104,13 +103,16 @@ test.beforeAll(async () => {
   model.profiles[1].history = [{ title: 'Bot-only visit', url: `${url}/bot`, visitedAt: Date.parse('2026-01-01T03:04:00Z') }]
   model.sessions.push(newSession('Project planning', model.profiles[1].id))
   for (let index = 0; index < 24; index++) model.sessions.push(newSession(`Scroll fixture ${index + 1}`, model.profiles[0].id))
+})
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
   await fs.writeFile(path.join(directory, 'state.json'), JSON.stringify(model))
   await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
   await fs.writeFile(path.join(directory, 'bookmark-parameters.yaml'), JSON.stringify({ profiles: {
     profile_default: { 'x-ideas': { values: { q: 'startup min_faves:1 min_replies:1' }, hidden: [] } },
     [model.profiles[1].id]: { parameterized: { values: { q: 'saved bot query' }, hidden: [] } },
   } }))
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_REMOTE_URL: url, BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ env: { BMUX_AGENT_ID: 'test-agent', BMUX_REMOTE_URL: url } })
   await observeNativeFocus(application)
   await installDesktopWorkspaceFixture(application)
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -124,35 +126,10 @@ test.beforeAll(async () => {
   page = application.context().pages().find(page => page.url() === `${url}/fixture`)!
   await expect(page.locator('h1')).toHaveText('Search fixture')
   await fs.mkdir(path.resolve('artifacts'), { recursive: true })
-})
-test.beforeEach(async () => {
-  await chrome.keyboard.press('Escape'); await chrome.keyboard.press('Escape')
-  let client = (await state()).clientId
-  await rpc('switch-client', { client, session: session.id })
-  // Session switching restores its last window; each test needs the fixture window.
-  await rpc('select-window', { client, window: session.windows[0].id })
-  await rpc('select-pane', { client, pane: original })
-  await rpc('navigate', { pane: original, url: `${url}/fixture` }); await activate()
   await expect(chrome.locator(`[data-pane-id="${original}"]`)).toHaveAttribute('data-focused-pane', 'true')
-  // Switching away may unload the fixture. Address the restored renderer rather
-  // than retaining a Playwright Page from before that renderer was disposed.
-  if (page.isClosed()) {
-    let contentsId = (await rpc('memory')).current.panes.find((item: any) => item.paneId === original).webContentsId
-    await application.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript('globalThis.__bmuxSearchFixture = true'), contentsId)
-    await expect.poll(async () => {
-      for (let candidate of application.context().pages().filter(item => item.url() === `${url}/fixture`)) {
-        if (await candidate.evaluate(() => (window as any).__bmuxSearchFixture === true).catch(() => false)) { page = candidate; return true }
-      }
-      return false
-    }).toBe(true)
-  }
 })
+test.afterAll(async () => { if (server) await new Promise<void>(resolve => server.close(() => resolve())) })
 test.afterEach(async ({}, info) => { await recordNativeFocus(application, info) })
-test.afterAll(async () => {
-  await closeTestApplication(application)
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-})
 
 test('session search filters by name without changing selection until confirmed', async () => {
   await open('sessions')

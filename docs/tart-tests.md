@@ -21,6 +21,13 @@ the full suite.
 Check runs unit, type and lint checks and splits the full Electron suite across
 three disposable macOS desktops. `playwright.config.ts` groups whole files by
 runtime. Focused runs search all files on one desktop.
+
+Use the `desktop` fixture from `tests/desktop-fixture.ts` for Electron suites.
+Each test gets its own process, profile and config. Use `desktop.serve` for local
+pages. Close the app with `closeTestApplication` before calling `desktop.launch`
+again to test a restart with the same profile. Keep only read-only fixtures such
+as compiled scripts in `beforeAll`. A focused run should work on its own.
+
 Browser UI work can request the visual check through
 workflow_dispatch. Focused investigation uses workflow_dispatch with test_pattern;
 see test-reliability.md.

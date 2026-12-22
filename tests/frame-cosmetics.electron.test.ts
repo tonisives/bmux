@@ -1,13 +1,11 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
 import { stringify } from 'yaml'
 
-let application: ElectronApplication, chrome: Page, page: Page, directory: string, url: string, remote: string, server: http.Server, tabId: string
+let application: ElectronApplication, chrome: Page, page: Page, url: string, remote: string, tabId: string
 let adRequests = 0
 let sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
@@ -31,9 +29,10 @@ let display = async (name: string, selector: string, target?: string) => name.in
 let expectDisplay = (name: string, selector: string, value: string, target?: string) => expect.poll(() => display(name, selector, target)).toBe(value)
 let clients = (value: any) => value.model.clients.map((client: any) => ({ ...client, zoomedPaneId: client.zoomedPaneId ?? null }))
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-frame-cosmetics-'))
-  server = http.createServer((request, response) => {
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
+  adRequests = 0
+  url = await desktop.serve((request, response) => {
     if (request.url === '/bmux-frame-ad.js') { adRequests++; response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end('globalThis.adRan = true'); return }
     let fixture = request.url?.startsWith('/fixture')
     let strict = request.url === '/strict-frame'
@@ -44,9 +43,7 @@ test.beforeAll(async () => {
       <iframe name="srcdoc" srcdoc='${frameBody}'></iframe><iframe name="blank"></iframe>
       <script>document.querySelector('[name=blank]').contentDocument.body.innerHTML = ${JSON.stringify(frameBody)}</script>` : frameBody + (strict ? '' : '<script src="/bmux-frame-ad.js"></script>') + (request.url === '/nested' ? `<iframe name="nested" src="${url}/frame"></iframe><iframe name="remote-srcdoc" srcdoc='${frameBody}'></iframe><iframe name="remote-sandboxed" sandbox srcdoc='${frameBody}'></iframe>` : '')}`)
   })
-  await new Promise<void>(resolve => server.listen(0, resolve))
-  let port = (server.address() as { port: number }).port
-  url = `http://127.0.0.1:${port}`; remote = `http://localhost:${port}`
+  remote = url.replace('127.0.0.1', 'localhost')
   await fs.writeFile(path.join(directory, 'early.js'), 'globalThis.userScriptRan = true')
   await fs.writeFile(path.join(directory, 'user.css'), '.user-style{display:none!important}')
   await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ keyboard: {}, browser: { autoUpdateFilters: false,
@@ -54,7 +51,7 @@ test.beforeAll(async () => {
     profiles: { profile_default: { sites: { [remote]: { adblock: false } } }, profile_bot: { adblock: false } },
     userscripts: [{ id: 'early', file: './early.js', enabled: true, matches: ['http://*/*'], runAt: 'document-start' }, { id: 'style', file: './user.css', enabled: true, matches: ['http://*/*'] }],
   } }))
-  application = await electron.launch({ args: [process.cwd(), '--site-per-process'], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ args: [process.cwd(), '--site-per-process'] })
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   let current = await state()
@@ -68,14 +65,6 @@ test.beforeAll(async () => {
   page = application.context().pages().find(page => page.url() === `${url}/fixture`)!
   tabId = (await state()).model.sessions[0].windows[0].panes[0].id
   await expect(page.locator('h1')).toBeVisible()
-})
-test.afterAll(async () => {
-  console.log('Frame fixture: closing Electron')
-  await closeTestApplication(application)
-  console.log('Frame fixture: closing HTTP server')
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-  console.log('Frame fixture: cleanup complete')
 })
 test.afterEach(async ({}, info) => {
   if (info.status === info.expectedStatus || !page) return

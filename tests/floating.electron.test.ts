@@ -1,15 +1,14 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test, type Desktop } from './desktop-fixture'
 import { closeTestApplication, waitForControlStatus } from './electron-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { observeNativeFocus, recordNativeFocus, sendNativeKeys } from './native-focus'
 
-let application: ElectronApplication, chrome: Page, directory: string, server: http.Server, url: string
+let application: ElectronApplication, chrome: Page, directory: string, url: string
 let imagePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
@@ -74,8 +73,8 @@ let expectCoveredCorners = async (pageUrl: string, screenshotPath: string, insid
     for (let color of colors.well) expect(color).toEqual([0x11, 0x13, 0x18])
   }).toPass({ timeout: 5000 })
 }
-let launch = async () => {
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+let launch = async (desktop: Desktop) => {
+  application = await desktop.launch()
   await observeNativeFocus(application)
   await expect.poll(async () => {
     for (let page of application.context().pages().filter(page => page.url().endsWith('/renderer/index.html'))) {
@@ -87,10 +86,10 @@ let launch = async () => {
   }).toBe(true)
   await expect.poll(async () => (await state()).model.clients.length).toBe(1)
 }
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-floating-'))
+test.beforeEach(async ({ desktop }) => {
+  directory = desktop.directory
   await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard:\n  shortcuts:\n    Cmd+W: close-pane-or-window\nbrowser:\n  autoUpdateFilters: false\n')
-  server = http.createServer((request, response) => {
+  url = await desktop.serve((request, response) => {
     if (request.url === '/context-image.png') {
       response.setHeader('Content-Type', 'image/png')
       response.end(imagePng)
@@ -103,17 +102,10 @@ test.beforeAll(async () => {
     }
     response.end(`<!doctype html><title>${request.url}</title><style>body{margin:0;height:2000px;background:#d9e7ee;font:20px sans-serif}button,a{display:block;margin:20px;padding:15px}</style><button id="counter" onclick="this.textContent=++window.count">0</button><a href="/linked">Open linked page</a><p id="lookup-text">dictionary text</p><textarea id="spelling" spellcheck="true"></textarea><article><div id="script-link">JavaScript-driven post</div></article><script>window.count=0;window.identity=Math.random();document.addEventListener('mousedown',()=>window.clicked=(window.clicked||0)+1);document.addEventListener('bmux:resolve-context-link',event=>{if(event.detail.target.closest('#script-link'))event.detail.url='/resolved-post'})</script>`)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  await launch()
+  await launch(desktop)
   expect((await state()).configError).toBeNull()
 })
 test.afterEach(async ({}, info) => { await recordNativeFocus(application, info) })
-test.afterAll(async () => {
-  await closeTestApplication(application).catch(() => undefined)
-  server?.closeAllConnections()
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-})
 
 test('floating pane agent controls follow the page, respect stacking and override the input lock', async ({}, info) => {
   let client = (await state()).model.clients[0]
@@ -409,7 +401,7 @@ for (let axis of ['horizontal', 'vertical']) test(`dragging a ${axis} split resi
   }
 })
 
-test('floating panes preserve live pages, stack, drag, resize, dock and restore', async ({}, info) => {
+test('floating panes preserve live pages, stack, drag, resize, dock and restore', async ({ desktop }, info) => {
   test.setTimeout(180_000)
   let initial = await state(), client = initial.model.clients[0], window = initial.model.sessions[0].windows[0], tiled = window.panes[0]
   await chrome.getByRole('button', { name: 'Address', exact: true }).click()
@@ -503,7 +495,7 @@ test('floating panes preserve live pages, stack, drag, resize, dock and restore'
   expect(saved).toHaveLength(1)
   await rpc('save-layout', { window: window.id, name: 'floats' })
   await closeTestApplication(application)
-  await launch()
+  await launch(desktop)
   expect((await state()).model.sessions[0].windows[0].floating).toEqual(saved)
   await frame(second.id)
   let destination = await rpc('new-window', { session: initial.model.sessions[0].id, name: 'destination' })

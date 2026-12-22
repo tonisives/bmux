@@ -1,13 +1,11 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page, Locator } from '@playwright/test'
 import { build } from 'esbuild'
 import fs from 'node:fs/promises'
-import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
-import { closeTestApplication } from './electron-fixture'
 
-let application: ElectronApplication, page: Page, directory: string, server: http.Server, config: string
+let application: ElectronApplication, page: Page, config: string
 let pageErrors: string[] = []
 let fixture = `<!doctype html><title>Vim field fixture</title>
 <link rel="stylesheet" href="/fixture.css">
@@ -16,10 +14,8 @@ let fixture = `<!doctype html><title>Vim field fixture</title>
 <output id="notes-count">25</output><output id="rich-count"></output><div id="react"></div><div id="draft"></div><form id="search-form"><input id="map-search" role="combobox" name="q"><output id="search-result"></output></form><div id="shadow"></div><button id="outside">Outside</button>
 <script nonce="bmux-fixture" src="/fixture.js"></script>`
 
+let fixtureScript: string
 test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-page-vim-'))
-  config = path.join(directory, 'config.yaml')
-  await fs.writeFile(config, 'accessibility: true\nkeyboard:\n  shortcuts:\n    Ctrl+E: null\n    Cmd+E: vim-editor\n    h: { action: reload, when: pane-not-editing }\n    j: { action: scroll-down, when: pane-not-editing }\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   let bundle = await build({ stdin: { contents: `
     import React, { useState } from 'react'; import { createRoot } from 'react-dom/client';
     import { Editor, EditorState, ContentState } from 'draft-js';
@@ -61,13 +57,18 @@ test.beforeAll(async () => {
     });
     document.querySelector('#search-form').addEventListener('submit', e => { e.preventDefault(); document.querySelector('#search-result').textContent = window.searchQuery; });
   `, resolveDir: process.cwd(), sourcefile: 'page-vim-fixture.js' }, bundle: true, write: false, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"development"', global: 'globalThis' } })
-  server = http.createServer((request, response) => {
+  fixtureScript = bundle.outputFiles[0].text
+})
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
+  config = path.join(directory, 'config.yaml')
+  await fs.writeFile(config, 'accessibility: true\nkeyboard:\n  shortcuts:\n    Ctrl+E: null\n    Cmd+E: vim-editor\n    h: { action: reload, when: pane-not-editing }\n    j: { action: scroll-down, when: pane-not-editing }\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+  let origin = await desktop.serve((request, response) => {
     response.writeHead(200, { 'Content-Type': request.url === '/fixture.js' ? 'text/javascript' : request.url === '/fixture.css' ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'nonce-bmux-fixture'; frame-src 'self' http://localhost:*" })
-    response.end(request.url === '/fixture.js' ? bundle.outputFiles[0].text : request.url === '/fixture.css' ? 'body { padding: 30px; font: 16px sans-serif; } textarea, input, [contenteditable] { display: block; width: 450px; margin: 10px; } [contenteditable] { min-height: 60px; border: 1px solid #888; }' : fixture)
+    response.end(request.url === '/fixture.js' ? fixtureScript : request.url === '/fixture.css' ? 'body { padding: 30px; font: 16px sans-serif; } textarea, input, [contenteditable] { display: block; width: 450px; margin: 10px; } [contenteditable] { min-height: 60px; border: 1px solid #888; }' : fixture)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  let url = `http://127.0.0.1:${(server.address() as { port: number }).port}/fields`
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: config, BMUX_BACKGROUND: '0' } })
+  let url = `${origin}/fields`
+  application = await desktop.launch()
   pageErrors = []
   application.context().on('page', fixturePage => fixturePage.on('pageerror', error => pageErrors.push(error.stack ?? error.message)))
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -80,11 +81,6 @@ test.beforeAll(async () => {
   page = application.context().pages().find(page => page.url() === url)!
   await expect(page.locator('#controlled')).toHaveValue('controlled')
   await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(url)
-})
-
-test.afterAll(async () => {
-  try { await closeTestApplication(application) }
-  finally { server?.close(); if (directory) await fs.rm(directory, { recursive: true, force: true }) }
 })
 
 let open = async (field: Locator, owner = page) => {

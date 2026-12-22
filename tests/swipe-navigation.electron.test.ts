@@ -1,15 +1,13 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
-import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 let exec = promisify(execFile)
-import { closeTestApplication } from './electron-fixture'
 
-let application: ElectronApplication, chrome: Page, directory: string, server: http.Server, origin: string
+let application: ElectronApplication, chrome: Page, origin: string
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
 let fixture = `<!doctype html><title>Swipe fixture</title><style>
@@ -39,13 +37,11 @@ let fixture = `<!doctype html><title>Swipe fixture</title><style>
   document.querySelector('#cancel').addEventListener('wheel', event => event.preventDefault(), { passive:false });
 </script>`
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-swipe-'))
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
   await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard:\n  shortcuts:\n    Cmd+W: close-pane-or-window\nbrowser:\n  autoUpdateFilters: false\n')
-  server = http.createServer((request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(fixture.replace('#d9e7ee', request.url === '/preview-one' ? '#cc4455' : '#d9e7ee')) })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  origin = await desktop.serve((request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(fixture.replace('#d9e7ee', request.url === '/preview-one' ? '#cc4455' : '#d9e7ee')) })
+  application = await desktop.launch()
   await expect.poll(async () => {
     for (let page of application.context().pages().filter(page => page.url().endsWith('/renderer/index.html'))) {
       if (await page.getByRole('contentinfo', { name: 'Browser status' }).count() !== 1) continue
@@ -54,13 +50,6 @@ test.beforeAll(async () => {
     }
     return false
   }).toBe(true)
-})
-
-test.afterAll(async () => {
-  await closeTestApplication(application)
-  server?.closeAllConnections()
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 test('macOS swipe navigation targets its pane, navigates once and preserves page scrolling', async ({}, info) => {
@@ -244,8 +233,9 @@ test('noopener tabs return to their source with Back after their own history', a
   await rpc('kill-window', { window: source.id })
 })
 
-for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolled page and fixed header over a private history snapshot until release (${route})`, async ({}, info) => {
+for (let route of ['history', 'noopener']) test(`native trackpad holds a scrolled page and fixed header over a private history snapshot until release (${route})`, async ({ desktop }, info) => {
   test.skip(process.platform !== 'darwin')
+  let directory = desktop.directory
   let source = path.join(directory, 'scroll.c'), executable = path.join(directory, 'scroll')
   await fs.writeFile(source, `#include <ApplicationServices/ApplicationServices.h>
     #include <stdlib.h>

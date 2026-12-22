@@ -1,12 +1,10 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import os from 'node:os'
-import http from 'node:http'
-import { closeTestApplication } from './electron-fixture'
 
-let directory: string, application: ElectronApplication, chrome: Page, server: http.Server, url: string
+let application: ElectronApplication, chrome: Page, url: string
 let nonceRequests = 0
 let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let state = () => chrome.evaluate(() => (window as any).bmux.state())
@@ -28,10 +26,11 @@ let expectAttached = async (target: string) => {
   await expect.poll(() => application.evaluate(({ BaseWindow }, target) => BaseWindow.getAllWindows().some(window => window.isVisible() && window.contentView.children.some(view => 'webContents' in view && (view as any).webContents.getURL() === target && view.getBounds().height > 200)), target)).toBe(true)
 }
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-consent-'))
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
+  nonceRequests = 0
   await fs.writeFile(path.join(directory, 'config.yaml'), 'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n  rules: ["/fixture-ad.js$script"]\n')
-  server = http.createServer((request, response) => {
+  url = await desktop.serve((request, response) => {
     let pathname = new URL(request.url!, 'http://fixture').pathname
     if (pathname === '/nonce') { nonceRequests++; response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"entries":[{"nonce":"fixture-nonce"}]}'); return }
     if (pathname === '/fixture-ad.js') { response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end('window.adLoaded = true'); return }
@@ -51,19 +50,11 @@ test.beforeAll(async () => {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     response.end(`<!doctype html><html><head><title>Consent fixture</title><style>body{background:white;color:black;font:20px sans-serif;padding:24px}button{font:inherit;padding:12px;margin:8px}input{display:block;margin:8px}</style></head><body>${content}</body></html>`)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   let installed = process.env.BMUX_TEST_INSTALLED === '1'
-  application = await electron.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch({ ...(installed ? { executablePath: path.resolve(process.env.BMUX_OUTPUT_DIR || 'build', 'bmux.app/Contents/MacOS/bmux') } : {}), args: installed ? [] : [process.cwd()] })
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   await fs.mkdir(path.resolve('artifacts'), { recursive: true })
-})
-
-test.afterAll(async () => {
-  await closeTestApplication(application)
-  if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 test('permission notice and Activity visit the requesting pane across sessions without answering', async () => {

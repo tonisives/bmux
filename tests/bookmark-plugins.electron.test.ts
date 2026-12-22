@@ -1,18 +1,17 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test, type Desktop } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { closeTestApplication } from './electron-fixture'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
-import http from 'node:http'
 import { parse, stringify } from 'yaml'
 
-let directory: string, application: ElectronApplication, chrome: Page, server: http.Server, base: string
+let application: ElectronApplication, chrome: Page, base: string
 let rpc = (method: string, args: Record<string, unknown> = {}): Promise<any> => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
 let state = (): Promise<any> => chrome.evaluate(() => (window as any).bmux.state())
 let profile = '', bookmark = 'reddit', session = '', client = ''
-let launch = async () => {
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: path.join(directory, 'config.yaml'), BMUX_BACKGROUND: '0', BMUX_DEBUG: '1' } })
+let launch = async (desktop: Desktop) => {
+  application = await desktop.launch({ env: { BMUX_DEBUG: '1' } })
   await expect.poll(async () => {
     for (let candidate of application.context().pages()) if (candidate.url().endsWith('/renderer/index.html') && await candidate.getByRole('button', { name: 'Command prompt', exact: true }).count()) { chrome = candidate; return true }
     return false
@@ -51,8 +50,8 @@ let modern = '<shreddit-post id="t3_low" post-title="Low" score="1" comment-coun
 let old = '<div class="search-result-link" id="t3_low"><a class="search-title" href="/r/test/comments/low/title">Low</a><span class="search-score">1 point</span><a class="search-comments">1 comment</a></div><div class="search-result-link" id="t3_first"><a class="search-title" href="/r/test/comments/first/title">First</a><span class="search-score">5 points</span><a class="search-comments">5 comments</a></div><div class="search-result-link" id="t3_repeat"><a class="search-title" href="/r/test/comments/repeat/title"> FIRST </a><span class="search-score">10 points</span><a class="search-comments">10 comments</a></div>'
 let searchCard = (key: string, id: string, title: string, score: number, comments: number) => `<search-telemetry-tracker data-testid="search-sdui-post"><div data-testid="search-post-unit" id="${key}"><search-telemetry-tracker><a data-testid="post-title" href="/r/test/comments/${id}/title" aria-label="${title}"></a></search-telemetry-tracker><div data-testid="sdui-post-unit"><h2><a data-testid="post-title-text" href="/r/test/comments/${id}/title">${title}</a></h2><div data-testid="search-counter-row"><span><faceplate-number number="${comments}">${comments}</faceplate-number> comments</span><span>·</span><span><faceplate-number number="${score}">${score >= 1000 ? '1.5k' : score}</faceplate-number> votes</span></div></div></div></search-telemetry-tracker>`
 let sdui = searchCard('sdui_zero', 'zero', 'Zero score', 0, 1) + searchCard('sdui_low', 'low', 'A title mentioning 100 votes and 100 comments', 1, 1) + searchCard('sdui_comments', 'comments', 'Low comments', 5, 1) + searchCard('sdui_first', 'first', 'First card', 1500, 5) + searchCard('sdui_repeat', 'repeat', ' FIRST  CARD ', 5, 5) + searchCard('sdui_same_post', 'first', 'Another title', 5, 5)
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-bookmark-plugin-gui-'))
+test.beforeEach(async ({ desktop }) => {
+  let directory = desktop.directory
   let folder = path.join(directory, 'plugins/fixture.reddit'); await fs.mkdir(folder, { recursive: true })
   let manifest = parse(await fs.readFile('bundled-plugins/bmux.reddit-search/plugin.yaml', 'utf8'))
   manifest.id = 'fixture.reddit'; manifest.bookmark.matches = ['http://127.0.0.1:*/search*', 'http://127.0.0.1:*/r/*/search*']
@@ -62,24 +61,18 @@ test.beforeAll(async () => {
   xManifest.id = 'fixture.x'; xManifest.bookmark.matches = ['http://127.0.0.1:*/search*']
   await fs.writeFile(path.join(xFolder, 'plugin.yaml'), stringify(xManifest)); await fs.copyFile('bundled-plugins/bmux.x-search/filter.js', path.join(xFolder, 'filter.js'))
   await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ keyboard: {}, browser: { autoUpdateFilters: false }, memory: { lazyRestore: false }, plugins: { 'fixture.reddit': { enabled: true, hooks: false }, 'fixture.x': { enabled: false, hooks: false } } }))
-  server = http.createServer((request, response) => {
+  base = await desktop.serve((request, response) => {
     response.setHeader('Content-Type', 'text/html')
     response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
     response.end(`<!doctype html><title>Search fixture</title><style>shreddit-post,.search-result-link,[data-testid="search-post-unit"]{display:block;padding:15px;margin:8px;border:1px solid gray}body{min-height:1800px}</style><h1>Search fixture</h1>${request.url?.includes('sdui') ? sdui : request.url?.includes('old') ? old : modern}`)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); base = `http://127.0.0.1:${(server.address() as any).port}`
-  await launch()
+  await launch(desktop)
   let current = await state(), pane = current.model.sessions[0].windows[0].panes[0].id
   await rpc('navigate', { tab: pane, url: `${base}/search?initial=1` })
   let saved = await rpc('bookmark.add', { tab: pane, title: 'Reddit search fixture' }); bookmark = saved.bookmark.id
   await rpc('bookmark.update', { profile, bookmark, url: `${base}/search` })
 })
 test.afterEach(async ({}, info) => { if (info.status !== info.expectedStatus) { let current = await state(); await info.attach('bookmark-plugin-state', { body: JSON.stringify({ plugins: current.plugins, attachments: current.bookmarkPlugins, errors: current.bookmarkPluginErrors, windows: current.model.sessions[0].windows }), contentType: 'application/json' }) } })
-test.afterAll(async () => {
-  if (application) await closeTestApplication(application)
-  if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  if (directory) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-})
 test('bookmark plugin previews keep the panel and rows stationary and scroll independently', async () => {
   await configure({})
   let current = await state(), first = current.model.sessions[0].windows[0]
@@ -177,7 +170,7 @@ test('bookmark plugins remain pane-scoped and the overlay toggles and configures
   expect(child.panes[0].bookmarkSource).toBeUndefined()
   await fs.mkdir('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/bookmark-plugin-overlay.png' })
 })
-test('bookmark plugins expose settings without URL parameters and support old Reddit markup', async () => {
+test('bookmark plugins expose settings without URL parameters and support old Reddit markup', async ({ desktop }) => {
   await configure({})
   let current = await state(), first = current.model.sessions[0].windows[0]
   await rpc('select-window', { window: first.id, client })
@@ -210,7 +203,7 @@ test('bookmark plugins expose settings without URL parameters and support old Re
   await rpc('plugin.enable', { id: 'fixture.reddit', enabled: false })
   await expect(page.locator('#t3_low')).toBeVisible()
   await rpc('plugin.enable', { id: 'fixture.reddit', enabled: true }); await expect(page.locator('#t3_low')).toBeHidden()
-  await closeTestApplication(application); await launch()
+  await closeTestApplication(application); await launch(desktop)
   await expect.poll(async () => (await state()).model.sessions.flatMap((item: any) => item.windows).flatMap((item: any) => item.panes).find((item: any) => item.id === pane)?.bookmarkSource?.bookmarkId).toBe(bookmark)
   page = await pageFor(pane); await expect(page.locator('#t3_low')).toBeHidden()
   await rpc('bookmark.plugins.update', { profile, bookmark, id: 'fixture.reddit', remove: true })

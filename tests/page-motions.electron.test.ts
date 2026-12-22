@@ -1,13 +1,11 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test, type Desktop } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
-import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
-import { closeTestApplication } from './electron-fixture'
 import { sendNativeKeys } from './native-focus'
 
-let application: ElectronApplication, chrome: Page, page: Page, directory: string, config: string, server: http.Server, origin: string
+let application: ElectronApplication, chrome: Page, page: Page, config: string, origin: string
 let code = Array.from({ length: 60 }, (_, index) => `<tr><td class="number">${index + 1}</td><td class="code">  let value${index} = journal(${index})</td></tr>`).join('')
 let fixture = `<!doctype html><title>Page motions fixture</title><link rel="stylesheet" href="/fixture.css">
 <main><h1>Review notes</h1>
@@ -19,17 +17,16 @@ let fixture = `<!doctype html><title>Page motions fixture</title><link rel="styl
 let script = `window.keys = []; document.addEventListener('keydown', event => window.keys.push(event.key)); document.querySelector('#tree').addEventListener('click', event => { event.currentTarget.textContent = 'opened' })`
 let styles = `body { font: 16px/24px monospace; margin: 40px; } main { width: 500px; } input { display: block; width: 300px; height: 30px; } td { white-space: pre; } td.number { user-select: none; } #collapsed { height: 0; overflow: hidden; }`
 
-test.beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-page-motions-'))
+let launch = async (desktop: Desktop, enabled: boolean) => {
+  let directory = desktop.directory
   config = path.join(directory, 'config.yaml')
   await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
-  server = http.createServer((request, response) => {
+  if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
+  origin = await desktop.serve((request, response) => {
     response.writeHead(200, { 'Content-Type': request.url === '/fixture.js' ? 'text/javascript' : request.url === '/fixture.css' ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
     response.end(request.url === '/fixture.js' ? script : request.url === '/fixture.css' ? styles : request.url === '/next' ? '<!doctype html><title>Next</title><p>next page</p>' : fixture)
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: config, BMUX_BACKGROUND: '0' } })
+  application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
   chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
   await chrome.getByRole('button', { name: 'Address', exact: true }).click()
@@ -38,11 +35,7 @@ test.beforeAll(async () => {
   await expect.poll(() => application.context().pages().some(page => page.url() === `${origin}/review`)).toBe(true)
   page = application.context().pages().find(page => page.url() === `${origin}/review`)!
   await expect(page.locator('#comment')).toBeVisible()
-})
-test.afterAll(async () => {
-  try { await closeTestApplication(application) }
-  finally { server?.close(); if (directory) await fs.rm(directory, { recursive: true, force: true }) }
-})
+}
 
 let overlay = () => page.locator('[data-bmux-vim-page]')
 let copied = () => application.evaluate(({ clipboard }) => clipboard.readText())
@@ -60,7 +53,8 @@ let find = async (text: string) => {
   await expect(overlay().locator('.cm-panels input')).toHaveCount(0)
 }
 
-test('page motions stay off until enabled in Labs', async ({}, info) => {
+test('page motions stay off until enabled in Labs', async ({ desktop }, info) => {
+  await launch(desktop, false)
   await page.locator('h1').click(); await page.keyboard.press('Control+e')
   await expect(overlay()).toHaveCount(0)
   await sendNativeKeys(application, [{ keyCode: ',', modifiers: ['meta', 'shift'] }])
@@ -78,7 +72,8 @@ test('page motions stay off until enabled in Labs', async ({}, info) => {
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
-test('page motions move by relative lines, find characters, and copy words and paragraphs', async () => {
+test('page motions move by relative lines, find characters, and copy words and paragraphs', async ({ desktop }) => {
+  await launch(desktop, true)
   await start()
   await page.keyboard.type('1jfj'); await expect(overlay()).toHaveAttribute('data-line', '1')
   await expect(overlay()).toHaveAttribute('data-column', '4')
@@ -97,7 +92,8 @@ test('page motions move by relative lines, find characters, and copy words and p
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
-test('star highlights and steps through matches in table code', async ({}, info) => {
+test('star highlights and steps through matches in table code', async ({ desktop }, info) => {
+  await launch(desktop, true)
   await start()
   await find('value0'); await page.keyboard.type('w'); await page.keyboard.type('w')
   let line = Number(await overlay().getAttribute('data-line'))
@@ -111,7 +107,8 @@ test('star highlights and steps through matches in table code', async ({}, info)
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
-test('insert keys edit fields and return to the page, without exposing passwords', async () => {
+test('insert keys edit fields and return to the page, without exposing passwords', async ({ desktop }) => {
+  await launch(desktop, true)
   await start()
   await find('Leave a comment'); await page.keyboard.type('i')
   let editor = page.locator('[data-bmux-vim]')
@@ -129,10 +126,10 @@ test('insert keys edit fields and return to the page, without exposing passwords
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
-test('page motions own keys while active and give them back on exit', async () => {
+test('page motions own keys while active and give them back on exit', async ({ desktop }) => {
+  await launch(desktop, true)
   await page.evaluate(() => { (window as any).keys = []; scrollTo(0, 0) })
   await start()
-  // Playwright clicks do not move native focus out of the Settings dialog used above.
   await application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
   await sendNativeKeys(application, [{ keyCode: 'j' }])
   await expect(overlay()).toHaveAttribute('data-line', '1')
