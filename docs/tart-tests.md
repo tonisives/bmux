@@ -19,7 +19,7 @@ a separate concurrency group so a focused investigation can run alongside
 the full suite.
 
 Check runs unit, type and lint checks and splits the full Electron suite across
-three disposable macOS desktops. `playwright.config.ts` groups whole files by
+four disposable macOS desktops. `playwright.config.ts` groups whole files by
 runtime. Focused runs search all files on one desktop.
 
 Use the `desktop` fixture from `tests/desktop-fixture.ts` for Electron suites.

@@ -95,9 +95,11 @@ test('page motions move by relative lines, find characters, and copy words and p
 test('star highlights and steps through matches in table code', async ({ desktop }, info) => {
   await launch(desktop, true)
   await start()
-  await find('value0'); await page.keyboard.type('w'); await page.keyboard.type('w')
+  await find('value0')
+  // The search prompt closes before the next frame paints the cursor on the first code row.
+  await expect(overlay()).toHaveAttribute('data-line', /^[1-9]\d*$/)
   let line = Number(await overlay().getAttribute('data-line'))
-  await page.keyboard.type('*')
+  await page.keyboard.type('ww*')
   await expect(overlay()).toHaveAttribute('data-line', String(line + 1))
   await expect.poll(() => overlay().locator('.match').count()).toBeGreaterThan(5)
   await page.keyboard.type('10n'); await expect(overlay()).toHaveAttribute('data-line', String(line + 11))

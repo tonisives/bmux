@@ -1,14 +1,16 @@
 import { defineConfig } from '@playwright/test'
 
-// These two files account for about a third of Electron runtime. Keep each
-// file's shared fixtures on one desktop and split the rest by filename.
-let longest = ['**/browser.electron.test.ts', '**/file-picker.electron.test.ts']
+// With fresh profiles, browser alone and the next three files together each
+// take about a quarter of the runtime. New files join the alphabetical split.
+let browser = '**/browser.electron.test.ts'
+let heavy = ['**/command-search.electron.test.ts', '**/file-picker.electron.test.ts', '**/search-and-wait.electron.test.ts']
 let firstHalf = '**/[a-h]*.electron.test.ts'
 let all = '**/*.electron.test.ts'
 let shards = [
-  { testMatch: longest },
-  { testMatch: firstHalf, testIgnore: longest },
-  { testMatch: all, testIgnore: [...longest, firstHalf] },
+  { testMatch: browser },
+  { testMatch: heavy },
+  { testMatch: firstHalf, testIgnore: [browser, ...heavy] },
+  { testMatch: all, testIgnore: [browser, ...heavy, firstHalf] },
 ]
 let shard = process.env.BMUX_ELECTRON_SHARD
 let files = shard ? shards[Number(shard) - 1] : { testMatch: all }

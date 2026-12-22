@@ -82,9 +82,8 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
-        shard: ${{ fromJSON(inputs.test_pattern && '[1]' || '[1,2,3]') }}
+        shard: ${{ fromJSON(inputs.test_pattern && '[1]' || '[1,2,3,4]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
