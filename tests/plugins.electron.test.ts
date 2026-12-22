@@ -1127,12 +1127,15 @@ test('plugins and viewport controls share one independently zoomed tabbed pane v
     await expect(observer.getByRole('tab')).toHaveCount(4)
     await expect(observer.getByRole('button', { name: /^Close .+ tab$/ })).toHaveCount(2)
     expect((await overlayState()).selectedTab).toBe('agent')
+    // An override keeps the lock button visible regardless of how long the agent has been idle.
+    await rpc('agent.input-lock.override', { pane, enabled: true })
+    await expect(observer.getByRole('button', { name: 'Lock page', exact: true })).toBeVisible()
     for (let zoom of [scaled.zoom, 1, 2]) {
       await observer.evaluate(({ pane, zoom }) => (window as any).bmux.command({ method: 'pane.overlay.zoom', args: { pane, zoom } }), { pane, zoom })
-      await expect.poll(async () => (await pluginViews())[0].bounds.width).toBe(Math.round(130 * zoom))
+      await expect.poll(async () => (await pluginViews())[0].bounds.width).toBe(Math.round(162 * zoom))
       let geometry = await observer.evaluate(() => {
         let panel = document.querySelector('[role="tabpanel"]')!, strip = document.querySelector('[role="tablist"]')!
-        let bounds = panel.getBoundingClientRect(), tabs = [...strip.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+        let bounds = panel.getBoundingClientRect(), tabs = [...panel.querySelectorAll<HTMLButtonElement>('[role=tab],[aria-label="Lock page"]')]
         return { left: tabs[0].getBoundingClientRect().left - bounds.left, right: bounds.right - tabs.at(-1)!.getBoundingClientRect().right, bottom: bounds.bottom - tabs[0].getBoundingClientRect().bottom, top: tabs[0].getBoundingClientRect().top - bounds.top, overflow: strip.scrollWidth - strip.clientWidth, centers: tabs.map(tab => {
           let button = tab.getBoundingClientRect(), icon = tab.querySelector('svg,img')!.getBoundingClientRect()
           return { x: (icon.left + icon.right - button.left - button.right) / 2, y: (icon.top + icon.bottom - button.top - button.bottom) / 2 }
