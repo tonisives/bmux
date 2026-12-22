@@ -1,0 +1,74 @@
+import { test, expect, _electron as electron } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import http from 'node:http'
+import { initialModel } from '../src/main/model'
+import { closeTestApplication } from './electron-fixture'
+
+test('websites stay muted until sound is allowed for the site', async () => {
+  let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-sound-'))
+  let server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end('<!doctype html><title>Sound fixture</title><h1>Sound fixture</h1>')
+  })
+  let application: ElectronApplication | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    let { port } = server.address() as { port: number }
+    let origin = `http://127.0.0.1:${port}`, otherOrigin = `http://localhost:${port}`
+    let model = initialModel(), profile = model.profiles[0], pane = model.sessions[0].windows[0].panes[0]
+    await fs.writeFile(path.join(directory, 'state.json'), JSON.stringify(model))
+    let config = path.join(directory, 'config.yaml')
+    let configure = (sound: string) => fs.writeFile(config, `sound: ${sound}\nkeyboard: {}\nbrowser:\n  autoUpdateFilters: false\n`)
+    await configure('ask')
+    application = await electron.launch({ args: [process.cwd()], env: { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: config, BMUX_BACKGROUND: '0' } })
+    let browserPage = async (matches: (page: Page) => boolean) => {
+      await expect.poll(() => application!.context().pages().some(matches)).toBe(true)
+      return application!.context().pages().find(matches)!
+    }
+    let chrome = await browserPage(page => /\/renderer\/index\.html$/.test(page.url()))
+    let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+    let visit = async (url: string) => {
+      await rpc('navigate', { tab: pane.id, url })
+      await browserPage(page => page.url() === url)
+    }
+    let pageMuted = (url: string) => application!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)?.isAudioMuted(), url)
+    let savedSound = async () => new Map<string, boolean>(JSON.parse(await fs.readFile(path.join(directory, 'permissions.json'), 'utf8'))).get(`${profile.id}|${origin}|sound`)
+
+    await visit(`${origin}/first`)
+    await expect.poll(() => pageMuted(`${origin}/first`)).toBe(true)
+
+    await chrome.getByRole('button', { name: /^Site information:/ }).click()
+    await chrome.getByRole('dialog', { name: 'Site information', exact: true }).getByRole('button', { name: 'Permissions', exact: true }).click()
+    let permissions = chrome.getByRole('dialog', { name: 'Permissions', exact: true })
+    await permissions.getByRole('button', { name: 'Sound Muted', exact: true }).click()
+    await permissions.getByRole('button', { name: 'Allow', exact: true }).click()
+    await expect(permissions.getByRole('button', { name: 'Sound Allowed', exact: true })).toBeVisible()
+    await expect.poll(() => pageMuted(`${origin}/first`)).toBe(false)
+    await expect.poll(savedSound).toBe(true)
+    await chrome.screenshot({ path: 'artifacts/sound-permission.png' })
+
+    await visit(`${otherOrigin}/other`)
+    await expect.poll(() => pageMuted(`${otherOrigin}/other`)).toBe(true)
+    await visit(`${origin}/second`)
+    await expect.poll(() => pageMuted(`${origin}/second`)).toBe(false)
+
+    await rpc('permission.sound.set', { tab: pane.id, origin, allow: false })
+    await expect.poll(() => pageMuted(`${origin}/second`)).toBe(true)
+    await expect.poll(savedSound).toBe(false)
+    await configure('allow')
+    await expect.poll(async () => (await rpc('state')).sound).toBe('allow')
+    expect(await pageMuted(`${origin}/second`)).toBe(true)
+    await rpc('permission.sound.set', { tab: pane.id, origin })
+    await expect.poll(() => pageMuted(`${origin}/second`)).toBe(false)
+    await configure('ask')
+    await expect.poll(() => pageMuted(`${origin}/second`)).toBe(true)
+  } finally {
+    await closeTestApplication(application)
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await fs.rm(directory, { recursive: true, force: true })
+  }
+})

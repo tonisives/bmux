@@ -130,7 +130,7 @@ import { viewportZoomFactor, viewportPanMetrics, scaledViewportSize } from '../s
 import { lockMenuIcon } from './lock-menu-icons'
 import { latestLocalSession, projectRemoteWorkspace, remoteWorkspaceId, remoteWorkspaceMutation, remoteWorkspaceShortcut, remoteWorkspaceTargets } from '../shared/remote-workspace'
 
-type LiveTab = { inputLock?: ReturnType<typeof createAgentInputLock>; pagePan?: ReturnType<typeof createViewportPan>; shieldPan?: ReturnType<typeof createViewportPan>; view: WebContentsView; remoteFrame?: View; camera?: WebContentsView; contents: Electron.WebContents; parent: BaseWindow; disposed: boolean; ready: Promise<void>; initialNavigation?: Promise<void>; initialHistory?: { index: number; blankIndex: number; started: boolean; cancelled: boolean }; deviceScale?: number; viewportEmulation?: string; pendingNavigation?: symbol; pendingUrl?: string; closing?: Promise<boolean>; cancelClose?: () => void; cancelNavigation?: () => void; refreshSwipe?: ReturnType<typeof createSwipeNavigation>; unloadGuard?: ReturnType<typeof createUnloadGuard> }
+type LiveTab = { inputLock?: ReturnType<typeof createAgentInputLock>; pagePan?: ReturnType<typeof createViewportPan>; shieldPan?: ReturnType<typeof createViewportPan>; view: WebContentsView; remoteFrame?: View; camera?: WebContentsView; contents: Electron.WebContents; parent: BaseWindow; disposed: boolean; ready: Promise<void>; initialNavigation?: Promise<void>; initialHistory?: { index: number; blankIndex: number; started: boolean; cancelled: boolean }; deviceScale?: number; viewportEmulation?: string; pendingNavigation?: symbol; pendingUrl?: string; closing?: Promise<boolean>; cancelClose?: () => void; cancelNavigation?: () => void; refreshSwipe?: ReturnType<typeof createSwipeNavigation>; unloadGuard?: ReturnType<typeof createUnloadGuard>; muted?: boolean }
 type LiveClient = { pluginOverlays: Map<string, WebContentsView>; window: BaseWindow; chrome: WebContentsView; floats: Map<string, WebContentsView>; floatingBounds: Map<string, Bounds>; linkPreview: WebContentsView; tabTooltip: WebContentsView; linkUrl: string; linkTabId?: string; dismissedPermissions: Set<string>; bounds: Bounds[]; pageFocused: boolean; pendingPageFocus?: string }
 export type RemotePage = { key: string; title: string; url?: string; workspace?: boolean; previews?: () => Promise<Record<string, Snapshot>>; view?: RemoteView; attach?: (contents: WebContents, close: () => Promise<unknown>, update: (state: RemoteViewUpdate) => void, pane?: string) => void }
 // Debugger detach can settle pending work inside Chromium's WebContents destructor,
@@ -419,6 +419,18 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let mediaInteractions = new WeakMap<WebContents, MediaInteraction>()
   let permissionScope = (profileId: string, privateSessionId?: string) => privateSessionId ? `private:${privateSessionId}:${profileId}` : profileId
   let mediaGrant = (key: string, device: MediaDevice) => permissionGrants.get(`${key}:${device}`) ?? permissionGrants.get(key)
+  let soundKey = (tabId: string, url: string) => {
+    let { pane, session } = tabById(model, tabId)
+    return `${permissionScope(pane.profileId, session.private ? session.id : undefined)}|${pageOrigin(url)}|sound`
+  }
+  let soundAllowed = (tabId: string, url: string) => permissionGrants.get(soundKey(tabId, url)) ?? (configuration?.sound !== 'ask' || url.startsWith('file:'))
+  let applySound = (tabId: string, live: LiveTab, url = live.contents.getURL()) => {
+    if (live.disposed || live.contents.isDestroyed()) return
+    let allowed = remotePages.has(tabId) || soundAllowed(tabId, url)
+    let muted = !allowed || !!live.muted
+    live.contents.setAudioMuted(muted)
+    audio[tabId] = { playing: allowed && (!!audio[tabId]?.playing || !muted && live.contents.isCurrentlyAudible()), muted }
+  }
   let mediaAuthorization = Promise.resolve()
   let mediaKind = (device: MediaDevice) => device === 'audio' ? 'microphone' : 'camera'
   let mediaAccessStatus = (device: MediaDevice) => process.platform === 'darwin' && !app.commandLine.hasSwitch('use-fake-device-for-media-stream')
@@ -546,7 +558,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let origin = pageOrigin(url)
       let key = `${permissionScope(pane.profileId, session.private ? session.id : undefined)}|${origin}|media`
       let mediaPermissions = origin ? { audio: mediaGrant(key, 'audio'), video: mediaGrant(key, 'video') } : undefined
-      return [tabId, { origin, mediaPermissions, error: pageTools?.error(tabId), profileDefaults: siteSettings(browserSettings(), pane.profileId, ''), siteDefaults: siteSettings(browserSettings(), pane.profileId, url), ...siteSettings(browserSettings(), pane.profileId, url), ...(pane.adblock === undefined ? {} : { adblock: pane.adblock }), ...filters!.counts(tabId) }]
+      let sound = origin ? { allowed: soundAllowed(tabId, url), saved: permissionGrants.has(soundKey(tabId, url)) } : undefined
+      return [tabId, { origin, mediaPermissions, sound, error: pageTools?.error(tabId), profileDefaults: siteSettings(browserSettings(), pane.profileId, ''), siteDefaults: siteSettings(browserSettings(), pane.profileId, url), ...siteSettings(browserSettings(), pane.profileId, url), ...(pane.adblock === undefined ? {} : { adblock: pane.adblock }), ...filters!.counts(tabId) }]
     })),
   } : undefined
   let socialHooks: ReturnType<typeof createSocialHooks> | undefined
@@ -749,7 +762,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (!view.getVisible()) view.setVisible(true)
     }
   }
-  let state = (clientId = '', contentsId?: number): PublicState => ({ browseRecording: { ...(configuration?.browseRecording ?? { enabled: true, manual: true }), error: browseRecorder.error }, nativePagePanes: [...tabs].filter(([, live]) => live.parent === clients.get(clientId)?.window && !live.disposed && live.view.getVisible()).map(([pane]) => pane), viewportPanModes: [...viewportPanModes], pluginOverlay: overlayState(clientId, contentsId), remotePreviews: configuration?.remotePreviews ?? DEFAULT_REMOTE_PREVIEWS, remoteViews: Object.fromEntries([...remotePages].flatMap(([pane, remote]) => remote.view ? [[pane, remote.view]] : [])), remoteSizes: Object.fromEntries([...remoteSizes].map(([pane, size]) => [pane, { width: size.width, height: size.height }])), dialogPrompt: dialogPrompts.get(clientId)?.prompt, agentFeedback: agentFeedback(), automationAgents: configuration?.automation.agents ?? DEFAULT_AGENTS, hiddenAgentCursors: [...virtualMouse.hiddenTabs], lockedAgentPanes: [...new Set([...activeAgents.keys(), ...walkPanes(model).filter(item => managedConnection(item.pane)).map(item => item.pane.id)])].filter(agentInputLocked), agentLockOverrides: agentInputOverrides.status(), activeAgents: [...activeAgents.values()].filter(actor => (actor.pending > 0 || agentInputDue(actor.paneId) || Date.now() - actor.lastUsed < 60_000) && model.sessions.some(session => session.windows.some(window => window.panes.some(pane => pane.id === actor.paneId)))), automationSafety: automationSafety?.status(), dismissedPermissions: [...(clients.get(clientId)?.dismissedPermissions ?? [])], remoteControl: Object.fromEntries(model.sessions.map(session => [session.id, controls.get(session.id)])), searchApps: configuration?.searchApps ?? DEFAULT_SEARCH_APPS, memory: configuration?.memory ?? DEFAULT_MEMORY, security, fingerprintScope: fingerprints.scope(), fingerprintConflicts: fingerprints.conflicts(), findResults, browserTools: toolsState(), plugins: plugins?.list().map(plugin => ({...plugin,sent:plugin.category === 'Social Media' ? socialHooks?.sent(plugin.id) : undefined})), pluginRuns: plugins?.runs(), pluginPrompt: clientId ? plugins?.prompt(clientId) : undefined, bookmarkPlugins, bookmarkPluginErrors: bookmarkPluginPages?.errors(), bookmarkParameters, model: { ...model, fingerprints: fingerprints.profiles(), fingerprintSync: undefined }, clientId, focusedClientId, snapshots, crashes, navigationProxyHints: navigationProxyHints.hints, loading, audio, favicons, pendingUrls: Object.fromEntries([...tabs].flatMap(([tabId, live]) => live.pendingUrl ? [[tabId, live.pendingUrl]] : [])), navigation: Object.fromEntries([...tabs].flatMap(([tabId, live]) => live.contents.isDestroyed() ? [] : [[tabId, { activeIndex: live.contents.navigationHistory.getActiveIndex(), entries: live.contents.navigationHistory.getAllEntries().map(({ title, url }) => ({ title, url })) }]])), keyboard: configuration?.keyboard ?? DEFAULT_KEYBOARD, clickMode: configuration?.clickMode ?? DEFAULT_CLICK_MODE, clickModeState: clickMode.status(clientId), configPath: configuration?.path ?? configPath(dataDirectory), configError: configuration?.error ?? null, startupNotice, accessibility: configuration?.accessibility ?? false, statusBar: configuration?.statusBar ?? 'top', buildInfo, showBuildId: configuration?.showBuildId ?? false, showTabCloseButtons: configuration?.showTabCloseButtons ?? false, showDarkModeButton: configuration?.showDarkModeButton ?? false, vimEditing: configuration?.vimEditing ?? true, labs: configuration?.labs ?? { pageMotions: false }, permissions: [...permissions.values()].map(({ replies: _replies, ...request }) => request), downloads, profileCaches, profileProxyTests, profileProxyFailures })
+  let state = (clientId = '', contentsId?: number): PublicState => ({ browseRecording: { ...(configuration?.browseRecording ?? { enabled: true, manual: true }), error: browseRecorder.error }, nativePagePanes: [...tabs].filter(([, live]) => live.parent === clients.get(clientId)?.window && !live.disposed && live.view.getVisible()).map(([pane]) => pane), viewportPanModes: [...viewportPanModes], pluginOverlay: overlayState(clientId, contentsId), remotePreviews: configuration?.remotePreviews ?? DEFAULT_REMOTE_PREVIEWS, remoteViews: Object.fromEntries([...remotePages].flatMap(([pane, remote]) => remote.view ? [[pane, remote.view]] : [])), remoteSizes: Object.fromEntries([...remoteSizes].map(([pane, size]) => [pane, { width: size.width, height: size.height }])), dialogPrompt: dialogPrompts.get(clientId)?.prompt, agentFeedback: agentFeedback(), automationAgents: configuration?.automation.agents ?? DEFAULT_AGENTS, hiddenAgentCursors: [...virtualMouse.hiddenTabs], lockedAgentPanes: [...new Set([...activeAgents.keys(), ...walkPanes(model).filter(item => managedConnection(item.pane)).map(item => item.pane.id)])].filter(agentInputLocked), agentLockOverrides: agentInputOverrides.status(), activeAgents: [...activeAgents.values()].filter(actor => (actor.pending > 0 || agentInputDue(actor.paneId) || Date.now() - actor.lastUsed < 60_000) && model.sessions.some(session => session.windows.some(window => window.panes.some(pane => pane.id === actor.paneId)))), automationSafety: automationSafety?.status(), dismissedPermissions: [...(clients.get(clientId)?.dismissedPermissions ?? [])], remoteControl: Object.fromEntries(model.sessions.map(session => [session.id, controls.get(session.id)])), searchApps: configuration?.searchApps ?? DEFAULT_SEARCH_APPS, memory: configuration?.memory ?? DEFAULT_MEMORY, security, fingerprintScope: fingerprints.scope(), fingerprintConflicts: fingerprints.conflicts(), findResults, browserTools: toolsState(), plugins: plugins?.list().map(plugin => ({...plugin,sent:plugin.category === 'Social Media' ? socialHooks?.sent(plugin.id) : undefined})), pluginRuns: plugins?.runs(), pluginPrompt: clientId ? plugins?.prompt(clientId) : undefined, bookmarkPlugins, bookmarkPluginErrors: bookmarkPluginPages?.errors(), bookmarkParameters, model: { ...model, fingerprints: fingerprints.profiles(), fingerprintSync: undefined }, clientId, focusedClientId, snapshots, crashes, navigationProxyHints: navigationProxyHints.hints, loading, audio, favicons, pendingUrls: Object.fromEntries([...tabs].flatMap(([tabId, live]) => live.pendingUrl ? [[tabId, live.pendingUrl]] : [])), navigation: Object.fromEntries([...tabs].flatMap(([tabId, live]) => live.contents.isDestroyed() ? [] : [[tabId, { activeIndex: live.contents.navigationHistory.getActiveIndex(), entries: live.contents.navigationHistory.getAllEntries().map(({ title, url }) => ({ title, url })) }]])), keyboard: configuration?.keyboard ?? DEFAULT_KEYBOARD, clickMode: configuration?.clickMode ?? DEFAULT_CLICK_MODE, clickModeState: clickMode.status(clientId), configPath: configuration?.path ?? configPath(dataDirectory), configError: configuration?.error ?? null, startupNotice, accessibility: configuration?.accessibility ?? false, statusBar: configuration?.statusBar ?? 'top', buildInfo, showBuildId: configuration?.showBuildId ?? false, showTabCloseButtons: configuration?.showTabCloseButtons ?? false, sound: configuration?.sound ?? 'allow', showDarkModeButton: configuration?.showDarkModeButton ?? false, vimEditing: configuration?.vimEditing ?? true, labs: configuration?.labs ?? { pageMotions: false }, permissions: [...permissions.values()].map(({ replies: _replies, ...request }) => request), downloads, profileCaches, profileProxyTests, profileProxyFailures })
   let updateLinkPreview = (clientId: string, live: LiveClient) => {
     let client = model.clients.find(client => client.id === clientId)
     let target = live.linkTabId ? walkPanes(model).find(({ pane }) => pane.id === live.linkTabId) : undefined
@@ -1478,6 +1491,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (configuration) {
       for (let [paneId, actor] of activeAgents) { refreshAgentInputLock(paneId); scheduleUnlock(paneId, actor.lastUsed) }
       for (let [paneId, live] of tabs) {
+        applySound(paneId, live)
         live.inputLock?.refreshFeedback()
         if (!automationPointerTabs.has(paneId) || live.contents.isDestroyed() || live.contents.isCrashed()) continue
         try {
@@ -1708,8 +1722,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     parent.contentView.addChildView(view)
     view.setBounds({ x: 0, y: 0, width: 1280, height: 800, ...lockedViewport(tabId) })
     let contents = view.webContents
-    if (pane.muted) contents.setAudioMuted(true)
-    let live: LiveTab = { view, contents, parent, disposed: false, ready: Promise.resolve() }
+    let live: LiveTab = { view, contents, parent, disposed: false, ready: Promise.resolve(), muted: pane.muted }
+    applySound(tabId, live, contents.getURL() || initialUrl)
     filePickers.watchPage(tabId, contents, () => !isLiveTabOpen(live) || live.parent.isDestroyed() ? { visible: false } : { windowId: live.parent.id, visible: live.parent.isVisible() && !live.parent.isMinimized() && view.getVisible() })
     let installSwipe = process.platform === 'darwin' ? createSwipeNavigation(contents, () => isLiveTabOpen(live) && !live.remoteFrame && !automatedContents.has(contents.id) && [...clients].some(([id, owner]) => owner.window === live.parent && owner.window.isFocused() && !overlays.has(id) && view.getVisible()), () => ({ window: live.parent, bounds: view.getBounds(), order: live.parent.contentView.children.indexOf(view) }), {
       available: () => !!backOpener(model, pane),
@@ -1739,7 +1753,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let serializedRestore = recoveryTabs.delete(tabId)
     tabs.set(tabId, live)
     bookmarkPluginPages?.attach(tabId, contents)
-    audio[tabId] = { playing: contents.isCurrentlyAudible(), muted: contents.isAudioMuted() }
     lastTabUse.set(tabId, Date.now())
     idleUnloaded.delete(tabId)
     let savedHistory = idleHistory.get(tabId)
@@ -1782,10 +1795,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (live.disposed) return
       if (audible) audibleMedia.add(tabId)
       // Muting may report silence even while the media continues to play.
-      audio[tabId] = { playing: audible || !!audio[tabId]?.playing && contents.isAudioMuted(), muted: contents.isAudioMuted() }
+      audio[tabId] = { playing: soundAllowed(tabId, contents.getURL()) && (audible || !!audio[tabId]?.playing && contents.isAudioMuted()), muted: contents.isAudioMuted() }
       publish()
     })
-    contents.on('media-started-playing', () => { if (live.disposed || !audio[tabId]?.muted || !audibleMedia.has(tabId)) return; audio[tabId] = { playing: true, muted: true }; publish() })
+    contents.on('media-started-playing', () => { if (live.disposed || !audio[tabId]?.muted || !audibleMedia.has(tabId) || !soundAllowed(tabId, contents.getURL())) return; audio[tabId] = { playing: true, muted: true }; publish() })
     contents.on('media-paused', () => { if (live.disposed || !audio[tabId]?.muted) return; audio[tabId] = { playing: false, muted: true }; publish() })
     let lastCountedUrl = initialUrl, requestedHistoryUrl: string | undefined
     let route = (url: string) => { try { let parsed = new URL(url); return `${parsed.origin}${parsed.pathname}${parsed.search}` } catch { return url } }
@@ -1801,6 +1814,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       catch { event.preventDefault() }
     })
     contents.on('did-navigate', (_event, url) => {
+      applySound(tabId, live, url)
+      publish()
       virtualMouse.clearVisibility(tabId)
       completeAutomatedNavigation(pane, url)
       lastCountedUrl = url
@@ -3412,9 +3427,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       for (let pane of panes) {
         let live = tabs.get(pane.id)
         if (!live || live.disposed || live.contents.isDestroyed()) continue
-        live.contents.setAudioMuted(muted)
+        live.muted = muted
         if (pane.muted && !muted) delete pane.muted
-        audio[pane.id] = { playing: audio[pane.id]?.playing ?? false, muted }
+        applySound(pane.id, live)
       }
       publish()
       return { ...(window ? { window: window.id } : { session: session!.id }), muted }
@@ -3816,7 +3831,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         configuration.updateMany(Object.entries(next).map(([key, value]) => [['agentFeedback', key], value]))
         return next
       }
-      let allowed = new Set(['browseRecording.enabled', 'browseRecording.manual', 'scrolling.enabled', 'scrolling.randomize', 'scrolling.overshoot', 'remotePreviews.updates', 'remotePreviews.saveLocally', 'accessibility', 'statusBar', 'showBuildId', 'showTabCloseButtons', 'showDarkModeButton', 'vimEditing', 'labs.pageMotions', 'searchApps.normal', 'searchApps.private', 'memory.lazyRestore', 'memory.idleUnloadMinutes', 'memory.maxLoadedBackgroundPages', 'clickMode.enabled', 'clickMode.doubleTapModifier', 'keyboard.prefix'])
+      let allowed = new Set(['browseRecording.enabled', 'browseRecording.manual', 'scrolling.enabled', 'scrolling.randomize', 'scrolling.overshoot', 'remotePreviews.updates', 'remotePreviews.saveLocally', 'accessibility', 'statusBar', 'showBuildId', 'showTabCloseButtons', 'sound', 'showDarkModeButton', 'vimEditing', 'labs.pageMotions', 'searchApps.normal', 'searchApps.private', 'memory.lazyRestore', 'memory.idleUnloadMinutes', 'memory.maxLoadedBackgroundPages', 'clickMode.enabled', 'clickMode.doubleTapModifier', 'keyboard.prefix'])
       if (!allowed.has(key)) throw new Error('Unknown setting')
       configuration.update(key.split('.'), args.value)
       return { key, value: args.value }
@@ -4646,6 +4661,19 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (device !== 'audio' && device !== 'video') throw new Error('Invalid media device')
       return { allowed: (await authorizeMedia([device])).length === 0 }
     }
+    if (method === 'permission.sound.set') {
+      if (!sourceClientId || !clients.has(sourceClientId)) throw new Error('Trusted permission UI required')
+      let tabId = required(args, 'tab'), live = tabs.get(tabId)
+      let url = live && !live.disposed && !live.contents.isDestroyed() ? live.contents.getURL() : ''
+      if (!pageOrigin(url) || pageOrigin(url) !== args.origin) throw new Error('Site changed')
+      let key = soundKey(tabId, url)
+      if (typeof args.allow === 'boolean') permissionGrants.set(key, args.allow)
+      else permissionGrants.delete(key)
+      if (!tabById(model, tabId).session.private) savePermissionGrants()
+      for (let [id, page] of tabs) applySound(id, page)
+      publish()
+      return null
+    }
     if (method === 'permission.media.reset' || method === 'permission.media.set') {
       if (!sourceClientId || !clients.has(sourceClientId)) throw new Error('Trusted permission UI required')
       let tabId = required(args, 'tab')
@@ -5089,6 +5117,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       if (!paneId) throw new Error('Selected pane unavailable')
       let live = await ensureLiveTab(paneId)
+      live.muted = true
       live.contents.setAudioMuted(true)
       audio[paneId] = { playing: false, muted: true }
       publish()
@@ -5416,7 +5445,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let owner = 'account-job:' + job.id, session = job.identity.sessionId, lease = remote.acquire(session, owner, false), runId: string | undefined
     let renew = () => { assertAccountSeals(model); if (accountFingerprint(accountPaneIdentity(model, job.identity.paneId)) !== accountFingerprint(job.identity)) throw new Error('ACCOUNT_IDENTITY_CHANGED'); controls.renew(session, owner, lease.generation) }
     return { renew, release: () => { if (runId) scheduledActors.delete(runId); lastTabUse.set(pane.key, Date.now()); remote.release(session, owner) }, cancel: () => { if (runId) plugins?.cancel(runId) }, status: () => plugins?.runs().find(run => run.id === runId)?.status ?? 'failed', start: async guard => {
-      let live = await ensureLiveTab(job.identity.paneId); await live.ready; guard(); live.contents.setAudioMuted(true)
+      let live = await ensureLiveTab(job.identity.paneId); await live.ready; guard(); live.muted = true; live.contents.setAudioMuted(true)
       let run = await plugins!.accountRun(pane.platform, job.action, { paneId: pane.key }, job.inputs, guard)
       runId = run.id; scheduledActors.set(run.id, { actor: { owner, generation: lease.generation }, pane: pane.key, guard })
     } }
