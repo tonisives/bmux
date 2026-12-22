@@ -1699,7 +1699,8 @@ let SitePermissionSettings = () => {
   let args = { tab: tab.id, origin: site.origin }
   let decide = (device: MediaDevice, allow: boolean) => bridge.command({ method: 'permission.media.set', args: { ...args, device, allow } }) as Promise<{ blocked?: MediaDevice[] }>
   let reset = () => { void run('permission.media.reset', args) }
-  return <SitePermissions key={`${tab.id}:${site.origin}`} origin={site.origin} decisions={site.mediaPermissions} prepare={prepare} decide={decide} reset={reset} />
+  let setSound = (allow?: boolean) => { void run('permission.sound.set', { ...args, allow }) }
+  return <SitePermissions key={`${tab.id}:${site.origin}`} origin={site.origin} decisions={site.mediaPermissions} prepare={prepare} decide={decide} reset={reset} sound={site.sound} setSound={setSound} />
 }
 let ExtensionInfoIcon = () => <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 9v5m0-8v.5" /></svg>
 let ExtensionsContent = ({ browsingPrompt = false }: { browsingPrompt?: boolean }) => {
@@ -4284,6 +4285,7 @@ let SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   { tab: 'general', label: 'Vim editing', section: 'Text editing', keywords: 'URL address rename tabs sessions normal insert motions website fields Ctrl E', target: '[name="vimEditing"]' },
   { tab: 'general', label: 'Allow page inspection', section: 'Accessibility', keywords: 'screen readers', target: '[name="accessibility"]' },
   { tab: 'general', label: 'Test devices', section: 'Camera and microphone', keywords: 'video call audio mic input volume', target: '[data-setting-id="media-devices"]' },
+  { tab: 'general', label: 'Website sound', section: 'Sound', keywords: 'audio mute autoplay', target: '[name="sound"]' },
   { tab: 'general', label: 'Default browser', section: 'Default browser', target: '[data-setting-id="default-browser"]' },
   { tab: 'appearance', label: 'Status bar', section: 'Browser layout', keywords: 'top bottom', target: '[name="statusBar"]' },
   { tab: 'appearance', label: 'Window close buttons', section: 'Browser layout', target: '[name="showTabCloseButtons"]' },
@@ -4327,6 +4329,9 @@ let GeneralSettings = ({ changeSetting, makeDefault, matches }: { changeSetting:
     </section>}
     {show('[data-setting-id="media-devices"]') && <section className={css.settingsGroup} data-setting-id="media-devices" aria-label="Camera and microphone"><h3>Camera and microphone</h3>
       <MediaDeviceTest devices={['video', 'audio']} prepare={prepareMedia} buttonClassName={css.settingsDefaultBrowser} />
+    </section>}
+    {show('[name="sound"]') && <section className={css.settingsGroup} aria-label="Sound"><h3>Sound</h3>
+      <label className={css.settingsRow}><span>Website sound</span><select name="sound" value={state.sound ?? 'allow'} onChange={changeSetting}><option value="allow">Allow</option><option value="ask">Mute until allowed</option></select></label>
     </section>}
     {show('[data-setting-id="default-browser"]') && <section className={css.settingsGroup} aria-label="Default browser"><h3>Default browser</h3>
       <button data-setting-id="default-browser" className={css.settingsDefaultBrowser} onClick={makeDefault}>Make bmux the default browser</button>

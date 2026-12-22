@@ -155,6 +155,7 @@ Edit `~/.config/bmux/config.yaml`, or press Command+,. Changes reload automatica
 statusBar: top
 showBuildId: false
 showTabCloseButtons: false
+sound: allow
 clickMode:
   enabled: true
   doubleTapModifier: Option
@@ -197,6 +198,8 @@ keyboard:
 Set `showBuildId: true` to show a compact UTC build date (`261023.0652`) at the right of the status bar. Click it to open General settings with the version, commit, and full ISO 8601 build timestamp. It reloads live and defaults to off.
 
 Set `showTabCloseButtons: true` when you want close buttons on the internal-window labels.
+
+Set `sound: ask` to mute every website until you allow it under Site information > Permissions > Sound. There is no prompt. Choices are saved per site and profile, and a blocked site stays muted when `sound` is `allow`.
 
 `clickMode.doubleTapModifier` accepts `Option`, `Command`, `Control`, `Shift`, `Escape`, or `null`. Hint characters must be unique letters or digits and cannot include `r`, `c`, `d`, or `n`, which select click actions. The action-first link keys `f`, `h`, and `l` are ignored if present in an older `hintCharacters` setting. Click mode settings reload with the rest of the file.
 
