@@ -184,7 +184,7 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await page.keyboard.type('j'); await section(1); await page.keyboard.type('k'); await section(0)
   await find('article 9'); await section(2)
   // Clicking a focusable panel moves the cursor without leaving the panel outlined.
-  await page.getByText('file 2', { exact: true }).click(); await section(1)
+  await page.locator('nav p').nth(1).click(); await section(1)
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
 })
 
