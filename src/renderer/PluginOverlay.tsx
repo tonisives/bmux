@@ -65,6 +65,7 @@ let OverlayTabs = ({ begin, update, end }: { begin:(event:PointerEvent)=>void;up
   }
   return <header className={css.dockHeader} onPointerDown={begin} onPointerMove={update} onPointerUp={end} onPointerCancel={end}>
     {!overlay.bounds.collapsed && <OverlayZoom />}
+    {(overlay.bounds.collapsed || overlay.selectedTab !== 'agent') && <AgentLockToggle />}
     <nav className={`${appCss.panelTabs} ${css.panelTabs}`} role="tablist" aria-label="Pane panels" onKeyDown={keys}>{tabs.map(tab => {
       let selected = !overlay.bounds.collapsed && tab.id === overlay.selectedTab
       return <div key={tab.id} className={appCss.panelTab} role="presentation" data-selected={selected || undefined}>
@@ -72,7 +73,6 @@ let OverlayTabs = ({ begin, update, end }: { begin:(event:PointerEvent)=>void;up
         {!['agent','viewport'].includes(tab.id) && <DismissTab tab={tab} />}
       </div>
     })}</nav>
-    {(overlay.bounds.collapsed || overlay.selectedTab !== 'agent') && <AgentLockToggle />}
     {!overlay.bounds.collapsed && <nav aria-label="Overlay controls"><button aria-label="Minimize page overlay" title="Minimize page overlay" onClick={minimize}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" /></svg></button></nav>}
   </header>
 }
