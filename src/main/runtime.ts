@@ -1636,6 +1636,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let entry = Object.entries(keyboard.shortcuts).find(([key]) => matchesBinding(key, input))
       if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
       if (input.isComposing && isFindRepeat(shortcutAction(entry[1]))) return
+      // Like Vim splits inside tmux: Ctrl+H/J/K/L crosses page sections before panes.
+      let direction = input.control && !input.meta && !input.alt && !input.shift && /^pane-(left|down|up|right)$/.test(shortcutAction(entry[1])) ? ({ h: 'left', j: 'down', k: 'up', l: 'right' } as Record<string, string>)[input.key.toLowerCase()] : undefined
+      if (direction && selected && contents === selectedContents && pageTools?.sections(paneById(model, selected).pane.id!).includes(direction)) { contents.setIgnoreMenuShortcuts(true); return }
       // Escape must also reach websites so they can dismiss dialogs and overlays.
       if (input.key !== 'Escape' || shortcutAction(entry[1]) !== 'stop') event.preventDefault()
       dispatchBinding(entry[1], entry[0])

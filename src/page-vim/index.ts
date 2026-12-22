@@ -14,7 +14,7 @@ import { typingField } from './page-model'
 import css from './editor.css?inline'
 
 type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform, pageMotions: boolean) => void }
-let scope = globalThis as typeof globalThis & { bmuxPageVim?: PageVim; bmuxVimEditing?: boolean }
+let scope = globalThis as typeof globalThis & { bmuxPageVim?: PageVim; bmuxVimEditing?: boolean; bmuxVimSections?: string[]; bmuxKeyboardFocusReport?: () => void }
 
 let relativeLineNumber = (line: number, state: EditorState) => {
   let current = state.doc.lineAt(state.selection.main.head).number
@@ -258,6 +258,7 @@ let install = (): PageVim => {
   let motions = createPageMode({
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active },
+    reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     edit: (field, key) => {
       let editable = enabled && textField(field)
       if (editable) open(editable, key)
