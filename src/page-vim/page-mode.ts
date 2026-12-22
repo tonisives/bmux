@@ -430,11 +430,14 @@ export let createPageMode = (options: Options) => {
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
     reveal(block); schedule()
   }
-  let release = (event: KeyboardEvent) => {
+  let released = (event: KeyboardEvent) => {
     if (on && event.isTrusted && !typing() && !prompt() && pageKey(event, { visual: false, pending: true }) !== 'pass') event.stopImmediatePropagation()
   }
+  // Panels that take focus on a click would be outlined at the next key.
+  let release = () => { let active = deepActive(); if (active instanceof HTMLElement && active !== document.body && !active.matches(controls) && !typing()) active.blur() }
   let clicked = (event: MouseEvent) => {
     if (!event.isTrusted || typing()) return
+    release()
     let caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: model.roots })
     let found = caret && model.find(caret.offsetNode, caret.offset)
     if (found) { if (state().visualMode) send(['<Esc>']); place(found.line, found.ch) }
@@ -453,7 +456,7 @@ export let createPageMode = (options: Options) => {
   })
   let clearCopy = () => { clearTimeout(copyTimer); copied = [] }
 
-  let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', release], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused]]
+  let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', released], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused]]
   let enter = () => {
     if (on) return
     model = page()
@@ -486,7 +489,7 @@ export let createPageMode = (options: Options) => {
     let start = same ? resumed ?? inView(chosen) : inView(chosen) ?? resumed
     place(start?.line ?? startOf(lines)?.index ?? 0, start?.ch ?? 0)
     for (let [type, listener] of listeners) window.addEventListener(type, listener as EventListener, true)
-    watch(); reveal(); draw()
+    release(); watch(); reveal(); draw()
   }
   let exit = () => {
     if (!on) return

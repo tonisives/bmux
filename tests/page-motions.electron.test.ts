@@ -20,7 +20,7 @@ let styles = `body { font: 16px/24px monospace; margin: 40px; } main { width: 50
 let files = Array.from({ length: 14 }, (_, index) => `<p>file ${index + 1}</p>`).join(''), paragraphs = Array.from({ length: 20 }, (_, index) => `<p>article ${index + 1}</p>`).join('')
 let sections = `<!doctype html><title>Page sections fixture</title><link rel="stylesheet" href="/sections.css">
 <header><b>Site</b><button id="open" type="button">Type / to search</button></header><h2>Hidden heading</h2>
-<div><nav>${files}</nav><article><h1>Issue</h1><ul><li><input id="task" type="checkbox"><span>write the mark first</span></li></ul>${paragraphs}</article></div>
+<div><nav tabindex="0">${files}</nav><article><h1>Issue</h1><ul><li><input id="task" type="checkbox"><span>write the mark first</span></li></ul>${paragraphs}</article></div>
 <dialog><input id="query" role="combobox" aria-label="Search"></dialog><script src="/sections.js"></script>`
 let sectionStyles = `body { font: 14px/24px monospace; margin: 24px; width: 460px; } header { display: flex; justify-content: space-between; } h1, p, ul { margin: 0; padding: 0; font-size: 14px; } h2 { position: absolute; clip-path: circle(0); } div { display: flex; } nav { width: 130px; } article { width: 300px; } li { list-style: none; }`
 let sectionScript = `let dialog = document.querySelector('dialog'); document.querySelector('#open').addEventListener('click', () => setTimeout(() => { dialog.showModal(); document.querySelector('#query').focus() }, 150))`
@@ -168,7 +168,7 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await expect.poll(() => overlay().locator('.number').count()).toBeGreaterThan(5)
   let gutter = await overlay().locator('.number').evaluateAll(numbers => numbers.map(number => { let box = number.getBoundingClientRect(); return { right: Math.round(box.right), top: Math.round(box.top) } }))
   expect(new Set(gutter.map(number => number.right)).size).toBe(1); expect(new Set(gutter.map(number => number.top)).size).toBe(gutter.length)
-  await page.keyboard.type('4j')
+  await page.keyboard.type('4j0')
   let line = await overlay().getAttribute('data-line')
   await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await expect(overlay()).toHaveAttribute('data-line', line!)
   await page.keyboard.press('Control+h'); await section(1)
@@ -182,6 +182,9 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await page.keyboard.type('yy'); await expect.poll(copied).toBe('Site Type / to search\n')
   await page.keyboard.type('j'); await section(1); await page.keyboard.type('k'); await section(0)
   await find('article 9'); await section(2)
+  // Clicking a focusable panel moves the cursor without leaving the panel outlined.
+  await page.getByText('file 2', { exact: true }).click(); await section(1)
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
 })
 
 test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
