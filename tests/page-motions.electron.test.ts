@@ -168,15 +168,16 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await expect.poll(() => overlay().locator('.number').count()).toBeGreaterThan(5)
   let gutter = await overlay().locator('.number').evaluateAll(numbers => numbers.map(number => { let box = number.getBoundingClientRect(); return { right: Math.round(box.right), top: Math.round(box.top) } }))
   expect(new Set(gutter.map(number => number.right)).size).toBe(1); expect(new Set(gutter.map(number => number.top)).size).toBe(gutter.length)
-  await page.keyboard.type('4j0')
-  let line = await overlay().getAttribute('data-line')
-  await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await expect(overlay()).toHaveAttribute('data-line', line!)
+  // Lines are numbered through the page: one header row, 14 files, then the article.
+  let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
+  await line(15); await page.keyboard.type('4j0'); await line(19)
+  await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await line(19)
   await page.keyboard.press('Control+h'); await section(1)
-  await page.keyboard.type('G'); let last = await overlay().getAttribute('data-line')
-  await page.keyboard.type('5j'); await section(1); await expect(overlay()).toHaveAttribute('data-line', last!)
+  await page.keyboard.type('G'); await line(14)
+  await page.keyboard.type('5j0yy'); await expect.poll(copied).toBe('file 14\n'); await line(14)
   await page.screenshot({ path: info.outputPath('page-sections.png') })
-  await page.keyboard.press('Control+l'); await section(2); await expect(overlay()).toHaveAttribute('data-line', line!)
-  await page.keyboard.press('Control+h'); await section(1); await expect(overlay()).toHaveAttribute('data-line', last!)
+  await page.keyboard.press('Control+l'); await line(19)
+  await page.keyboard.press('Control+h'); await line(14)
   // The header is one row, and the concealed heading below it has no line.
   await page.keyboard.press('Control+k'); await section(0); await expect(overlay().locator('.number')).toHaveCount(0)
   await page.keyboard.type('yy'); await expect.poll(copied).toBe('Site Type / to search\n')
@@ -199,10 +200,10 @@ test('insert opens a search button, Enter toggles a task, and the cursor is reme
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL'); await section(0)
   await find('mark first'); await section(2); await page.keyboard.press('Enter')
   await expect(page.locator('#task')).toBeChecked()
-  await page.keyboard.type('3jw'); let place = [await overlay().getAttribute('data-line'), await overlay().getAttribute('data-column')]
+  let resumed = async () => { await expect(overlay()).toHaveAttribute('data-line', '19'); await expect(overlay()).toHaveAttribute('data-column', '8') }
+  await page.keyboard.type('3j0w'); await resumed()
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
-  await page.keyboard.press('Control+e')
-  await expect(overlay()).toHaveAttribute('data-line', place[0]!); await expect(overlay()).toHaveAttribute('data-column', place[1]!)
+  await page.keyboard.press('Control+e'); await resumed()
 })
 
 test('native Ctrl+L crosses page sections before bmux panes', async ({ desktop }) => {
