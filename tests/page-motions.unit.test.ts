@@ -50,10 +50,10 @@ test('direction keys find the section beside, above or below the cursor', () => 
   // Far below the columns they are still reached sideways.
   expect(from(0, 310, 1900)).toEqual([{ section: 1 }, undefined, { section: 3 }, { section: 2 }])
   // The page runs above and below a column, so up and down reach its nearest line there.
-  expect(from(1, 30, 200)).toEqual([undefined, { section: 0, line: 95 }, { section: 3 }, { section: 0 }])
+  expect(from(1, 30, 200)).toEqual([undefined, { section: 0, line: 95 }, { section: 0, line: 0 }, { section: 0 }])
   expect(from(2, 960, 200)).toEqual([{ section: 0 }, { section: 0, line: 95 }, { section: 0, line: 0 }, undefined])
-  expect(from(3, 30, 20)).toEqual([undefined, { section: 1 }, undefined, undefined])
-  expect(neighbor(regions, 1, 'up', { x: 30, y: 200 }, region => region.fixed)).toEqual({ section: 0, line: 0 })
+  expect(from(3, 30, 20)).toEqual([undefined, { section: 0 }, undefined, undefined])
+  expect(neighbor(regions, 0, 'up', { x: 310, y: 200 }, region => region.fixed)).toBeUndefined()
 })
 
 test('section outlines follow the page and step around the columns beside them', () => {

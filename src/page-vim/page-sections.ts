@@ -179,7 +179,7 @@ export let neighbor = (regions: Region[], current: number, direction: Direction,
 
 // Outlines a section as stacked bands that step around the columns beside it.
 export let bandsOf = (regions: Region[], index: number): Band[] => {
-  let here = regions[index], outer = spanOf([{ ...here.box, right: here.box.right + 6 }, ...here.parts]), cuts: { side: 'left' | 'right'; from: number; to: number; edge: number }[] = []
+  let here = regions[index], outer = spanOf([{ ...here.box, right: here.box.right + 8 }, ...here.parts]), cuts: { side: 'left' | 'right'; from: number; to: number; edge: number }[] = []
   for (let other of regions) {
     let relation = other === here || other.fixed !== here.fixed ? undefined : relate(here, other)
     if (!relation) continue

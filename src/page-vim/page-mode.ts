@@ -306,6 +306,7 @@ export let createPageMode = (options: Options) => {
     let previous = model, returned = next.root !== previous.root ? trail.map(place => next.find(place.node, place.offset)).find(Boolean) : undefined
     model = next
     measure(); watch()
+    cost = performance.now() - started
     if (next.text !== previous.text) {
       let starts: number[] = [], length = 0
       for (let line of next.lines) { starts.push(length); length += line.text.length + 1 }
