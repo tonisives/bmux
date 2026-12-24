@@ -10,6 +10,7 @@ type Options = {
   contents: WebContents
   focusSource?: string
   clipboard?: (text?: string) => Promise<string>
+  openLink?: () => Promise<boolean>
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<any>
   enabled: () => boolean
   styles: (url: string, ids: string[], classes: string[]) => string
@@ -165,8 +166,9 @@ export let createFrameCosmetics = (options: Options) => {
       if (![...session.keyboard?.values() ?? []].some(context => context.contextId === params.executionContextId)) return
       try {
         let request = JSON.parse(params.payload)
-        if (!Number.isSafeInteger(request.id) || !['read', 'write'].includes(request.operation) || (request.operation === 'write' && typeof request.text !== 'string')) return
-        void options.clipboard(request.operation === 'write' ? request.text : undefined).then(text => options.send('Runtime.evaluate', { contextId: params.executionContextId, expression: `globalThis.bmuxVimClipboardResolve(${request.id}, ${JSON.stringify(text)})`, timeout: 1000 }, session.id)).catch(() => undefined)
+        if (!Number.isSafeInteger(request.id) || !['read', 'write', 'link'].includes(request.operation) || (request.operation === 'write' && typeof request.text !== 'string')) return
+        let answer = request.operation === 'link' ? (options.openLink?.() ?? Promise.resolve(false)).then(shown => shown ? 'shown' : '', () => '') : options.clipboard(request.operation === 'write' ? request.text : undefined)
+        void answer.then(text => options.send('Runtime.evaluate', { contextId: params.executionContextId, expression: `globalThis.bmuxVimClipboardResolve(${request.id}, ${JSON.stringify(text)})`, timeout: 1000 }, session.id)).catch(() => undefined)
       } catch { /* Ignore malformed or expired editor requests. */ }
     } else if (method === 'Target.detachedFromTarget') remove(params.sessionId)
     else if (method === 'Page.frameNavigated' || method === 'Page.frameDetached') {

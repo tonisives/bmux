@@ -308,8 +308,11 @@ scrolling and text-input demonstration.
 ### Vim motions on pages (Labs)
 
 Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
-With no text field focused, press the `vim-editor` shortcut to start and Escape
-to exit; after a search, the first Escape clears the highlights. Starting again resumes where you left off.
+Press the `vim-editor` shortcut to start and Escape to exit; after a search, the
+first Escape clears the highlights. Starting again resumes where you left off.
+From a text field, Escape goes to the page unless the website uses it, and the
+shortcut opens the Vim editor first. Escape or the shortcut then leads from the
+editor to the page.
 
 | Keys | Action |
 | --- | --- |
@@ -320,9 +323,10 @@ to exit; after a search, the first Escape clears the highlights. Starting again 
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+K`, `Ctrl+L` | Move to the section on that side |
 | `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `zz`, `zt`, `zb` | Scroll |
 | `i`, `a`, `I`, `A` | Edit the field under the cursor, or open the search a button leads to. Escape in Normal mode returns to the page |
-| Enter | Open the link or button under the cursor, or toggle the checkbox of a list item |
+| Enter | On a link, choose how to open it with the [Click mode](#click-mode) keys, or press Enter again for a normal click. Otherwise press the button under the cursor or toggle the checkbox of a list item |
 
-Sidebars, columns and floating bars are separate sections. Relative line numbers
+Sidebars, columns and floating bars are separate sections with an outline; the
+rest of the page is one section. Click a section to go there. Relative line numbers
 show in the current section, and each section keeps its own cursor. Counts, `gg`
 and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
 `Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at

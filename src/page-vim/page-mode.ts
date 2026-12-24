@@ -4,12 +4,12 @@ import { getCM, vim, Vim } from '@replit/codemirror-vim'
 import { boxesFor, buildPage, closestAcross, copyLines, createClips, overlap, parentOf, runAt, typingField } from './page-model'
 import type { Box, PageLine, PageModel } from './page-model'
 import { pageKey, sectionKeys } from './page-keys'
-import { neighbor } from './page-sections'
-import type { Direction } from './page-sections'
+import { bandsOf, neighbor } from './page-sections'
+import type { Band, Direction, Region } from './page-sections'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './page.css?inline'
 
-type Options = { edit: (field: HTMLElement, key: string) => void; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void }
+type Options = { edit: (field: HTMLElement, key: string) => void; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean> }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 type Place = { node: Node; offset: number; text: string; line: number }
 let rebuilt = Annotation.define<boolean>()
@@ -65,7 +65,7 @@ export let createPageMode = (options: Options) => {
 
   let on = false, model: PageModel, view: EditorView, cm: NonNullable<ReturnType<typeof getCM>>
   let matches = false, screenKey = false, everywhere = false, trail: Place[] = [], left = new Map<string, { place: Place; selection: [Node | null, number] }>()
-  let home = 0, areas: Box[] = [], reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
+  let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
   let copied: { from: number; to: number }[] = [], copyTimer: ReturnType<typeof setTimeout> | undefined
   let frame = 0, settleTimer: ReturnType<typeof setTimeout> | undefined, rebuildTimer: ReturnType<typeof setTimeout> | undefined, cost = 0
   let observer = new MutationObserver(records => { if (records.some(record => record.target !== host)) scheduleRebuild() })
@@ -129,21 +129,66 @@ export let createPageMode = (options: Options) => {
     return result
   }
   let measure = () => {
-    areas = model.sections.map(({ from, to }) => model.lines.slice(from, to + 1).map(line => line.box).reduce((a, b) => ({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) })))
+    let clip = createClips(true), within = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
+    origin = { x: scrollX, y: scrollY }
+    // The outermost elements that hold text of one section only.
+    let owners = [new Map<Element, number>(), new Map<Element, number>()]
+    let holder = (element: Element, fixed: boolean) => element === model.root || fixed && getComputedStyle(element).position === 'fixed' ? null : parentOf(element)
+    for (let line of model.lines) for (let run of line.runs) {
+      let owner = owners[Number(line.fixed)]
+      for (let element: Element | null = run.element; element; element = holder(element, line.fixed)) {
+        let known = owner.get(element)
+        if (known === line.section || known === -1) break
+        owner.set(element, known === undefined ? line.section : -1)
+      }
+    }
+    regions = model.sections.map(({ from, to, fixed }, section) => {
+      let holders = new Set<Element>(), seen = new Set<Element>()
+      for (let line of model.lines.slice(from, to + 1)) for (let run of line.runs) {
+        let element = run.element, parent = holder(element, fixed)
+        while (!seen.has(element) && parent && owners[Number(fixed)].get(parent) === section) { seen.add(element); element = parent; parent = holder(element, fixed) }
+        if (!seen.has(element) && owners[Number(fixed)].get(element) === section) holders.add(element)
+      }
+      let parts = [...holders].slice(0, 500).map(element => overlap(element.getBoundingClientRect(), clip(element))).filter(part => part.right - part.left > 1 && part.bottom - part.top > 1).map(part => ({ left: part.left + scrollX, right: part.right + scrollX, top: part.top + scrollY, bottom: part.bottom + scrollY }))
+      let box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity }, rows: Region['rows'] = []
+      for (let index = from; index <= to; index++) {
+        let line = model.lines[index], limit = clip(line.runs[0].element)
+        let left = within(line.box.left, limit.left + scrollX, limit.right + scrollX), right = within(line.box.right, limit.left + scrollX, limit.right + scrollX)
+        let top = within(line.box.top, limit.top + scrollY, limit.bottom + scrollY), bottom = within(line.box.bottom, limit.top + scrollY, limit.bottom + scrollY)
+        box = { left: Math.min(box.left, left), right: Math.max(box.right, right), top: Math.min(box.top, top), bottom: Math.max(box.bottom, bottom) }
+        if (right > left && bottom > top) rows.push({ left, right, top, bottom, line: index })
+      }
+      return { box, rows, parts, fixed }
+    })
+    bands = regions.map((_, index) => bandsOf(regions, index))
+    // The window without the bars fixed to its edges, where the rest of the page shows.
+    open = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
+    for (let region of regions) if (region.fixed && !hidden(region)) for (let part of region.parts) {
+      let left = part.left - scrollX, right = part.right - scrollX, top = part.top - scrollY, bottom = part.bottom - scrollY
+      let wide = right - left > innerWidth * .6, tall = bottom - top > innerHeight * .6
+      if (wide === tall) continue
+      if (wide) { if (top < 8) open.top = Math.max(open.top, bottom); else if (bottom > innerHeight - 8) open.bottom = Math.min(open.bottom, top) }
+      else if (left < 8) open.left = Math.max(open.left, right)
+      else if (right > open.right - 8) open.right = Math.min(open.right, left)
+    }
   }
+  // Skip links and closed panels wait outside the window.
+  let hidden = ({ box }: Region) => box.bottom - origin.y < 4 || box.top - origin.y > innerHeight - 4 || box.right - origin.x < 4 || box.left - origin.x > innerWidth - 4
+  // Fixed sections stay in place while the page scrolls under them.
+  let offsetOfSection = (section: number) => regions[section]?.fixed ? origin : { x: scrollX, y: scrollY }
   let toward = (direction: Direction, edge = false) => {
     let { line: index, ch } = head(), line = model.lines[index], box = line && (cursorBox(line, ch) ?? viewportBox(line))
-    return box && neighbor(areas, line.section, direction, { x: box.left + scrollX, y: (box.top + box.bottom) / 2 + scrollY }, edge ? index => model.sections[index].fixed : undefined)
+    return box && neighbor(regions, line.section, direction, { x: box.left + scrollX, y: (box.top + box.bottom) / 2 + scrollY }, region => region.fixed && (edge || hidden(region)))
   }
   // Sections keep their own cursor, like panes. A first visit starts level with the last cursor.
   // Plain j and k flow into the next section, but not into bars that float over the page.
   let visit = (direction: Direction, edge = false) => {
-    let section = toward(direction, edge)
-    if (section === undefined) return
-    let from = model.lines[head().line].box, { from: first, to: last } = model.sections[section], found = edge ? undefined : recall(section)
+    let target = toward(direction, edge)
+    if (!target) return
+    let { section } = target, from = model.lines[head().line].box, { from: first, to: last } = model.sections[section], found = edge || target.line !== undefined ? undefined : recall(section)
     remember()
     let seen = visible().filter(item => item.line.section === section), level = seen.length ? seen[nearest(seen.map(item => item.line), from, false)].index : nearest(model.lines.slice(first, last + 1), from, false) + first
-    let line = found?.line ?? (direction === 'down' ? first : direction === 'up' ? last : level)
+    let line = target.line ?? found?.line ?? (direction === 'down' ? first : direction === 'up' ? last : level)
     place(line, found?.ch ?? 0)
   }
 
@@ -166,7 +211,33 @@ export let createPageMode = (options: Options) => {
     let query = matches ? Vim.getVimGlobalState_().query as RegExp | undefined : undefined
     let pattern = query && new RegExp(query.source, query.ignoreCase ? 'gi' : 'g')
     let lines = visible(), section = model.lines[current.line]?.section, heights: number[] = []
-    let numbered = lines.filter(({ line }) => line.section === section), gutter = Math.min((areas[section]?.left ?? 0) - scrollX, ...numbered.map(({ line, box }) => edge(line, box)))
+    let shapes = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), whole = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
+    for (let index of [...bands.keys()].sort((a, b) => Number(a === section) - Number(b === section))) {
+      let { x, y } = offsetOfSection(index), shape = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      let { fixed } = regions[index], limit = fixed ? whole : open
+      if (fixed && hidden(regions[index])) continue
+      // Edges past the window stay out of view, so an open side means the section goes on.
+      let top = (value: number) => Math.max(limit.top ? limit.top + 1 : 1 - y, value), bottom = (value: number) => limit.bottom < innerHeight ? Math.min(limit.bottom - 1, value) : value
+      let sides = bands[index].map((band, order) => ({ left: Math.max(limit.left, band.left - x) + 1, right: Math.min(limit.right, band.right - x) - 1, top: top(band.top - y + (order ? 0 : 1)), bottom: bottom(band.bottom - y - (order < bands[index].length - 1 ? 0 : 1)) })).filter(side => side.bottom > side.top && side.right > side.left)
+      if (!sides.length) continue
+      let points = [...sides.flatMap(side => [[side.right, side.top], [side.right, side.bottom]]), ...sides.toReversed().flatMap(side => [[side.left, side.bottom], [side.left, side.top]])]
+      shape.setAttribute('class', index === section ? 'frame current' : 'frame')
+      shape.setAttribute('d', `M${points.map(point => point.map(Math.round).join(' ')).join('L')}Z`)
+      shapes.append(shape)
+    }
+    nodes.append(shapes)
+    // One gutter for each stretch of the section, left of all its text.
+    let gutters = new Map<number, number>(), numbered = lines.filter(({ line }) => line.section === section), offset = offsetOfSection(section)
+    let textAt = (box: Box) => (bands[section].find(band => (box.top + box.bottom) / 2 <= band.bottom - offset.y) ?? bands[section].at(-1))?.text ?? 0
+    for (let { line, box } of numbered) { let text = textAt(box); gutters.set(text, Math.min(gutters.get(text) ?? text - offset.x, edge(line, box))) }
+    let number = (text: string, box: Box, name = 'number') => {
+      let node = document.createElement('div')
+      node.className = name; node.textContent = text
+      node.style.cssText = `left:${Math.max(text.length * 6 + 3, gutters.get(textAt(box))! - 4)}px;top:${(box.top + box.bottom) / 2}px`
+      nodes.append(node)
+    }
+    let here = numbered.find(({ index }) => index === current.line)
+    if (here) { number(String(current.line - model.sections[section].from + 1), here.box, 'number current'); heights.push((here.box.top + here.box.bottom) / 2) }
     for (let { index, line, box } of lines) {
       let start = view.state.doc.line(index + 1).from
       for (let range of ranges) {
@@ -179,10 +250,7 @@ export let createPageMode = (options: Options) => {
       let middle = (box.top + box.bottom) / 2
       if (heights.some(height => Math.abs(height - middle) < 9)) continue
       heights.push(middle)
-      let number = document.createElement('div')
-      number.className = 'number'; number.textContent = String(Math.abs(index - current.line))
-      number.style.cssText = `left:${Math.max(number.textContent.length * 6 + 1, gutter - 4)}px;top:${middle}px;color:${color(line.block)}`
-      nodes.append(number)
+      number(String(Math.abs(index - current.line)), box)
     }
     let line = model.lines[current.line], cursor = line && cursorBox(line, current.ch), run = line && runAt(line, current.ch)
     if (cursor && run) add(run.field ? 'cursor field' : 'cursor', cursor, color(run.element))
@@ -234,6 +302,7 @@ export let createPageMode = (options: Options) => {
     cost = performance.now() - started
     // A route change can leave the page empty for a moment; keep the last text until it fills.
     if (!next.lines.length) return
+    if (next.root !== model.root) { asked = undefined; if (next.root !== document.body) remember() }
     let previous = model, returned = next.root !== previous.root ? trail.map(place => next.find(place.node, place.offset)).find(Boolean) : undefined
     model = next
     measure(); watch()
@@ -353,16 +422,19 @@ export let createPageMode = (options: Options) => {
     if (typing()) {
       // Escape leaves a native field the way it leaves insert mode.
       if (event.key !== 'Escape' || options.editing() || event.isComposing) return
-      let field = deepActive()
-      // A field we opened from a button usually closes on Escape by itself.
-      if (field === opened) { opened = undefined; setTimeout(() => { if (on && deepActive() === field) (field as HTMLElement).blur() }, 150); return }
+      let field = deepActive() as HTMLElement
+      // Search boxes and dialogs usually close on Escape by themselves; drafts must not.
+      if (field === opened || field instanceof HTMLInputElement) { opened = undefined; leave(event, field); return }
       event.preventDefault(); event.stopImmediatePropagation()
-      ;(deepActive() as HTMLElement | null)?.blur?.()
+      field.blur()
       return
     }
     if (prompt() && root.activeElement === prompt()) { if (event.key === 'Escape') matches = false; return }
     let waiting = pending(), action = pageKey(event, { visual: state().visualMode, pending: waiting })
     if (action === 'pass') return
+    delete host.dataset.link
+    // The first Escape in a dialog is the page's, to close it.
+    if (event.key === 'Escape' && !state().visualMode && !waiting && !matches && model.root !== document.body && asked !== model.root) { asked = model.root; return }
     event.preventDefault(); event.stopImmediatePropagation()
     // Keys typed while the page opens its field belong to that field.
     if (queued !== undefined && event.key.length === 1 && !event.ctrlKey) { queued += event.key; return }
@@ -399,8 +471,13 @@ export let createPageMode = (options: Options) => {
       else if (checkbox) checkbox.click()
       else {
         // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
-        let box = cursorBox(model.lines[line], ch), over = box && deepestAt((box.left + box.right) / 2, (box.top + box.bottom) / 2)[0]
-        ;(over instanceof HTMLElement ? over : run.element as HTMLElement).click?.()
+        let box = cursorBox(model.lines[line], ch), point = box ? { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 } : undefined, over = point ? deepestAt(point.x, point.y)[0] : undefined
+        let target = over instanceof HTMLElement ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
+        if (box && point && link instanceof HTMLAnchorElement && /^(https?|file):$/.test(link.protocol)) {
+          let { x, y } = point, around = [...link.getClientRects()].find(rect => rect.left <= x && rect.right >= x && rect.top <= y && rect.bottom >= y) ?? box
+          host.dataset.link = JSON.stringify({ x: around.left, y: around.top, width: around.right - around.left, height: around.bottom - around.top, point, title: link.textContent.trim().slice(0, 80), url: link.href })
+          void options.link().then(shown => { if (!shown && target.isConnected) target.click() })
+        } else target.click?.()
       }
       return
     } else if (action === 'section') {
@@ -431,15 +508,28 @@ export let createPageMode = (options: Options) => {
     reveal(block); schedule()
   }
   let released = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && asked === model.root) return
     if (on && event.isTrusted && !typing() && !prompt() && pageKey(event, { visual: false, pending: true }) !== 'pass') event.stopImmediatePropagation()
   }
   // Panels that take focus on a click would be outlined at the next key.
   let release = () => { let active = deepActive(); if (active instanceof HTMLElement && active !== document.body && !active.matches(controls) && !typing()) active.blur() }
+  // A click on empty space goes to the closest line of the section around it.
+  let nearby = (x: number, y: number) => {
+    let inside = (section: number) => { let offset = offsetOfSection(section); return bands[section].some(band => band.left - offset.x <= x && band.right - offset.x >= x && band.top - offset.y <= y && band.bottom - offset.y >= y) }
+    let section = [...bands.keys()].sort((a, b) => Number(regions[b].fixed) - Number(regions[a].fixed)).find(inside)
+    let away = (value: number, from: number, to: number) => Math.max(from - value, value - to, 0), distance = ({ line }: { line: PageLine }) => { let box = viewportBox(line); return away(y, box.top, box.bottom) * 4 + away(x, box.left, box.right) }
+    let lines = visible().filter(({ line }) => line.section === section)
+    if (!lines.length) return
+    let { index, line } = lines.reduce((a, b) => distance(b) < distance(a) ? b : a)
+    let sideways = (run: PageLine['runs'][number]) => { let box = boxesFor(line, run.ch, run.ch + run.text.length)[0]; return box ? away(x, box.left, box.right) : Infinity }
+    return { line: index, ch: line.runs.reduce((a, b) => sideways(b) < sideways(a) ? b : a).ch }
+  }
   let clicked = (event: MouseEvent) => {
     if (!event.isTrusted || typing()) return
     release()
     let caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: model.roots })
-    let found = caret && model.find(caret.offsetNode, caret.offset)
+    let found = caret && model.find(caret.offsetNode, caret.offset), box = found && viewportBox(model.lines[found.line])
+    if (!box || event.clientY < box.top - 4 || event.clientY > box.bottom + 4) found = nearby(event.clientX, event.clientY) ?? found
     if (found) { if (state().visualMode) send(['<Esc>']); place(found.line, found.ch) }
   }
   // Native fields keep the keyboard until they lose focus.
@@ -495,7 +585,7 @@ export let createPageMode = (options: Options) => {
     if (!on) return
     let spot = placeAt(head()), selection = getSelection()
     if (spot) left.set(address(), { place: spot, selection: [selection?.focusNode ?? null, selection?.focusOffset ?? 0] })
-    on = false
+    on = false; asked = undefined; delete host.dataset.link
     for (let [type, listener] of listeners) window.removeEventListener(type, listener as EventListener, true)
     observer.disconnect(); clearCopy()
     clearTimeout(settleTimer); clearTimeout(rebuildTimer); clearTimeout(queueTimer); rebuildTimer = undefined; trail = []
@@ -503,6 +593,21 @@ export let createPageMode = (options: Options) => {
     options.changed(false); options.reachable([])
     view.destroy(); layer.replaceChildren(); host.remove()
   }
+  // Returns from a field to the page, with the cursor on that field.
+  let resume = (field: HTMLElement, start: boolean) => {
+    if (!on && !start) return
+    field.blur()
+    if (on) { options.changed(true); rebuild() } else enter()
+    let found = on && model.find(field, 0)
+    if (found) place(found.line, found.ch)
+    schedule()
+  }
+  // Escape in a native field: the page may use it first, such as to close a list.
+  let leave = (event: KeyboardEvent, field: HTMLElement) => setTimeout(() => {
+    let active = deepActive()
+    if (options.editing() || active === field && event.defaultPrevented || active !== field && active && typingField(active)) return
+    resume(field, true)
+  }, 150)
   for (let type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, event => { event.stopPropagation(); schedule() })
   root.addEventListener('focusout', () => queueMicrotask(() => { if (on) { reveal(); schedule() } }))
 
@@ -510,14 +615,8 @@ export let createPageMode = (options: Options) => {
     get on() { return on },
     toggle: () => { if (on) exit(); else enter() },
     exit,
-    // Called when a field's editor closes: return to the page with the cursor on that field.
-    resume: (field: HTMLElement) => {
-      if (!on) return
-      options.changed(true); field.blur(); rebuild()
-      let found = model.find(field, 0)
-      if (found) place(found.line, found.ch)
-      schedule()
-    },
+    resume,
+    leave,
     copy: (linewise: boolean) => {
       let ranges = view.state.selection.ranges.map(({ from, to }) => ({ from, to }))
       let text = ranges.map(range => {

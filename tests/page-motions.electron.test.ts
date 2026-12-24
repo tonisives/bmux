@@ -151,56 +151,90 @@ test('page motions own keys while active and give them back on exit', async ({ d
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
   await start(); await find('tree item'); await page.keyboard.press('Enter')
   await expect(page.locator('#tree')).toHaveText('opened')
-  await find('journal link'); await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(`${origin}/next`)
+})
+
+test('Enter on a link asks how to open it, and fields lead back to the page', async ({ desktop }, info) => {
+  await launch(desktop, true)
+  let focus = () => application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
+  let press = (...keys: string[]) => sendNativeKeys(application, keys.map(keyCode => ({ keyCode })))
+  let actions = chrome.getByRole('group', { name: 'Click mode actions' })
+  let ask = async () => { await focus(); await press('Enter'); await expect(actions).toHaveCount(1); await expect(page.locator('[data-bmux-click-mode]')).toHaveCount(1) }
+  await start(); await find('journal link')
+  await ask(); await page.screenshot({ path: info.outputPath('page-link.png') })
+  await press('Escape'); await expect(actions).toHaveCount(0); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  let panes = () => chrome.evaluate(async () => (await (window as any).bmux.state()).model.sessions.flatMap((session: any) => session.windows).flatMap((window: any) => window.panes).length)
+  expect(await panes()).toBe(1)
+  await ask(); await press('l'); await expect.poll(panes).toBe(2)
+  await expect.poll(() => application.context().pages().filter(page => page.url() === `${origin}/next`).length).toBe(1)
+  await expect(page).toHaveURL(`${origin}/review`)
+  // A field the mouse opened returns to the page like one opened with i.
+  let editor = page.locator('[data-bmux-vim]'), comment = page.locator('#comment'), secret = page.locator('#secret')
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await comment.click(); await page.keyboard.press('Control+e'); await expect(editor).toHaveAttribute('data-mode', 'NORMAL')
+  await page.keyboard.press('Escape'); await expect(editor).toHaveCount(0); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await comment.click(); await page.keyboard.press('Control+e'); await expect(editor).toHaveCount(1)
+  await page.keyboard.press('Control+e'); await expect(editor).toHaveCount(0); await expect(overlay()).toHaveCount(1)
+  // Without the editor, Escape and the shortcut leave the field too.
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await secret.click(); await page.keyboard.press('Escape'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await secret.click(); await page.keyboard.press('Control+e'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
 })
 
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
 let startSections = async () => {
   await page.locator('h1').click(); await page.keyboard.press('Control+e')
-  await section(2)
+  await section(0)
 }
+let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
 
 test('page sections number one column at a time and keep their own cursor', async ({ desktop }, info) => {
   await launch(desktop, true, '/sections', '#open')
   await startSections()
   // One straight gutter, one number per row.
   await expect.poll(() => overlay().locator('.number').count()).toBeGreaterThan(5)
-  let gutter = await overlay().locator('.number').evaluateAll(numbers => numbers.map(number => { let box = number.getBoundingClientRect(); return { right: Math.round(box.right), top: Math.round(box.top) } }))
+  // The header has its own gutter, left of the files.
+  let gutter = await overlay().locator('.number:not(.current)').evaluateAll(numbers => numbers.map(number => { let box = number.getBoundingClientRect(); return { right: Math.round(box.right), top: Math.round(box.top) } }).slice(1))
   expect(new Set(gutter.map(number => number.right)).size).toBe(1); expect(new Set(gutter.map(number => number.top)).size).toBe(gutter.length)
-  // Lines are numbered through the page: one header row, 14 files, then the article.
-  let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
-  await line(15); await page.keyboard.type('4j0'); await line(19)
-  await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await line(19)
+  // The header and the article are one section of 23 rows, then come 14 files. Both are outlined.
+  let current = overlay().locator('.number.current')
+  await expect(overlay().locator('.frame')).toHaveCount(2); await expect(overlay().locator('.frame.current')).toHaveCount(1)
+  await line(1); await expect(current).toHaveText('2'); await page.keyboard.type('4j0'); await line(5); await expect(current).toHaveText('6')
+  await page.keyboard.type('vjey'); await expect.poll(copied).toBe('article 3\narticle'); await line(5)
   await page.keyboard.press('Control+h'); await section(1)
-  await page.keyboard.type('G'); await line(14)
-  await page.keyboard.type('5j0yy'); await expect.poll(copied).toBe('file 14\n'); await line(14)
+  await page.keyboard.type('G'); await line(36)
+  await page.keyboard.type('5j0yy'); await expect.poll(copied).toBe('file 14\n'); await line(36)
   await page.screenshot({ path: info.outputPath('page-sections.png') })
-  await page.keyboard.press('Control+l'); await line(19)
-  await page.keyboard.press('Control+h'); await line(14)
-  // The header is one row, and the concealed heading below it has no line.
-  await page.keyboard.press('Control+k'); await section(0); await expect(overlay().locator('.number')).toHaveCount(0)
+  await page.keyboard.press('Control+l'); await line(5)
+  await page.keyboard.press('Control+h'); await line(36)
+  // The header is one row above both columns, and the concealed heading below it has no line.
+  await page.keyboard.press('Control+k'); await section(0); await line(0)
   await page.keyboard.type('yy'); await expect.poll(copied).toBe('Site Type / to search\n')
-  await page.keyboard.type('j'); await section(1); await page.keyboard.type('k'); await section(0)
-  await find('article 9'); await section(2)
+  await page.keyboard.type('jk'); await line(0)
+  await find('article 9'); await section(0)
   // Clicking a focusable panel moves the cursor without leaving the panel outlined.
-  await page.locator('nav p').nth(1).click(); await section(1)
+  await page.locator('nav p').nth(1).click(); await section(1); await line(24)
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
+  // So does clicking the empty space of a section.
+  await page.locator('article p').nth(4).click(); await section(0); await line(7)
+  let side = (await page.locator('nav').boundingBox())!
+  await page.mouse.click(side.x + 20, side.y + side.height - 10); await section(1); await line(36)
 })
 
 test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
   await launch(desktop, true, '/sections', '#open')
   await startSections()
-  await page.keyboard.press('Control+k'); await section(0)
+  await page.keyboard.type('gg'); await line(0)
   // The dialog opens late; keys typed before it does still reach its field.
   await page.keyboard.type('ifoo')
   await expect(page.locator('#query')).toBeFocused(); await expect(page.locator('#query')).toHaveValue('foo')
   await page.keyboard.type(' bar'); await expect(page.locator('#query')).toHaveValue('foo bar')
   await page.keyboard.press('Escape'); await expect(page.locator('dialog')).not.toBeVisible()
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL'); await section(0)
-  await find('mark first'); await section(2); await page.keyboard.press('Enter')
+  await find('mark first'); await section(0); await page.keyboard.press('Enter')
   await expect(page.locator('#task')).toBeChecked()
-  let resumed = async () => { await expect(overlay()).toHaveAttribute('data-line', '19'); await expect(overlay()).toHaveAttribute('data-column', '8') }
+  let resumed = async () => { await expect(overlay()).toHaveAttribute('data-line', '5'); await expect(overlay()).toHaveAttribute('data-column', '8') }
   await page.keyboard.type('3j0w'); await resumed()
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
   await page.keyboard.press('Control+e'); await resumed()
@@ -219,7 +253,7 @@ test('native Ctrl+L crosses page sections before bmux panes', async ({ desktop }
   await startSections()
   let press = (keyCode: string) => sendNativeKeys(application, [{ keyCode, modifiers: ['control'] }])
   await press('h'); await section(1); await selected(left)
-  await press('l'); await section(2); await selected(left)
+  await press('l'); await section(0); await selected(left)
   await press('l'); await selected(right.id)
-  await press('h'); await selected(left); await section(2)
+  await press('h'); await selected(left); await section(0)
 })

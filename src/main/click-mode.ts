@@ -3,9 +3,9 @@ import type { FrameContext } from './frame-cosmetics'
 import { generateHints, usableHintCharacters } from '../shared/click-mode'
 import type { ClickAction, ClickModeSettings, DoubleTapInput } from '../shared/click-mode'
 
-type ScanResult = { index: number; x: number; y: number; width: number; height: number; role: string; title: string; url: string | null }
+type ScanResult = { index: number; x: number; y: number; width: number; height: number; role: string; title: string; url: string | null; point?: { x: number; y: number } }
 type Candidate = ScanResult & { frame: FrameContext; hint: string }
-type ActiveMode = { clientId: string; tabId: string; contents: WebContents; contexts: FrameContext[]; candidates: Candidate[]; input: string; action: ClickAction; wrongSecondKey: boolean; settings: ClickModeSettings; version: number }
+type ActiveMode = { clientId: string; tabId: string; contents: WebContents; contexts: FrameContext[]; candidates: Candidate[]; input: string; action: ClickAction; wrongSecondKey: boolean; settings: ClickModeSettings; version: number; link: boolean; chosen?: boolean }
 type Options = {
   frames: (tabId: string, expression: string) => Promise<FrameContext[]>
   valid: (clientId: string, tabId: string, contents: WebContents) => boolean
@@ -16,15 +16,17 @@ type Options = {
 
 let linkAction = (action: ClickAction): action is Extract<ClickAction, 'float' | 'split-left' | 'split-right'> => action === 'float' || action === 'split-left' || action === 'split-right'
 
-let installClickMode = (token: string) => {
-  type Hint = { index: number; hint: string; x: number; y: number }
+let installClickMode = (token: string, link: boolean) => {
+  type Hint = { index: number; hint: string; x: number; y: number; width: number; height: number }
   type Style = { fontSize: number; opacity: number; backgroundColor: string; textColor: string }
   let scope = globalThis as typeof globalThis & { __bmuxClickMode?: { token: string; elements: Element[]; host: HTMLElement; shadow: ShadowRoot; render: (hints: Hint[], input: string, action: string, style: Style, shake: boolean) => void; remove: () => void } }
   scope.__bmuxClickMode?.remove()
   let selector = 'a[href],button,input:not([type="hidden"]),textarea,select,label,summary,details,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="radio"],[role="textbox"],[role="combobox"],[role="option"],[role="switch"],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"])'
-  let roots: (Document | ShadowRoot)[] = [document]
+  // Vim motions name the one link under their cursor.
+  let named = link ? document.querySelector<HTMLElement>('[data-bmux-vim-page]')?.dataset.link : undefined
+  let roots: (Document | ShadowRoot)[] = link ? [] : [document]
   for (let cursor = 0; cursor < roots.length; cursor++) for (let element of roots[cursor].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
-  let seen = new Set<Element>(), positions = new Set<string>(), elements: Element[] = [], results: ScanResult[] = []
+  let seen = new Set<Element>(), positions = new Set<string>(), elements: Element[] = [], results: ScanResult[] = named ? [{ ...JSON.parse(named), index: 0, role: 'link' }] : []
   for (let root of roots) for (let element of root.querySelectorAll(selector)) {
     if (results.length >= 500 || seen.has(element)) continue
     seen.add(element)
@@ -61,6 +63,11 @@ let installClickMode = (token: string) => {
     shadow.append(style)
     for (let item of hints) {
       if (input && !item.hint.startsWith(input)) continue
+      if (!item.hint) {
+        let outline = document.createElement('span')
+        outline.style.cssText = `all:initial;position:fixed;box-sizing:border-box;left:${item.x - 3}px;top:${item.y - 3}px;width:${item.width + 6}px;height:${item.height + 6}px;border:2px solid ${settings.backgroundColor};border-radius:3px;`
+        shadow.append(outline); continue
+      }
       let label = document.createElement('span'), matched = item.hint.slice(0, input.length), remaining = item.hint.slice(input.length)
       label.style.cssText = `all:initial;position:fixed;left:${item.x + 2}px;top:${item.y + 2}px;background:${settings.backgroundColor};color:${settings.textColor};font:700 ${settings.fontSize}px/1.25 ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 4px;border:1px solid rgba(0,0,0,.2);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,.4);opacity:${settings.opacity};letter-spacing:.5px;white-space:nowrap;${shake ? 'animation:bmux-click-shake .25s linear;' : ''}`
       if (matched) { let prefix = document.createElement('span'); prefix.textContent = matched; prefix.style.opacity = '.4'; label.append(prefix) }
@@ -83,23 +90,26 @@ export let createClickMode = (options: Options) => {
     let visible = linkAction(mode.action) ? mode.candidates.filter(candidate => candidate.url) : mode.candidates
     for (let context of mode.contexts) {
       let style = { fontSize: mode.settings.fontSize, opacity: mode.settings.opacity, backgroundColor: mode.settings.backgroundColor, textColor: mode.settings.textColor }
-      let hints = visible.filter(candidate => candidate.frame === context).map(({ index, hint, x, y }) => ({ index, hint, x, y }))
+      let hints = visible.filter(candidate => candidate.frame === context).map(({ index, hint, x, y, width, height }) => ({ index, hint, x, y, width, height }))
       void context.evaluate(clickModeCall('render', [hints, mode.input, mode.action, style, shake])).catch(() => undefined)
     }
   }
-  let activate = async (clientId: string, tabId: string, contents: WebContents, settings: ClickModeSettings) => {
+  let activate = async (clientId: string, tabId: string, contents: WebContents, settings: ClickModeSettings, link = false) => {
     cancel()
-    if (!settings.enabled || contents.isDestroyed()) return false
+    if (!settings.enabled && !link || contents.isDestroyed()) return false
     let activation = version, token = `${Date.now()}-${activation}`
-    active = { clientId, tabId, contents, contexts: [], candidates: [], input: '', action: 'normal', wrongSecondKey: false, settings, version: activation }
+    active = { clientId, tabId, contents, contexts: [], candidates: [], input: '', action: 'normal', wrongSecondKey: false, settings, version: activation, link }
+    // Keys typed before the page answers already belong to the prompt.
+    if (link) options.changed()
     try {
-      let contexts = await options.frames(tabId, `(${installClickMode.toString()})(${JSON.stringify(token)})`)
+      let contexts = await options.frames(tabId, `(${installClickMode.toString()})(${JSON.stringify(token)}, ${link})`)
       if (!active || active.version !== activation || !options.valid(clientId, tabId, contents)) { for (let context of contexts) void context.evaluate(clickModeCall('remove')).catch(() => undefined); return false }
-      let scanned = contexts.flatMap(frame => Array.isArray(frame.value) ? (frame.value as ScanResult[]).map(result => ({ ...result, frame })) : []).slice(0, 500)
-      let hints = generateHints(scanned.length, usableHintCharacters(settings.hintCharacters))
+      let scanned = contexts.flatMap(frame => Array.isArray(frame.value) ? (frame.value as ScanResult[]).map(result => ({ ...result, frame })) : []).slice(0, link ? 1 : 500)
+      let hints = link ? [''] : generateHints(scanned.length, usableHintCharacters(settings.hintCharacters))
       active.contexts = contexts
       active.candidates = scanned.map((candidate, index) => ({ ...candidate, hint: hints[index] }))
       if (!active.candidates.length) { cancel(); return false }
+      if (active.chosen) { void sendClick(active, active.candidates[0]).catch(options.error); return true }
       options.changed()
       render(active)
       return true
@@ -110,7 +120,7 @@ export let createClickMode = (options: Options) => {
     await cancel(); await sleep(50)
     if (!options.valid(clientId, tabId, contents) || contents.isDestroyed()) return
     if (linkAction(action)) { if (candidate.url) await options.openLink(clientId, tabId, candidate.url, action); return }
-    let point = await candidate.frame.point(candidate.x + candidate.width / 2, candidate.y + candidate.height / 2)
+    let point = await candidate.frame.point(candidate.point?.x ?? candidate.x + candidate.width / 2, candidate.point?.y ?? candidate.y + candidate.height / 2)
     let x = Math.round(point.x), y = Math.round(point.y), modifiers = action === 'command' ? 4 : 0
     contents.focus()
     await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers })
@@ -131,6 +141,14 @@ export let createClickMode = (options: Options) => {
     let key = input.key.toLowerCase()
     let actions: Record<string, ClickAction> = { r: 'right', c: 'command', d: 'double', n: 'normal', f: 'float', h: 'split-left', l: 'split-right' }
     let action = !input.alt && !input.control && !input.meta && !input.shift ? actions[key] : undefined
+    if (mode.link) {
+      if (input.isAutoRepeat) return true
+      if (key === 'enter') action = 'normal'
+      if (!action) { if (key.length === 1) cancel(); return true }
+      mode.action = action; mode.chosen = true
+      if (mode.candidates[0]) void sendClick(mode, mode.candidates[0]).catch(options.error)
+      return true
+    }
     if (action) { mode.action = action; mode.input = ''; mode.wrongSecondKey = false; options.changed(); render(mode); return true }
     if (input.alt || input.control || input.meta || input.shift || input.key.length !== 1 || !/[a-z\d]/i.test(input.key)) return true
     let next = mode.input + key.toUpperCase()
@@ -142,5 +160,5 @@ export let createClickMode = (options: Options) => {
     if (mode.input.length === 1 && !mode.wrongSecondKey) { mode.wrongSecondKey = true; render(mode, true); return true }
     cancel(); return true
   }
-  return { activate, cancel, handle, active: () => !!active, status: (clientId: string) => active?.clientId === clientId ? { paneId: active.tabId, input: active.input, action: active.action } : undefined, cancelTab: (tabId: string) => { if (active?.tabId === tabId) cancel() }, cancelClient: (clientId: string) => { if (active?.clientId === clientId) cancel() } }
+  return { activate, cancel, handle, active: () => !!active, status: (clientId: string) => active?.clientId === clientId ? { paneId: active.tabId, input: active.input, action: active.action, link: active.link } : undefined, cancelTab: (tabId: string) => { if (active?.tabId === tabId) cancel() }, cancelClient: (clientId: string) => { if (active?.clientId === clientId) cancel() } }
 }
