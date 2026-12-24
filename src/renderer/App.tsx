@@ -35,7 +35,7 @@ import { useAddressVim } from './useAddressVim'
 import { activityAge, activityLabel, compactActivityLabel, windowActivityTime, windowVisitTime } from '../shared/pane-activity'
 import { lastPaneAgent, paneAgents } from '../shared/pane-agents'
 import { AgentLockIcon } from './AgentLockIcon'
-import { agentIdentifier, agentResumeCommand } from '../shared/agent-info'
+import { agentIdentifier, agentResumeCommand, UNIDENTIFIED_AGENT } from '../shared/agent-info'
 import { connectionProfile, defaultConnectionId, paneConnectionId, savedProxyProfiles, uniqueProxyProfiles } from '../shared/profile-connections'
 import { deviceFrameScreen, deviceScreenShape } from '../shared/device-frame'
 import { permissionPaneLabel } from '../shared/permission-source'
@@ -527,11 +527,11 @@ let AgentButton = ({ agents, paneId, active = true, lastUsed }: { agents: Automa
   let actor = agents[0]
   let label = paneId ? active ? 'Active agent' : 'Last agent' : 'Agent information'
   let locked = !!paneId && state.lockedAgentPanes?.includes(paneId)
-  let title = paneId ? `${locked ? 'Agent controlling · page input locked · ' : active ? '' : 'Last agent · '}${actor.agentName ?? actor.agentId ?? 'Unidentified agent'}${actor.agentName && actor.agentId ? ` (${actor.agentId})` : ''}` : label
+  let title = paneId ? `${locked ? 'Agent controlling · page input locked · ' : active ? '' : 'Last agent · '}${actor.agentName ?? actor.agentId ?? UNIDENTIFIED_AGENT}${actor.agentName && actor.agentId ? ` (${actor.agentId})` : ''}` : label
   let definition = actor.agentType ? state.automationAgents?.definitions[actor.agentType] : undefined
   let agentPaneId = actor.agentData?.paneId ?? actor.agentOrigin?.paneId
   let identifier = agentPaneId ? { label: 'Pane ID', value: agentPaneId } : agentIdentifier(actor, definition)
-  return <button type="button" className={paneId ? `${css.navigationButton} ${css.paneAgentButton}` : undefined} aria-label={label} title={title} onClick={open}><AgentStatusIcon locked={locked} />{paneId && <><span className={css.paneAgentId} title={`${identifier.label}: ${identifier.value}`}>{identifier.value}</span>{lastUsed !== undefined && <AgentInteractionTime when={lastUsed} compact now={now} />}</>}</button>
+  return <button type="button" className={paneId ? `${css.navigationButton} ${css.paneAgentButton}` : undefined} aria-label={label} title={title} onClick={open}><AgentStatusIcon locked={locked} />{paneId && <>{identifier.value !== UNIDENTIFIED_AGENT && <span className={css.paneAgentId} title={`${identifier.label}: ${identifier.value}`}>{identifier.value}</span>}{lastUsed !== undefined && <AgentInteractionTime when={lastUsed} compact now={now} />}</>}</button>
 }
 
 let PaneAgentButton = ({ paneId }: { paneId: string }) => {
@@ -1605,7 +1605,7 @@ let AgentInformation = () => {
     let toggleVisibility = () => { void toggleCursor(actor) }
     let toggleInputLock = () => { void toggleLock(actor) }
     return <section key={`${actor.paneId}:${actor.agentId}`}>
-      <dl>{actor.agentName && actor.agentName !== actor.agentId && <><dt>Name</dt><dd>{actor.agentName}</dd></>}{actor.agentId && <><dt>Agent ID</dt><dd>{actor.agentId}</dd></>}{actor.agentPurpose && <><dt>Browsing reason</dt><dd>{actor.agentPurpose}</dd></>}
+      <dl>{agentIdentifier(actor, definition).value === UNIDENTIFIED_AGENT && <><dt>Agent</dt><dd>No ID or pane provided</dd></>}{actor.agentName && actor.agentName !== actor.agentId && <><dt>Name</dt><dd>{actor.agentName}</dd></>}{actor.agentId && <><dt>Agent ID</dt><dd>{actor.agentId}</dd></>}{actor.agentPurpose && <><dt>Browsing reason</dt><dd>{actor.agentPurpose}</dd></>}
         {closed && <><dt>Browser pane</dt><dd>{actor.paneId} · closed</dd></>}
         <AgentResumeField command={resumeCommand} />
         <AgentInteractionField actor={actor} />

@@ -166,6 +166,7 @@ Text fields become `BMUX_AGENT_FIELD_<UPPER_SNAKE_CASE_NAME>`.
 
 Click the address-bar **Active agent** or **Last agent** button to open that
 pane's **Agent information**, then click **Focus agent** to go to its terminal.
+Without an ID, name or pane, the button shows only its icon and last activity.
 Page input stays locked during automation; browser controls remain available.
 
 The tmux helper queries only the recorded pane to verify the terminal before focusing

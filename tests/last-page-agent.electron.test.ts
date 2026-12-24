@@ -110,3 +110,39 @@ test('page agent button keeps the last interaction after inactivity, manual brow
     await fs.rm(directory, { recursive: true, force: true })
   }
 })
+
+test('unidentified page agent shows only its icon and time, with a note in Agent information', async ({}, testInfo) => {
+  let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-unidentified-agent-'))
+  let application: Awaited<ReturnType<typeof electron.launch>> | undefined
+  let server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end('<!doctype html><title>Unidentified agent</title><main>Unidentified agent fixture</main>')
+  })
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    let url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`
+    let config = path.join(directory, 'config.yaml')
+    await fs.writeFile(config, stringify({ vimEditing: false, keyboard: {}, browser: { adblock: false, autoUpdateFilters: false }, agentFeedback: { inputUnlockMs: 0, cursorHideMs: 0 }, automation: { safety: { enabled: false } } }))
+    let env: Record<string, string | undefined> = { ...process.env, BMUX_DATA_DIR: directory, BMUX_CONFIG: config, BMUX_BACKGROUND: '0' }
+    for (let key of Object.keys(env)) if (/^(BMUX_AGENT_|CODEX_|TMUX)/.test(key)) delete env[key]
+    application = await electron.launch({ args: [process.cwd()], env: env as Record<string, string> })
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
+    let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
+    let current = await chrome.evaluate(() => (window as any).bmux.state())
+    let paneId = current.model.clients.find((item: any) => item.id === current.clientId).paneId
+    let result = await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), 'rpc', 'navigate', JSON.stringify({ pane: paneId, url })], { env: env as NodeJS.ProcessEnv, timeout: 20000 })
+    expect(JSON.parse(result.stdout).ok).toBe(true)
+    let button = chrome.locator(`[data-pane-id="${paneId}"]`).getByRole('group', { name: 'Pane address', exact: true }).getByRole('button', { name: 'Active agent', exact: true })
+    await expect(button.locator('svg')).toBeVisible()
+    await expect(button).toHaveText('jn')
+    await fs.mkdir(testInfo.outputDir, { recursive: true })
+    await chrome.screenshot({ path: testInfo.outputPath('unidentified-agent.png') })
+    await button.click()
+    await expect(chrome.getByRole('dialog', { name: 'Agent information', exact: true })).toContainText('No ID or pane provided')
+    await chrome.screenshot({ path: testInfo.outputPath('unidentified-agent-information.png') })
+  } finally {
+    await closeTestApplication(application)
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await fs.rm(directory, { recursive: true, force: true })
+  }
+})

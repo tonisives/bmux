@@ -5,6 +5,7 @@ export type AgentDefinition = { fields: Record<string, AgentField>; identifierFi
 export type AgentSettings = { requireId: boolean; requireType: boolean; definitions: Record<string, AgentDefinition> }
 export let DEFAULT_AGENTS: AgentSettings = { requireId: false, requireType: false, definitions: {} }
 export let AGENT_KEYS = ['agentId', 'agentName', 'agentPurpose', 'agentContext', 'agentType', 'agentData', 'agentOrigin'] as const
+export let UNIDENTIFIED_AGENT = 'Unidentified agent'
 export let agentIdentifier = (actor: AgentInfo, definition?: AgentDefinition): { label: string; value: string } => {
   let data = actor.agentData
   if (actor.agentType === 'tmux' || actor.agentOrigin?.type === 'tmux') {
@@ -16,7 +17,7 @@ export let agentIdentifier = (actor: AgentInfo, definition?: AgentDefinition): {
   let key = [definition?.identifierField, ...Object.keys(fields).filter(key => fields[key].type === 'pane'), 'paneId'].find(key => key && actor.agentData?.[key])
   if (key) return { label: fields[key]?.label ?? 'Pane ID', value: actor.agentData![key] }
   if (actor.agentOrigin) return { label: 'Pane ID', value: actor.agentOrigin.paneId }
-  return { label: 'Agent ID', value: actor.agentId ?? actor.agentName ?? 'Unidentified agent' }
+  return { label: 'Agent ID', value: actor.agentId ?? actor.agentName ?? UNIDENTIFIED_AGENT }
 }
 // The CLI records a thread origin only for callers identified through Codex.
 export let agentResumeCommand = (actor: AgentInfo): string | undefined => {
