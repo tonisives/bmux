@@ -54,6 +54,7 @@ test('official Bitwarden suggestion probes recover from lookup errors and discar
     let probe = await popup.evaluate(() => (self as any).bmuxSuggestionProbe)
     await info.attach('suggestion-probe.json', { body: JSON.stringify(probe, null, 2), contentType: 'application/json' })
     expect(probe).toEqual({ result: {
+      split: { opened: ['selected', 'other', 'last'], refreshed: ['selected', 'other', 'last'], newLogin: false },
       staleLookup: { sent: [['fixture-latest']], cached: ['fixture-latest'] },
       healthy: { subscribed: true, items: ['fixture-login'] },
       afterFailure: { subscribed: true, callsAfterFailure: 2, callsAfterMoreUpdates: 5, cachedItems: 1, publications: 4 },

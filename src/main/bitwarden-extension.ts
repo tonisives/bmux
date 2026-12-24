@@ -276,6 +276,66 @@ export let patchBitwardenSuggestions = (source: string, release = version) => {
   return source + `\n/* ${marker} */`
 }
 
+// The lookup on tab activation can finish before unlock, or belong to a
+// different pane. Let the list wait for its own lookup before deciding whether
+// to offer a new login. A new port supersedes any pending tab refresh.
+export let bitwardenOpenLoginMenu = async function (this: {
+  inlineMenuListPort: unknown
+  inlineMenuCiphers: Map<string, unknown>
+  bmuxSuggestionRevision?: number
+  senderTabHasFocusedField: (sender: unknown) => boolean
+  handleOverlayCiphersUpdate: (options: { updateAllCipherTypes: boolean; bmuxRevision: number; bmuxOpening: boolean }) => Promise<void>
+  logService: { error: (error: unknown) => void }
+}, port: { sender: unknown }) {
+  if (port !== this.inlineMenuListPort || !this.senderTabHasFocusedField(port.sender)) return false
+  let bmuxRevision = (this.bmuxSuggestionRevision ?? 0) + 1
+  this.bmuxSuggestionRevision = bmuxRevision
+  this.inlineMenuCiphers = new Map()
+  try {
+    await this.handleOverlayCiphersUpdate({ updateAllCipherTypes: false, bmuxRevision, bmuxOpening: true })
+  } catch (error) { this.logService.error(error) }
+  return port === this.inlineMenuListPort && this.senderTabHasFocusedField(port.sender)
+}
+
+// Sort display entries only. The original ids still select the same items
+// and Bitwarden alone decides which logins match the tab's URL.
+export let bitwardenOrderLogins = (entries: [string, { login?: { username?: string | null } }][], account?: string) => {
+  let email = account?.trim().toLowerCase()
+  if (!email) return entries
+  return entries.sort(([, a], [, b]) =>
+    Number(b.login?.username?.trim().toLowerCase() === email) - Number(a.login?.username?.trim().toLowerCase() === email))
+}
+
+export let patchBitwardenLoginMenu = (source: string, release = version) => {
+  let target = targets(release), marker = 'bmux-pane-login-suggestions'
+  if (source.includes(marker)) return source
+  let current = release === '2026.10.0', tabs = current ? 'PU' : 'YO', cipher = current ? 'If' : 'pg'
+  let replacements: [string, string][] = [
+    // webNavigation also fires for every other pane in the profile.
+    ['this.clearGeneratedPassword$.next(),this.focusedFieldData=null}', 'this.clearGeneratedPassword$.next(),this.focusedFieldData?.tabId===e&&(this.focusedFieldData=null)}'],
+    ['const n=yield this.getAuthStatus(),a=this.shouldShowInlineMenuAccountCreation(),', `const n=yield this.getAuthStatus();if(i&&n===${target.unlocked}&&this.focusedFieldMatchesFillType(${cipher}.Login)&&!(yield (${bitwardenOpenLoginMenu.toString()}).call(this,e)))return;const a=this.shouldShowInlineMenuAccountCreation(),`],
+    [`refocusField:t,bmuxRevision}){var i;const r=yield ${tabs}.getTabFromCurrentWindowId();`, `refocusField:t,bmuxRevision,bmuxOpening}){var i;const fieldTab=this.focusedFieldData?.tabId,r=yield (fieldTab!=null&&(this.isFieldCurrentlyFocused||this.inlineMenuListPort||t)?${tabs}.getTab(fieldTab):${tabs}.getTabFromCurrentWindowId());`],
+    ['if(bmuxRevision!==this.bmuxSuggestionRevision)return;this.cardAndIdentityCiphers=bmuxLookup.cardAndIdentityCiphers;', 'if(bmuxRevision!==this.bmuxSuggestionRevision||fieldTab!==this.focusedFieldData?.tabId)return;this.cardAndIdentityCiphers=bmuxLookup.cardAndIdentityCiphers;'],
+    ['yield this.updateInlineMenuListCiphers(r,bmuxRevision),t&&', 'if(bmuxOpening)return;if(this.inlineMenuListPort&&this.inlineMenuListPort.sender?.tab?.id!==r.id)return;yield this.updateInlineMenuListCiphers(r,bmuxRevision),t&&'],
+    ['n=Array.from(this.inlineMenuCiphers);let a;', `n=(${bitwardenOrderLogins.toString()})(Array.from(this.inlineMenuCiphers),this.focusedFieldData?.bmuxGoogleAccount);let a;`],
+  ]
+  for (let [needle, replacement] of replacements) {
+    if (source.split(needle).length !== 2) throw new Error('Bitwarden login menu compatibility target was not found')
+    source = source.replace(needle, () => replacement)
+  }
+  return source + `\n/* ${marker} */`
+}
+
+export let patchBitwardenGoogleAccount = (source: string) => {
+  if (source.includes('bmuxGoogleAccount:')) return source
+  let needle = 'focusedFieldStyles: { paddingRight, paddingLeft },'
+  if (source.split(needle).length !== 2) throw new Error('Bitwarden login field compatibility target was not found')
+  return source.replace(needle, `${needle}
+                bmuxGoogleAccount: window === window.top && location.origin === "https://accounts.google.com" && formFieldElement.type === "password"
+                    ? document.querySelector("[data-profile-identifier], #profileIdentifier")?.textContent?.trim() || document.querySelector('input[type="email"][name="identifier"]')?.value
+                    : undefined,`)
+}
+
 // Bitwarden turns on its field icon when Chrome reports a new installation.
 // Electron never does, so treat a missing setting as on. A saved choice stays.
 export let patchBitwardenFieldIcon = (source: string) => {
@@ -304,9 +364,16 @@ export let patchBitwardenPackage = async (directory: string, release = version) 
   patched = patchBitwardenSignedOutPasskeys(patched, release)
   patched = patchBitwardenLockedInline(patched, release)
   patched = patchBitwardenSuggestions(patched, release)
+  patched = patchBitwardenLoginMenu(patched, release)
   patched = patchBitwardenVaultSync(patched, release)
   patched = patchBitwardenPasskeySave(patched)
   patched = patchBitwardenFieldIcon(patched)
+  for (let suffix of ['', '-menu', '-notifications']) {
+    let file = path.join(directory, 'content', `bootstrap-autofill-overlay${suffix}.js`)
+    let content = await fs.readFile(file, 'utf8')
+    let updated = patchBitwardenGoogleAccount(content)
+    if (content !== updated) await fs.writeFile(file, updated)
+  }
   if (patched !== source) await fs.writeFile(background, patched)
   let popup = path.join(directory, 'popup', 'main.js')
   let popupSource = await fs.readFile(popup, 'utf8')

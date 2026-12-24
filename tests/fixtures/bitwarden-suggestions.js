@@ -7,7 +7,7 @@ let runSuggestionProbe = async () => {
   services[5] = { resolvedEnableFillAssist$: { pipe: () => ({ subscribe: () => undefined }) } }
   let original = new self.bmuxProbeOverlay(...services)
   let currentTab = { id: 101, windowId: 1, url: 'http://127.0.0.1/first' }
-  let query = chrome.tabs.query
+  let query = chrome.tabs.query, get = chrome.tabs.get
   chrome.tabs.query = (_properties, callback) => callback([currentTab])
   let waitFor = async predicate => {
     let deadline = Date.now() + 5000
@@ -23,7 +23,6 @@ let runSuggestionProbe = async () => {
     overlay.authService = { activeAccountStatus$: new original.credential$.constructor(2) }
     overlay.fido2ActiveRequestManager = { getActiveRequest: () => null }
     overlay.availablePasskeyAuthCredentials$ = () => new original.updateOverlayCiphers$.constructor()
-    overlay.shouldShowInlineMenuAccountCreation = () => false
     overlay.checkFocusedFieldHasValue = async () => false
     return overlay
   }
@@ -36,6 +35,37 @@ let runSuggestionProbe = async () => {
   }
   self.addEventListener('error', onError)
   try {
+    // Google is in a split next to the active tab. Its first list opens
+    // after unlock with no cached items and another pane navigating.
+    let google = { id: 103, windowId: 1, url: 'https://accounts.google.com/v3/signin/challenge/pwd' }
+    chrome.tabs.get = async id => id === google.id ? google : currentTab
+    let menu = create(), messages = []
+    let state = value => new original.credential$.constructor(value)
+    menu.focusedFieldData = { tabId: google.id, frameId: 0, inlineMenuFillType: 1, bmuxGoogleAccount: 'Selected@example.com' }
+    menu.removePageDetails(currentTab.id)
+    menu.autofillService = { enableInlineMenuAnimation$: state(false) }
+    menu.themeStateService = { selectedTheme$: state('dark') }
+    menu.domainSettingsService = { showFavicons$: state(false), neverDomains$: state({}) }
+    menu.environmentService = { environment$: state({ getIconsUrl: () => null }) }
+    menu.vaultSettingsService = { enablePasskeys$: state(false) }
+    menu.getInlineMenuTranslations = () => ({})
+    menu.updateInlineMenuPosition = async () => {}
+    menu.getCipherViews = async tab => tab.url === google.url ? ['other', 'selected', 'last'].map(id => ({
+      type: 1, id, login: { username: id + '@example.com' },
+    })) : []
+    menu.buildCipherData = async ({ inlineMenuCipherId }) => inlineMenuCipherId
+    let port = {
+      name: 'autofill-inline-menu-list-port', sender: { tab: google },
+      onMessage: { addListener() {} }, onDisconnect: { addListener() {} },
+      postMessage: message => messages.push(message),
+    }
+    await menu.handlePortOnConnect(port)
+    let items = message => message.ciphers.map(id => menu.inlineMenuCiphers.get(id).id)
+    let split = { opened: items(messages[0]), newLogin: messages[0].showInlineMenuAccountCreation }
+    await menu.updateOverlayCiphers()
+    await waitFor(() => messages.length === 2)
+    split.refreshed = items(messages[1])
+
     let overlay = create(), calls = 0, publications = []
     overlay.getCipherViews = async () => { calls++; return [{ id: 'fixture-login' }] }
     overlay.updateInlineMenuListCiphers = async () => publications.push([...overlay.inlineMenuCiphers.values()].map(item => item.id))
@@ -103,9 +133,10 @@ let runSuggestionProbe = async () => {
     await finished[1]
     pending[0]([{ id: 'fixture-obsolete' }])
     await finished[0]
-    return { healthy, staleLookup: { sent: lookupSent, cached: [...lookup.inlineMenuCiphers.values()].map(item => item.id) }, afterFailure, reinitialized: restartedPublications[0], race: { builds: builds.map(build => build.items), sent, subscribed: racing.updateOverlayCiphers$.observed } }
+    return { healthy, split, staleLookup: { sent: lookupSent, cached: [...lookup.inlineMenuCiphers.values()].map(item => item.id) }, afterFailure, reinitialized: restartedPublications[0], race: { builds: builds.map(build => build.items), sent, subscribed: racing.updateOverlayCiphers$.observed } }
   } finally {
     chrome.tabs.query = query
+    chrome.tabs.get = get
     self.removeEventListener('error', onError)
   }
 }

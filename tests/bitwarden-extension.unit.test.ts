@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
+import { bitwardenOpenLoginMenu, bitwardenOrderLogins, patchBitwardenGoogleAccount, bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
 
 let source = 'before;const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})};after'
 
@@ -131,13 +131,16 @@ describe('Bitwarden passkey startup', () => {
       for (let location of [managed, unpacked]) {
         await fs.mkdir(location, { recursive: true })
         await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ name: '__MSG_extName__', version: '2026.6.1' }))
-        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
+        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */ /* bmux-pane-login-suggestions */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
         await fs.appendFile(path.join(location, 'background.js'), `;${fieldIconSource}`)
         await fs.mkdir(path.join(location, 'popup'))
         await fs.writeFile(path.join(location, 'popup', 'main.js'), `/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */${fieldIconSource}`)
         await fs.appendFile(path.join(location, 'background.js'), ';this.backgroundSyncService.register(()=>this.fullSync());function*(e=!1){const t=yield this.syncService.getLastSync();let i=21600001;null!=t&&(i=(new Date).getTime()-t.getTime()),(e||i>=216e5)&&(yield this.syncService.fullSync(e))} /* bmux-confirm-passkey-save */')
         await fs.mkdir(path.join(location, 'content'))
         await fs.writeFile(path.join(location, 'content', 'fido2-page-script.js'), conditionalSource)
+        for (let suffix of ['', '-menu', '-notifications']) {
+          await fs.writeFile(path.join(location, 'content', `bootstrap-autofill-overlay${suffix}.js`), 'focusedFieldStyles: { paddingRight, paddingLeft },')
+        }
         let worker = await prepareBitwardenPackage(directory, location)
         if (location === managed) expect(worker).toMatch(/^[0-9a-f]{64}$/)
         else expect(worker).toBeUndefined()
@@ -467,4 +470,40 @@ it.each(['data', 'field', 'port'])('discards a suggestion publication invalidate
   expect(overlay.postMessageToPort).not.toHaveBeenCalled()
   expect(overlay.currentInlineMenuCiphersCount).toBe(1)
   expect(overlay.showPasskeysLabelsWithinInlineMenu).toBe(false)
+})
+
+it('uses the account on the top-level Google password step only', () => {
+  let source = patchBitwardenGoogleAccount('focusedFieldStyles: { paddingRight, paddingLeft },')
+  expect(patchBitwardenGoogleAccount(source)).toBe(source)
+  let read = (origin: string, type: string, nested = false, visible = true) => {
+    let window = {} as { top: unknown }
+    window.top = nested ? {} : window
+    let document = { querySelector: (selector: string) => selector.startsWith('[data-profile-identifier]') ? visible ? { textContent: ' Selected@example.com ' } : null : { value: 'fallback@example.com' } }
+    return vm.runInNewContext(`({${source}}).bmuxGoogleAccount`, { paddingRight: 0, paddingLeft: 0, window, document, location: { origin }, formFieldElement: { type } })
+  }
+  let google = 'https://accounts.google.com'
+  expect(read(google, 'password')).toBe('Selected@example.com')
+  expect(read(google, 'password', false, false)).toBe('fallback@example.com')
+  expect(read(google, 'password', true)).toBeUndefined()
+  expect(read(google, 'email')).toBeUndefined()
+  expect(read(google + '.example.org', 'password')).toBeUndefined()
+})
+
+it('keeps the original ids and order within each group of Google matches', () => {
+  let order = vm.runInNewContext(`(${bitwardenOrderLogins.toString()})`)
+  let items = ['one', 'user', 'two', 'USER'].map((username, i) => [String(i), { login: { username: username + '@example.com' } }])
+  expect(order([...items], ' USER@example.com ')).toEqual([items[1], items[3], items[0], items[2]])
+  expect(order([...items], 'unknown@example.com')).toEqual(items)
+  expect(order([...items])).toEqual(items)
+})
+
+it('drops an opening list if another pane takes over during lookup', async () => {
+  let open = vm.runInNewContext(`(${bitwardenOpenLoginMenu.toString()})`)
+  let port = { sender: {} }
+  let menu = {
+    inlineMenuListPort: port, inlineMenuCiphers: new Map([['old', {}]]), senderTabHasFocusedField: () => true,
+    handleOverlayCiphersUpdate: async () => { menu.inlineMenuListPort = { sender: {} } },
+  }
+  expect(await open.call(menu, port)).toBe(false)
+  expect(menu.inlineMenuCiphers.size).toBe(0)
 })
