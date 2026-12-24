@@ -155,7 +155,7 @@ let install = (): PageVim => {
         field.focus({ preventScroll: true })
         selectField(field, savedSelection)
       }
-      motions.resume(field)
+      motions.resume(field, focus && enabled && pageMotions)
     }
     let close = async (commit: boolean) => {
       if (closing || finishing) return
@@ -258,6 +258,7 @@ let install = (): PageVim => {
   let motions = createPageMode({
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active },
+    link: async () => await clipboard('link') === 'shown',
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     edit: (field, key) => {
       let editable = enabled && textField(field)
@@ -265,22 +266,28 @@ let install = (): PageVim => {
       else field.focus()
     },
   })
-  window.addEventListener('keydown', event => {
-    if (!enabled && !pageMotions || active || event.isComposing || event.repeat || !shortcuts.some(binding => matchesBinding(binding, { key: event.key, code: event.code, meta: event.metaKey, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, platform))) return
-    let element = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined
-    let field = textField(element ?? null)
-    if (field ? !enabled : !pageMotions || typingField(element ?? document.body)) return
-    event.preventDefault(); event.stopImmediatePropagation()
-    if (field) open(field)
+  // The shortcut edits the focused field, or moves between Vim and the page.
+  let shortcut = (element: Element | null) => {
+    let field = textField(element), native = element && typingField(element)
+    if (active) { if (!pageMotions) return false; active.close(true) }
+    else if (field && enabled) open(field)
+    else if (!pageMotions || element?.tagName === 'IFRAME') return false
+    else if (native) motions.resume(native, true)
     else motions.toggle()
+    return true
+  }
+  window.addEventListener('keydown', event => {
+    if (event.isComposing || event.repeat) return
+    let element = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined, native = element && typingField(element)
+    if (event.key === 'Escape' && event.isTrusted && pageMotions && native && !active && !motions.on) { motions.leave(event, native); return }
+    if (!shortcuts.some(binding => matchesBinding(binding, { key: event.key, code: event.code, meta: event.metaKey, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, platform)) || !shortcut(element ?? null)) return
+    event.preventDefault(); event.stopImmediatePropagation()
   }, true)
   window.addEventListener('bmux:vim-editor', () => {
-    if (active || !document.hasFocus()) return
+    if (!document.hasFocus()) return
     let element = document.activeElement
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-    let field = textField(element)
-    if (field) { if (enabled) open(field) }
-    else if (pageMotions && element?.tagName !== 'IFRAME') motions.toggle()
+    shortcut(element)
   })
   return { configure: (value, bindings, os, pages) => {
     enabled = value; shortcuts = bindings; platform = os; pageMotions = pages

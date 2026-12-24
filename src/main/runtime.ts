@@ -1378,14 +1378,14 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     } catch (error) { if (!controller.signal.aborted) throw error }
     finally { if (scrollControllers.get(tabId) === controller) scrollControllers.delete(tabId) }
   }
-  let activateClickMode = (clientId = focusedClientId) => {
+  let activateClickMode = (clientId = focusedClientId, linkTab?: string) => {
     if (!clientId || overlays.has(clientId)) return Promise.resolve(false)
     let client = model.clients.find(client => client.id === clientId), owner = clients.get(clientId)
     let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
     let live = pane?.id ? tabs.get(pane.id) : undefined
-    if (!client || !owner || client.id !== focusedClientId || !owner.window.isFocused() || !pane || !live || live.parent !== owner.window) return Promise.resolve(false)
+    if (!client || !owner || client.id !== focusedClientId || !owner.window.isFocused() || !pane || !live || live.parent !== owner.window || linkTab && linkTab !== pane.id) return Promise.resolve(false)
     prefixUntil = 0; pendingSequence = undefined; pendingModifierShortcut = undefined; pendingFollowUp = undefined
-    return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE)
+    return clickMode.activate(client.id, pane.id, live.contents, configuration?.clickMode ?? DEFAULT_CLICK_MODE, !!linkTab)
   }
   let clearFind = (tabId: string) => {
     let contents = tabs.get(tabId)?.contents
@@ -5087,7 +5087,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let url = entry[1].pendingUrl ?? entry[1].contents.getURL()
       return { tabId: entry[0], adblock: tabById(model, entry[0]).pane.adblock, url: pageOrigin(url) ? url : tabById(model, entry[0]).tab.url }
     } })
-    pageTools = createPageTools({ clipboard: textClipboard, mediaControl: promptMediaControl, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
+    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), mediaControl: promptMediaControl, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
       let entry = [...tabs].find(([, live]) => !live.contents.isDestroyed() && live.contents.id === contentsId)
       return entry ? tabById(model, entry[0]).pane.adblock : undefined
     }, visible: contentsId => [...tabs.values()].some(live => !live.contents.isDestroyed() && live.contents.id === contentsId && !live.parent.isDestroyed() && live.parent.isVisible()), directory: path.dirname(configuration.path), settings: browserSettings, changed: publish, styles: (url, ids, classes) => filters!.styles(url, ids, classes) })

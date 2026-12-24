@@ -1,7 +1,11 @@
 :host { all: initial; }
 .layer { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .layer > * { position: absolute; box-sizing: border-box; }
-.number { font: 10px/1 ui-monospace, monospace; opacity: .6; transform: translate(-100%, -50%); white-space: pre; }
+.number { font: 10px/1 ui-monospace, monospace; color: #808080; transform: translate(-100%, -50%); white-space: pre; }
+.number.current { padding: 2px 3px; margin-left: 3px; border-radius: 2px; font-weight: 700; color: #000; background: #5a96ff; }
+.layer svg { width: 100%; height: 100%; }
+.frame { fill: none; stroke: #80808080; }
+.frame.current { stroke: #5a96ff; }
 .cursor { opacity: .45; border-radius: 1px; }
 .field { background: none !important; border: 2px solid; opacity: .8; border-radius: 3px; }
 .selection { background: #5a96ff59; }

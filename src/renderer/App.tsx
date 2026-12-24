@@ -1311,7 +1311,7 @@ let LocalPaneAddress = ({ paneId }: { paneId?: string }) => {
   let selectHistory = (index: number) => { if (!tab) return; setHistoryPopup(null); void run('history.go-to', { tab: tab.id, index }) }
   let refresh = () => { if (tab) void run('reload', { tab: tab.id }) }
   let openSiteInfo = () => show('site-info', paneId)
-  let clickState = state.clickMode?.showInput && state.clickModeState?.paneId === tab?.id ? state.clickModeState : undefined
+  let clickState = (state.clickMode?.showInput || state.clickModeState?.link) && state.clickModeState?.paneId === tab?.id ? state.clickModeState : undefined
   if (clickState && !editing) return <div className={css.addressBar} role="group" aria-label="Pane address"><ClickModeActions action={clickState.action} input={clickState.input} backgroundColor={state.clickMode!.backgroundColor} textColor={state.clickMode!.textColor} />{paneId && <PaneAgentButton paneId={paneId} />}</div>
   return <div className={css.addressBar} role="group" aria-label="Pane address">
     {tab && <div className={css.navigationControls}>
