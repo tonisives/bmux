@@ -300,6 +300,33 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await page.mouse.click(side.x + 20, side.y + side.height - 10); await section(1); await line(36)
 })
 
+test('sections share edges, one section has no border, and buttons without text are stops', async ({ desktop }) => {
+  await launch(desktop, true, '/sections', '#open')
+  await page.evaluate(() => {
+    let icon = '<svg width="16" height="16"><rect width="16" height="16"/></svg>'
+    document.querySelector('article h1')!.insertAdjacentHTML('beforeend', ` <button id="bold" type="button">${icon}</button><button id="link" type="button">${icon}</button>`)
+    // The gear of a heading that is one wide button, with the icon first in the source.
+    document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button" style="width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit">${icon}<span>Labels</span></button>`
+    for (let button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.title = button.id })
+  })
+  await startSections()
+  let frames = async () => (await overlay().locator('.frame').evaluateAll(paths => paths.map(path => { let box = (path as SVGPathElement).getBBox(); return { current: path.classList.contains('current'), left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height } }))).sort((a, b) => a.left - b.left || a.right - b.right)
+  await expect.poll(async () => (await frames()).length).toBe(2)
+  let width = await page.evaluate(() => document.documentElement.clientWidth), [side, main] = await frames()
+  expect(main).toMatchObject({ current: true, left: 1, right: width - 1 }); expect(side).toMatchObject({ current: false, left: 1 })
+  // The article steps around the files along the very line that outlines them.
+  let step = await overlay().locator('.frame.current').getAttribute('d')
+  for (let corner of [[side.right, side.top], [side.right, side.bottom]]) expect(step).toContain(corner.map(Math.round).join(' '))
+  let title = () => page.title()
+  await page.keyboard.type('gg'); await find('Issue'); await page.keyboard.type('$'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('link')
+  await page.keyboard.type('b'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('bold')
+  await page.keyboard.type('yy'); await expect.poll(copied).toBe('Issue\n')
+  await page.keyboard.press('Control+h'); await section(1)
+  await page.keyboard.type('gg$'); await expect(overlay().locator('.cursor.field')).toHaveCount(1); await page.keyboard.press('Enter'); await expect.poll(title).toBe('gear')
+  await page.evaluate(() => document.querySelector('nav')!.remove())
+  await expect(overlay().locator('.frame')).toHaveCount(0)
+})
+
 test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
   await launch(desktop, true, '/sections', '#open')
   await startSections()
