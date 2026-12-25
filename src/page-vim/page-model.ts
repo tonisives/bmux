@@ -57,6 +57,15 @@ let nowhere: Box = { left: 0, right: 0, top: 0, bottom: 0 }
 let concealed = (style: CSSStyleDeclaration) => /^(circle|ellipse)\(0|^inset\((50|100)%/.test(style.clipPath) || /^(absolute|fixed)$/.test(style.position) && /^rect\((\S+), \1, \1, \1\)$/.test(style.clip)
 export let overlap = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) })
 // The area ancestors leave visible. Scrollable ancestors only count when asked: their text can be reached.
+// Buttons and icons are at most this large. Larger controls are whole cards or pictures.
+let large = (box: Box) => box.right - box.left > 400 || box.bottom - box.top > 64
+let pictureIn = (element: Element) => element instanceof HTMLAnchorElement && !element.textContent.trim() ? element.querySelector('img,video') : null
+// A link can span its whole column around a smaller picture.
+let controlBox = (element: Element) => {
+  let box = element.getBoundingClientRect()
+  return large(box) && pictureIn(element)?.getBoundingClientRect() || box
+}
+
 export let createClips = (scrollable: boolean) => {
   let known = new Map<Element, Box>()
   let clip = (element: Element | null): Box => {
@@ -303,12 +312,10 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       continue
     }
     if (item.control) {
-      let box = item.element.getBoundingClientRect(), parent = parentOf(item.element)
+      let box = controlBox(item.element), parent = parentOf(item.element)
       if (box.width <= 8 || box.height <= 8) continue
-      // Larger ones are whole cards, which their text leads to, or pictures that link somewhere no text does.
-      if (box.width > 400 || box.height > 64) {
-        if (item.icon || !(item.element instanceof HTMLAnchorElement) || box.width > 1000 || box.height > 1000 || !item.element.querySelector('img,picture,video') || item.element.textContent.trim() || worded().has(item.element.href)) continue
-      }
+      // The text of a card leads to it. A picture is a stop when it links somewhere no text does.
+      if (large(item.element.getBoundingClientRect()) && (item.icon || !pictureIn(item.element) || box.width > 1000 || box.height > 1000 || worded().has((item.element as HTMLAnchorElement).href))) continue
       let block = parent ? blockOf(parent) : style.block
       if (item.icon) icons.push({ element: item.element, box, block, at: fragments.length })
       else push({ text: controlText, box, block, element: item.element, control: true })
@@ -398,7 +405,7 @@ export let boxesFor = (line: PageLine, from: number, to: number): Box[] => {
   for (let run of line.runs) {
     let start = Math.max(0, from - run.ch), end = Math.min(run.text.length, to - run.ch)
     if (start >= end) continue
-    if (!run.node) { boxes.push(run.element.getBoundingClientRect()); continue }
+    if (!run.node) { boxes.push(controlBox(run.element)); continue }
     let node = run.node, offsets = run.offsets!
     if (!node.isConnected || offsets[end - 1] >= node.length) continue
     range.setStart(node, offsets[start]); range.setEnd(node, offsets[end - 1] + 1)

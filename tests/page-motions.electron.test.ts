@@ -266,7 +266,7 @@ test('the cursor stays in a feed while it scrolls, and the next key does not jum
   expect(boxes.filter(box => box[2] > width - 10 && box[3] < 50)).toHaveLength(1)
   expect(boxes.some(box => box[0] > 10 && box[2] > width - 100 && box[3] > height - 100)).toBe(false)
   let column = await overlay().getAttribute('data-section'), cursor = () => overlay().locator('.cursor').boundingBox(), top = () => page.evaluate(() => scrollY)
-  let settled = async () => { await expect.poll(async () => { let box = await cursor(); return !!box && box.y >= 0 && box.y < height }).toBe(true); await expect(overlay()).toHaveAttribute('data-section', column!); expect(await overlay().locator('.number').count()).toBeGreaterThan(4) }
+  let settled = async () => { await expect.poll(async () => { let box = await cursor(); return !!box && box.y >= 0 && box.y < height }).toBe(true); await expect(overlay()).toHaveAttribute('data-section', column!); await expect.poll(() => overlay().locator('.number').count()).toBeGreaterThan(4) }
   let place = (await page.locator('main').boundingBox())!
   await page.mouse.move(place.x + 200, 300)
   for (let distance of [900, 1700, 1300]) {
@@ -338,8 +338,9 @@ test('sections share edges, one section has no border, and buttons without text 
     // The gear of a heading that is one wide button, with the icon first in the source.
     document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button">${icon}<span>Labels</span></button>`
     document.querySelector<HTMLElement>('#gear')!.style.cssText = 'width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit'
-    let picture = '<img alt="" style="display:block;width:200px;height:120px">'
+    let picture = '<img alt="">'
     document.querySelector('article')!.insertAdjacentHTML('beforeend', `<a href="/picture">${picture}</a><a href="/twin">${picture}</a><p><a href="/twin">twin</a></p>`)
+    for (let image of document.querySelectorAll('img')) image.style.cssText = 'display:block;width:200px;height:120px'
     for (let button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.title = button.id })
   })
   await startSections()
