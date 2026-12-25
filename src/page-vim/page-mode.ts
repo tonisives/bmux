@@ -34,7 +34,7 @@ let covers = (element: Element) => {
   return style.backgroundImage !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)
 }
 
-let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"],[onclick]'
+let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[role="treeitem"],[onclick]'
 let items = 'li,[role="listitem"]'
 // The checkbox a list item is about, unless the text has its own action.
 let checkboxFor = (element: Element) => {
@@ -65,7 +65,7 @@ export let createPageMode = (options: Options) => {
 
   let on = false, model: PageModel, view: EditorView, cm: NonNullable<ReturnType<typeof getCM>>
   let matches = false, screenKey = false, everywhere = false, trail: Place[] = [], left = new Map<string, { place: Place; selection: [Node | null, number] }>()
-  let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
+  let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, pageBox: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
   let copied: { from: number; to: number }[] = [], copyTimer: ReturnType<typeof setTimeout> | undefined
   let frame = 0, settleTimer: ReturnType<typeof setTimeout> | undefined, rebuildTimer: ReturnType<typeof setTimeout> | undefined, cost = 0
   let observer = new MutationObserver(records => { if (records.some(record => record.target !== host)) scheduleRebuild() })
@@ -87,7 +87,7 @@ export let createPageMode = (options: Options) => {
   let address = () => location.href.replace(/#.*/, '')
   let placeAt = ({ line, ch }: { line: number; ch: number }): Place | undefined => {
     let text = model.lines[line]?.text, run = text && runAt(model.lines[line], ch)
-    return run ? { node: run.node ?? run.field!, offset: run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0, text: text!, line } : undefined
+    return run ? { node: run.node ?? run.element, offset: run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0, text: text!, line } : undefined
   }
   let remember = () => { let place = placeAt(head()); if (place) trail = [place, ...trail].slice(0, 20) }
   let recall = (section: number) => { for (let place of trail) { let found = model.find(place.node, place.offset); if (found && model.lines[found.line].section === section) return found } }
@@ -160,7 +160,9 @@ export let createPageMode = (options: Options) => {
       }
       return { box, rows, parts, fixed }
     })
-    bands = regions.map((_, index) => bandsOf(regions, index))
+    let { clientWidth, clientHeight, scrollHeight } = document.documentElement
+    pageBox = { left: 0, right: clientWidth, top: 0, bottom: Math.max(clientHeight, scrollHeight) }
+    bands = regions.map((_, index) => bandsOf(regions, index, pageBox))
     // The window without the bars fixed to its edges, where the rest of the page shows.
     open = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
     for (let region of regions) if (region.fixed && !hidden(region)) for (let part of region.parts) {
@@ -217,15 +219,16 @@ export let createPageMode = (options: Options) => {
       let { fixed } = regions[index], limit = fixed ? whole : open
       if (fixed && hidden(regions[index])) continue
       // Edges past the window stay out of view, so an open side means the section goes on.
-      let top = (value: number) => Math.max(limit.top ? limit.top + 1 : 1 - y, value), bottom = (value: number) => limit.bottom < innerHeight ? Math.min(limit.bottom - 1, value) : value
-      let sides = bands[index].map((band, order) => ({ left: Math.max(limit.left, band.left - x) + 1, right: Math.min(limit.right, band.right - x) - 1, top: top(band.top - y + (order ? 0 : 1)), bottom: bottom(band.bottom - y - (order < bands[index].length - 1 ? 0 : 1)) })).filter(side => side.bottom > side.top && side.right > side.left)
-      if (!sides.length) continue
+      let low = limit.top ? limit.top + 1 : 1 - y, high = limit.bottom < innerHeight ? limit.bottom - 1 : pageBox.bottom - y - 1
+      let sides = bands[index].map(band => ({ left: Math.max(limit.left + 1, band.left - x), right: Math.min(limit.right - 1, band.right - x), top: Math.max(low, band.top - y), bottom: Math.min(high, band.bottom - y) })).filter(side => side.bottom > side.top && side.right > side.left)
+      if (!sides.some(side => side.bottom > 0 && side.top < innerHeight)) continue
       let points = [...sides.flatMap(side => [[side.right, side.top], [side.right, side.bottom]]), ...sides.toReversed().flatMap(side => [[side.left, side.bottom], [side.left, side.top]])]
       shape.setAttribute('class', index === section ? 'frame current' : 'frame')
       shape.setAttribute('d', `M${points.map(point => point.map(Math.round).join(' ')).join('L')}Z`)
       shapes.append(shape)
     }
-    nodes.append(shapes)
+    // A section alone in the window needs no border.
+    if (shapes.childElementCount > 1) nodes.append(shapes)
     // One gutter for each stretch of the section, left of all its text.
     let gutters = new Map<number, number>(), numbered = lines.filter(({ line }) => line.section === section), offset = offsetOfSection(section)
     let textAt = (box: Box) => (bands[section].find(band => (box.top + box.bottom) / 2 <= band.bottom - offset.y) ?? bands[section].at(-1))?.text ?? 0
@@ -253,7 +256,7 @@ export let createPageMode = (options: Options) => {
       number(String(Math.abs(index - current.line)), box)
     }
     let line = model.lines[current.line], cursor = line && cursorBox(line, current.ch), run = line && runAt(line, current.ch)
-    if (cursor && run) add(run.field ? 'cursor field' : 'cursor', cursor, color(run.element))
+    if (cursor && run) add(run.node ? 'cursor' : 'cursor field', cursor, color(run.element))
     let directions = (['left', 'down', 'up', 'right'] as const).filter(direction => toward(direction) !== undefined)
     if (reachable !== directions.join()) { reachable = directions.join(); options.reachable(directions) }
     host.dataset.mode = vimState.visualMode ? 'VISUAL' : 'NORMAL'
@@ -298,7 +301,7 @@ export let createPageMode = (options: Options) => {
     let started = performance.now(), selection = view.state.selection.main
     let anchorOf = (offset: number) => { let { line, ch } = position(offset), run = model.lines[line] && runAt(model.lines[line], ch); return { line, ch, run, box: model.lines[line]?.box } }
     let anchor = anchorOf(selection.anchor), cursor = anchorOf(selection.head)
-    let next = page(cursor.run?.node ?? cursor.run?.field)
+    let next = page(cursor.run?.node ?? cursor.run?.element)
     cost = performance.now() - started
     // A route change can leave the page empty for a moment; keep the last text until it fills.
     if (!next.lines.length) return
@@ -311,7 +314,7 @@ export let createPageMode = (options: Options) => {
       let starts: number[] = [], length = 0
       for (let line of next.lines) { starts.push(length); length += line.text.length + 1 }
       let locate = ({ line, ch, run, box }: ReturnType<typeof anchorOf>) => {
-        let found = run && next.find(run.node ?? run.field!, run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0)
+        let found = run && next.find(run.node ?? run.element, run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0)
         // A closed dialog takes its text along; go back to where it was opened.
         if (!found && returned) return starts[returned.line] + returned.ch
         let index = found?.line ?? (box ? nearest(next.lines, box) : Math.min(line, next.lines.length - 1))
@@ -473,7 +476,7 @@ export let createPageMode = (options: Options) => {
       else {
         // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
         let box = cursorBox(model.lines[line], ch), point = box ? { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 } : undefined, over = point ? deepestAt(point.x, point.y)[0] : undefined
-        let target = over instanceof HTMLElement ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
+        let target = run.control ? closestAcross(run.element, controls) as HTMLElement : over instanceof HTMLElement ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
         if (box && point && link instanceof HTMLAnchorElement && /^(https?|file):$/.test(link.protocol)) {
           let { x, y } = point, around = [...link.getClientRects()].find(rect => rect.left <= x && rect.right >= x && rect.top <= y && rect.bottom >= y) ?? box
           host.dataset.link = JSON.stringify({ x: around.left, y: around.top, width: around.right - around.left, height: around.bottom - around.top, point, title: link.textContent.trim().slice(0, 80), url: link.href })

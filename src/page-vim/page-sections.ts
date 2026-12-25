@@ -44,16 +44,17 @@ export let findSections = (fragments: Fragment[], root: Element): number[] => {
   let areaOf = (item: Item) => {
     let area = areas.get(item)
     if (area) return area
-    area = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity, rows: 0, numeric: true }
-    let row = -Infinity
+    area = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity, rows: 0, numeric: false }
+    let row = -Infinity, numbers = 0, words = 0
     for (let index = item.from; index < item.to; index++) {
       if (!owns(item, index)) continue
-      let { box, across, text } = fragments[index]
+      let { box, across, text, control } = fragments[index]
       area.left = Math.min(area.left, Math.max(box.left, across?.left ?? box.left)); area.right = Math.max(area.right, Math.min(box.right, across?.right ?? box.right))
       area.top = Math.min(area.top, box.top); area.bottom = Math.max(area.bottom, box.bottom)
       if (Math.abs(box.top - row) > (box.bottom - box.top) / 2) { area.rows++; row = box.top }
-      if (!/^[\d\s.+−-]*$/.test(text)) area.numeric = false
+      if (!control) { if (/^[\d\s.+−-]*$/.test(text)) numbers++; else words++ }
     }
+    area.numeric = numbers > 0 && !words
     let rect = item.element?.getBoundingClientRect()
     if (rect?.width) { area.left = Math.max(area.left, rect.left); area.right = Math.min(area.right, rect.right) }
     areas.set(item, area)
@@ -177,20 +178,37 @@ export let neighbor = (regions: Region[], current: number, direction: Direction,
   return best
 }
 
+let outerOf = (region: Region) => spanOf([{ ...region.box, right: region.box.right + 8 }, ...region.parts])
+type Cut = { side: 'left' | 'right'; from: number; to: number; edge: number }
+// The stretch a section gives up to the one beside it. It is endless when nothing of the section lies above or below.
+let cutOf = (here: Region, other: Region): Cut | undefined => {
+  let relation = relate(here, other)
+  if (!relation) return
+  let { side, mine, theirs } = relation, [first, second] = side === 'right' ? [mine, theirs] : [theirs, mine]
+  // Both sides agree on one edge: where the right one starts, with room for its line numbers.
+  let facing = (region: Region, box: Box) => region.parts.filter(part => shared(part.top, part.bottom, box.top, box.bottom) > 0 && !crosses(part, box))
+  let ends = facing(side === 'right' ? here : other, second).map(part => part.right), starts = facing(side === 'right' ? other : here, first).map(part => part.left)
+  let edge = Math.max(ends.length ? Math.max(...ends) : first.right + 8, Math.min(...starts, second.left - 28)), crossing = here.rows.filter(row => crosses(row, theirs)), parts = here.parts.filter(part => crosses(part, theirs))
+  let above = Math.max(...crossing.filter(row => middle(row) < theirs.top).map(row => row.bottom)), below = Math.min(...crossing.filter(row => middle(row) > theirs.bottom).map(row => row.top))
+  let start = Math.max(...parts.filter(part => part.bottom <= theirs.top + 4).map(part => part.bottom)), end = Math.min(...parts.filter(part => part.top >= theirs.bottom - 4).map(part => part.top))
+  return { side, edge, from: start >= above ? start : (above + theirs.top) / 2, to: end <= below ? end : (below + theirs.bottom) / 2 }
+}
+
 // Outlines a section as stacked bands that step around the columns beside it.
-export let bandsOf = (regions: Region[], index: number): Band[] => {
-  let here = regions[index], outer = spanOf([{ ...here.box, right: here.box.right + 8 }, ...here.parts]), cuts: { side: 'left' | 'right'; from: number; to: number; edge: number }[] = []
-  for (let other of regions) {
-    let relation = other === here || other.fixed !== here.fixed ? undefined : relate(here, other)
-    if (!relation) continue
-    let { side, mine, theirs } = relation, [first, second] = side === 'right' ? [mine, theirs] : [theirs, mine]
-    // Both sides agree on one edge: where the right one starts, with room for its line numbers.
-    let facing = (region: Region, box: Box) => region.parts.filter(part => shared(part.top, part.bottom, box.top, box.bottom) > 0 && !crosses(part, box))
-    let ends = facing(side === 'right' ? here : other, second).map(part => part.right), starts = facing(side === 'right' ? other : here, first).map(part => part.left)
-    let edge = Math.max(ends.length ? Math.max(...ends) : first.right + 8, Math.min(...starts, second.left - 28)), crossing = here.rows.filter(row => crosses(row, theirs)), parts = here.parts.filter(part => crosses(part, theirs))
-    let above = Math.max(...crossing.filter(row => middle(row) < theirs.top).map(row => row.bottom)), below = Math.min(...crossing.filter(row => middle(row) > theirs.bottom).map(row => row.top))
-    let start = Math.max(...parts.filter(part => part.bottom <= theirs.top + 4).map(part => part.bottom)), end = Math.min(...parts.filter(part => part.top >= theirs.bottom - 4).map(part => part.top))
-    cuts.push({ side, edge, from: start >= above ? start : (above + theirs.top) / 2, to: end <= below ? end : (below + theirs.bottom) / 2 })
+// Like panes, the sections of a page share their edges and fill it. Fixed bars keep their own size.
+export let bandsOf = (regions: Region[], index: number, page: Box): Band[] => {
+  let here = regions[index], others = regions.filter(other => other !== here && other.fixed === here.fixed), outer = outerOf(here)
+  let cuts = others.map(other => cutOf(here, other)).filter(cut => !!cut)
+  if (!here.fixed) {
+    let tops = [Math.min(page.top, ...regions.filter(region => !region.fixed).map(region => region.box.top))], bottoms = [Math.max(page.bottom, ...regions.filter(region => !region.fixed).map(region => region.box.bottom))]
+    for (let other of others) {
+      let around = cutOf(other, here)
+      if (around) { tops.push(around.from); bottoms.push(around.to); continue }
+      if (!crosses(here.box, other.box)) continue
+      if (other.box.bottom <= here.box.top + 4) tops.push((outerOf(other).bottom + outer.top) / 2)
+      if (other.box.top >= here.box.bottom - 4) bottoms.push((outerOf(other).top + outer.bottom) / 2)
+    }
+    outer = { left: Math.min(page.left, outer.left), right: Math.max(page.right, outer.right), top: Math.min(here.box.top, Math.max(...tops)), bottom: Math.max(here.box.bottom, Math.min(...bottoms)) }
   }
   let { top, bottom } = outer, bands: Band[] = [], free = Infinity
   let edges = [top, bottom, ...cuts.flatMap(({ from, to }) => [from, to]).filter(edge => edge > top && edge < bottom)].sort((a, b) => a - b)

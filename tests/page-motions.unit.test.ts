@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { copyLines, joinLines, renderedText } from '../src/page-vim/page-model'
+import { controlText, copyLines, joinLines, renderedText } from '../src/page-vim/page-model'
 import type { Fragment } from '../src/page-vim/page-model'
 import { bandsOf, beside, neighbor } from '../src/page-vim/page-sections'
 import type { Region } from '../src/page-vim/page-sections'
@@ -59,13 +59,28 @@ test('direction keys find the section beside, above or below the cursor', () => 
 test('section outlines follow the page and step around the columns beside them', () => {
   let page = region([area(40, 1200, 60, 90), ...rows(300, 900, 120, 2000), area(40, 1200, 2040, 2060)], false, [area(0, 1240, 50, 100), area(280, 920, 100, 2020), area(0, 1240, 2020, 2080)])
   let regions = [page, region(rows(60, 250, 120, 900), false, [area(0, 280, 100, 2020)]), region(rows(950, 1180, 120, 700), false, [area(920, 1240, 100, 720)])]
-  expect(bandsOf(regions, 0)).toEqual([
-    { left: 0, right: 1240, top: 50, bottom: 100, text: 40 }, { left: 280, right: 920, top: 100, bottom: 2020, text: 300 }, { left: 0, right: 1240, top: 2020, bottom: 2080, text: 40 },
+  let sheet = area(0, 1240, 0, 2100)
+  expect(bandsOf(regions, 0, sheet)).toEqual([
+    { left: 0, right: 1240, top: 0, bottom: 100, text: 40 }, { left: 280, right: 920, top: 100, bottom: 2020, text: 300 }, { left: 0, right: 1240, top: 2020, bottom: 2100, text: 40 },
   ])
-  expect(bandsOf(regions, 1)).toEqual([{ left: 0, right: 280, top: 100, bottom: 2020, text: 60 }])
-  // Neighbours share one edge, even where the text comes close.
-  let close = [region(rows(0, 200, 0, 400)), region(rows(216, 500, 0, 400))]
-  expect(bandsOf(close, 0)[0].right).toBe(208); expect(bandsOf(close, 1)[0].left).toBe(208)
+  // Columns fill the space the page leaves them, however short or narrow their own box is.
+  expect(bandsOf(regions, 1, sheet)).toEqual([{ left: 0, right: 280, top: 100, bottom: 2020, text: 60 }])
+  expect(bandsOf(regions, 2, sheet)).toEqual([{ left: 920, right: 1240, top: 100, bottom: 2020, text: 950 }])
+  // Neighbours share one edge, even where the text comes close, and reach the ends of the page.
+  let close = [region(rows(0, 200, 0, 400)), region(rows(216, 500, 0, 300))], small = area(0, 900, 0, 800)
+  expect(close.map((_, index) => bandsOf(close, index, small))).toEqual([[{ left: -28, right: 208, top: 0, bottom: 800, text: 0 }], [{ left: 208, right: 900, top: 0, bottom: 800, text: 216 }]])
+  // Two sections above each other meet halfway.
+  let stack = [region(rows(40, 500, 0, 400)), region(rows(40, 500, 440, 800))]
+  expect(stack.map((_, index) => bandsOf(stack, index, small)[0]).map(({ top, bottom }) => [top, bottom])).toEqual([[0, 418], [418, 800]])
+})
+
+test('controls without text take one stop on their row and stay out of copies', () => {
+  let text = (lines: ReturnType<typeof joinLines>) => lines.map(line => line.text), icon = (left: number, top = 0) => fragment(controlText, left, top, { control: true })
+  let lines = joinLines([icon(0), fragment('Labels', 40, 0), icon(200), icon(210)])
+  expect(text(lines)).toEqual([`${controlText} Labels ${controlText} ${controlText}`])
+  expect(copyLines(lines, { line: 0, ch: 0 }, { line: 0, ch: lines[0].text.length })).toBe('Labels')
+  // A button inside a field shares the field's row.
+  expect(text(joinLines([fragment('Search', 0, 0, { field: {} as HTMLElement, box: { left: 0, right: 300, top: 0, bottom: 30 } }), icon(270, 5)]))).toEqual([`Search ${controlText}`])
 })
 
 test('only tall columns become sections', () => {

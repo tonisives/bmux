@@ -257,7 +257,7 @@ let install = (): PageVim => {
   let hints = createFieldHints(field => open(field))
   let motions = createPageMode({
     authorize, editing: () => !!active,
-    changed: on => { scope.bmuxVimEditing = on || !!active },
+    changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxKeyboardFocusReport?.() },
     link: async () => await clipboard('link') === 'shown',
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     edit: (field, key) => {

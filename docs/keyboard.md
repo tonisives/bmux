@@ -325,8 +325,10 @@ editor to the page.
 | `i`, `a`, `I`, `A` | Edit the field under the cursor, or open the search a button leads to. Escape in Normal mode returns to the page |
 | Enter | On a link, choose how to open it with the [Click mode](#click-mode) keys, or press Enter again for a normal click. Otherwise press the button under the cursor or toggle the checkbox of a list item |
 
-Sidebars, columns and floating bars are separate sections with an outline; the
-rest of the page is one section. Click a section to go there. Relative line numbers
+Sidebars, columns and floating bars are separate sections; the rest of the page is
+one section. When a page has more than one, borders split the window between them
+like panes. Click a section to go there. Buttons without text, such as icons and
+checkboxes, are one stop on their line, and `Enter` presses them. Relative line numbers
 show in the current section, and each section keeps its own cursor. Counts, `gg`
 and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
 `Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at

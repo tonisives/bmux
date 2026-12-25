@@ -3,6 +3,8 @@ import { test, type Desktop } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { sendNativeKeys } from './native-focus'
 
 let application: ElectronApplication, chrome: Page, page: Page, config: string, origin: string
@@ -28,12 +30,12 @@ let sectionScript = `let dialog = document.querySelector('dialog'); document.que
 let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready = '#comment') => {
   let directory = desktop.directory
   config = path.join(directory, 'config.yaml')
-  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\n    Cmd+E: vim-editor\n    Ctrl+E: vim-editor\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
-    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p>' }
+    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
     response.writeHead(200, { 'Content-Type': url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
-    response.end(bodies[url] ?? fixture)
+    setTimeout(() => response.end(bodies[url] ?? fixture), url === '/next' ? 400 : 0)
   })
   application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -47,6 +49,7 @@ let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready
 }
 
 let overlay = () => page.locator('[data-bmux-vim-page]')
+let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
 let copied = () => application.evaluate(({ clipboard }) => clipboard.readText())
 let start = async () => {
   await page.locator('h1').click()
@@ -182,12 +185,46 @@ test('Enter on a link asks how to open it, and fields lead back to the page', as
   await secret.click(); await page.keyboard.press('Control+e'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
 })
 
+// Quartz events follow the first responder, like a real keyboard. Input sent to a page skips that.
+let quartz = async (events: ({ key: number; command?: boolean } | { x: number; y: number })[]) => {
+  let script = `ObjC.import('CoreGraphics'); let post = event => { $.CGEventPost(0, event); delay(0.05) }
+    for (let item of ${JSON.stringify(events)}) {
+      if (item.key === undefined) { for (let type of [5, 1, 2]) post($.CGEventCreateMouseEvent(null, type, $.CGPointMake(item.x, item.y), 0)); continue }
+      if (item.command) post($.CGEventCreateKeyboardEvent(null, 55, true))
+      for (let down of [true, false]) { let event = $.CGEventCreateKeyboardEvent(null, item.key, down); $.CGEventSetFlags(event, item.command ? 0x100000 : 0); post(event) }
+      if (item.command) { let event = $.CGEventCreateKeyboardEvent(null, 55, false); $.CGEventSetFlags(event, 0); post(event) }
+    }`
+  await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
+}
+let codes = { e: 14, f: 3, j: 38, l: 37, enter: 36 }
+for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) test(`a link opened in ${place} takes the keyboard`, async ({ desktop }) => {
+  await launch(desktop, true)
+  let heading = (await page.locator('h1').boundingBox())!
+  let view = await application.evaluate(({ BaseWindow }, url) => {
+    let window = BaseWindow.getAllWindows().find(window => window.isVisible())!, page = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
+    let origin = window.getContentBounds(), bounds = page.getBounds()
+    return { x: origin.x + bounds.x, y: origin.y + bounds.y }
+  }, page.url())
+  await quartz([{ x: view.x + heading.x + 5, y: view.y + heading.y + heading.height / 2 }, { key: codes.e, command: true }])
+  await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  await find('journal link'); await line(4)
+  await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1)
+  await quartz([{ key: codes[key] }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(0)
+  let found = () => application.context().pages().find(page => page.url() === `${origin}/next`)
+  await expect.poll(() => !!found()).toBe(true)
+  let opened = found()!, motions = opened.locator('[data-bmux-vim-page]')
+  await expect(opened.locator('p').first()).toBeVisible()
+  await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${origin}/next`)
+  await quartz([{ key: codes.e, command: true }]); await expect(motions).toHaveAttribute('data-line', '0')
+  await quartz([{ key: codes.j }]); await expect(motions).toHaveAttribute('data-line', '1')
+  await line(4)
+})
+
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
 let startSections = async () => {
   await page.locator('h1').click(); await page.keyboard.press('Control+e')
   await section(0)
 }
-let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
 
 test('page sections number one column at a time and keep their own cursor', async ({ desktop }, info) => {
   await launch(desktop, true, '/sections', '#open')
@@ -220,6 +257,34 @@ test('page sections number one column at a time and keep their own cursor', asyn
   await page.locator('article p').nth(4).click(); await section(0); await line(7)
   let side = (await page.locator('nav').boundingBox())!
   await page.mouse.click(side.x + 20, side.y + side.height - 10); await section(1); await line(36)
+})
+
+test('sections share edges, one section has no border, and buttons without text are stops', async ({ desktop }) => {
+  await launch(desktop, true, '/sections', '#open')
+  await page.evaluate(() => {
+    let icon = '<svg width="16" height="16"><rect width="16" height="16"/></svg>'
+    document.querySelector('article h1')!.insertAdjacentHTML('beforeend', ` <button id="bold" type="button">${icon}</button><button id="link" type="button">${icon}</button>`)
+    // The gear of a heading that is one wide button, with the icon first in the source.
+    document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button">${icon}<span>Labels</span></button>`
+    document.querySelector<HTMLElement>('#gear')!.style.cssText = 'width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit'
+    for (let button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.title = button.id })
+  })
+  await startSections()
+  let frames = async () => (await overlay().locator('.frame').evaluateAll(paths => paths.map(path => { let box = (path as SVGPathElement).getBBox(); return { current: path.classList.contains('current'), left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height } }))).sort((a, b) => a.left - b.left || a.right - b.right)
+  await expect.poll(async () => (await frames()).length).toBe(2)
+  let width = await page.evaluate(() => document.documentElement.clientWidth), [side, main] = await frames()
+  expect(main).toMatchObject({ current: true, left: 1, right: width - 1 }); expect(side).toMatchObject({ current: false, left: 1 })
+  // The article steps around the files along the very line that outlines them.
+  let step = await overlay().locator('.frame.current').getAttribute('d')
+  for (let corner of [[side.right, side.top], [side.right, side.bottom]]) expect(step).toContain(corner.map(Math.round).join(' '))
+  let title = () => page.title()
+  await page.keyboard.type('gg'); await find('Issue'); await page.keyboard.type('$'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('link')
+  await page.keyboard.type('b'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('bold')
+  await page.keyboard.type('yy'); await expect.poll(copied).toBe('Issue\n')
+  await page.keyboard.press('Control+h'); await section(1)
+  await page.keyboard.type('gg$'); await expect(overlay().locator('.cursor.field')).toHaveCount(1); await page.keyboard.press('Enter'); await expect.poll(title).toBe('gear')
+  await page.evaluate(() => document.querySelector('nav')!.remove())
+  await expect(overlay().locator('.frame')).toHaveCount(0)
 })
 
 test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
