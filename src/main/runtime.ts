@@ -4478,6 +4478,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (args.client && args.background !== true) {
         let selected = resolve(model.clients, args.client, 'Client')
         selected.sessionId = session.id; selected.windowId = window.id; selected.paneId = pane.id; selected.zoomedPaneId = null
+        // The page takes the keyboard as soon as it attaches, so keys typed while it loads never reach the page behind it.
+        if (args.url && focusedClientId === selected.id) requestPaneFocus(selected.id, pane.id)
       }
       changed(); await visualQueue
       if (args.client && args.background !== true && focusedClientId === args.client) {
@@ -4499,7 +4501,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (placement) { forgetPlacement(window, parent!.pane.id); dockPane(window, parent!.pane.id, placement) }
       window.layout = splitLayout(window.layout, parent?.pane.id ?? layoutPaneIds(window.layout)[0], pane.id, args.axis === 'vertical' ? 'vertical' : 'horizontal', args.before === true)
       window.panes.push(pane)
-      if (args.client && args.background !== true) { let selected = resolve(model.clients, args.client, 'Client'); selected.sessionId = session.id; selected.windowId = window.id; selected.paneId = pane.id; selected.zoomedPaneId = null }
+      if (args.client && args.background !== true) { let selected = resolve(model.clients, args.client, 'Client'); selected.sessionId = session.id; selected.windowId = window.id; selected.paneId = pane.id; selected.zoomedPaneId = null; if (args.url && focusedClientId === selected.id) requestPaneFocus(selected.id, pane.id) }
       changed(); await visualQueue; return pane
     }
     if (method === 'resize-pane') {

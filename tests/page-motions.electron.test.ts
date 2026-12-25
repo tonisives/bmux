@@ -1,6 +1,5 @@
 import { expect } from '@playwright/test'
 import { test, type Desktop } from './desktop-fixture'
-import { waitForControlStatus } from './electron-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -35,10 +34,8 @@ let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
     let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
-    if (url === '/moved') { response.writeHead(301, { Location: '/isolated' }); response.end(); return }
-    if (url === '/isolated') response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
     response.writeHead(200, { 'Content-Type': url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
-    setTimeout(() => response.end(bodies[url === '/isolated' ? '/next' : url] ?? fixture), /next|isolated/.test(url) ? 400 : 0)
+    setTimeout(() => response.end(bodies[url] ?? fixture), url === '/next' ? 400 : 0)
   })
   application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -52,6 +49,7 @@ let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready
 }
 
 let overlay = () => page.locator('[data-bmux-vim-page]')
+let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
 let copied = () => application.evaluate(({ clipboard }) => clipboard.readText())
 let start = async () => {
   await page.locator('h1').click()
@@ -199,65 +197,27 @@ let quartz = async (events: ({ key: number; command?: boolean } | { x: number; y
   await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
 }
 let codes = { e: 14, f: 3, j: 38, l: 37, enter: 36 }
-let docs = 'https://docs.github.com/articles/closing-issues-using-keywords'
-for (let setup of ['agent', 'same site', 'hurried', 'crowded']) test(`a floating link takes the keyboard: ${setup}`, async ({ desktop }) => {
+for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) test(`a link opened in ${place} takes the keyboard`, async ({ desktop }) => {
   await launch(desktop, true)
-  await application.evaluate(({ app, webContents }) => {
-    let log: string[] = (globalThis as any).keyLog = [], watch = (contents: Electron.WebContents) => {
-      contents.on('before-input-event', (_event, input) => { if (input.type === 'keyDown') log.push(`${contents.id}:${input.key}`) })
-      contents.on('focus', () => log.push(`${contents.id}:focus`)); contents.on('blur', () => log.push(`${contents.id}:blur`))
-    }
-    webContents.getAllWebContents().forEach(watch); app.on('web-contents-created', (_event, contents) => watch(contents))
-  })
-  let keys = () => application.evaluate(() => (globalThis as any).keyLog.splice(0).join(' '))
-  let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
-  let state = () => chrome.evaluate(() => (window as any).bmux.state()), client = (await state()).model.clients[0], source = client.paneId
-  if (setup === 'agent') {
-    let cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: { ...process.env, BMUX_DATA_DIR: desktop.directory, BMUX_AGENT_ID: 'motions-fixture' }, timeout: 15000 })).stdout).result
-    await waitForControlStatus(cli)
-    await cli('dom', '-t', source, '--no-start')
-    await expect.poll(async () => (await state()).lockedAgentPanes).toContain(source)
-    await expect.poll(async () => (await state()).lockedAgentPanes, { timeout: 40000 }).not.toContain(source)
-  }
-  if (setup === 'same site') {
-    await rpc('navigate', { pane: source, url: 'https://github.com/tonisives/bmux' })
-    await expect.poll(() => application.context().pages().some(page => page.url() === 'https://github.com/tonisives/bmux')).toBe(true)
-    page = application.context().pages().find(page => page.url() === 'https://github.com/tonisives/bmux')!
-    await expect(page.locator('article h1').first()).toBeVisible()
-    await page.evaluate(() => { document.querySelector('article h1')!.innerHTML = '<a href="#">journal link</a>'; for (let i = 0; i < 9; i++) document.querySelector('article h1')!.insertAdjacentHTML('afterend', '<p>filler line</p>') })
-  }
-  if (setup === 'crowded') for (let index = 0; index < 12; index++) await rpc('new-window', { session: client.sessionId, url: `${origin}/next` })
-  await page.evaluate(route => { [...document.querySelectorAll('a')].find(link => link.textContent === 'journal link')!.setAttribute('href', route) }, docs)
-  let screenPoint = async (target: Page, selector: string) => {
-    let box = (await target.locator(selector).first().boundingBox())!
-    let view = await application.evaluate(({ BaseWindow }, url) => {
-      let window = BaseWindow.getAllWindows().find(window => window.isVisible())!, page = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
-      let origin = window.getContentBounds(), bounds = page.getBounds()
-      return { x: origin.x + bounds.x, y: origin.y + bounds.y }
-    }, target.url())
-    return { x: view.x + box.x + 3, y: view.y + box.y + box.height / 2 }
-  }
-  let heading = setup === 'same site' ? 'article p' : 'h1'
-  await page.locator(heading).first().scrollIntoViewIfNeeded()
-  await quartz([await screenPoint(page, heading), { key: codes.e, command: true }])
+  let heading = (await page.locator('h1').boundingBox())!
+  let view = await application.evaluate(({ BaseWindow }, url) => {
+    let window = BaseWindow.getAllWindows().find(window => window.isVisible())!, page = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
+    let origin = window.getContentBounds(), bounds = page.getBounds()
+    return { x: origin.x + bounds.x, y: origin.y + bounds.y }
+  }, page.url())
+  await quartz([{ x: view.x + heading.x + 5, y: view.y + heading.y + heading.height / 2 }, { key: codes.e, command: true }])
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
-  await find('journal link'); await page.waitForTimeout(500)
-  let before = await overlay().getAttribute('data-line')
-  console.log('START', setup, before, await keys())
+  await find('journal link'); await line(4)
   await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1)
-  await quartz([{ key: codes.f }, ...(setup === 'hurried' ? Array.from({ length: 12 }, () => ({ key: codes.j })) : [])])
-  let found = () => application.context().pages().find(page => page.url().includes('docs.github.com/en/'))
-  await expect.poll(() => !!found(), { timeout: 20000 }).toBe(true)
-  let opened = found()!, motions = opened.locator('[data-bmux-vim-page]'), lines = async () => [await overlay().getAttribute('data-line', { timeout: 500 }).catch(() => 'off'), await motions.getAttribute('data-line', { timeout: 500 }).catch(() => 'off')].join('/')
-  let selected = async () => (await state()).model.clients[0].paneId
+  await quartz([{ key: codes[key] }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(0)
+  let found = () => application.context().pages().find(page => page.url() === `${origin}/next`)
+  await expect.poll(() => !!found()).toBe(true)
+  let opened = found()!, motions = opened.locator('[data-bmux-vim-page]')
   await expect(opened.locator('p').first()).toBeVisible()
-  await opened.waitForTimeout(2500); console.log('OPENED', setup, await lines(), await selected(), await keys())
-  await quartz([{ key: codes.e, command: true }]); await opened.waitForTimeout(1000); console.log('CMD+E', await lines(), await selected(), await keys())
-  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await selected(), await keys())
-  await opened.waitForTimeout(3000)
-  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('LATER', await lines(), await selected(), await keys())
-  await expect(overlay()).toHaveAttribute('data-line', before!)
-  await expect(motions).toHaveCount(1)
+  await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${origin}/next`)
+  await quartz([{ key: codes.e, command: true }]); await expect(motions).toHaveAttribute('data-line', '0')
+  await quartz([{ key: codes.j }]); await expect(motions).toHaveAttribute('data-line', '1')
+  await line(4)
 })
 
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
@@ -265,7 +225,6 @@ let startSections = async () => {
   await page.locator('h1').click(); await page.keyboard.press('Control+e')
   await section(0)
 }
-let line = (index: number) => expect(overlay()).toHaveAttribute('data-line', String(index))
 
 test('page sections number one column at a time and keep their own cursor', async ({ desktop }, info) => {
   await launch(desktop, true, '/sections', '#open')
@@ -306,7 +265,8 @@ test('sections share edges, one section has no border, and buttons without text 
     let icon = '<svg width="16" height="16"><rect width="16" height="16"/></svg>'
     document.querySelector('article h1')!.insertAdjacentHTML('beforeend', ` <button id="bold" type="button">${icon}</button><button id="link" type="button">${icon}</button>`)
     // The gear of a heading that is one wide button, with the icon first in the source.
-    document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button" style="width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit">${icon}<span>Labels</span></button>`
+    document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button">${icon}<span>Labels</span></button>`
+    document.querySelector<HTMLElement>('#gear')!.style.cssText = 'width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit'
     for (let button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.title = button.id })
   })
   await startSections()
