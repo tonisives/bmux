@@ -101,7 +101,7 @@ let notes = {
   dom: 'Reads the first matching element. --limit counts characters and reports truncated. Omit both options to read the whole page.',
   eval: 'Return objects directly. Promises are awaited. Use --file instead of inline JavaScript for longer scripts.',
   screenshot: 'Captures the full page unless --viewport is set.',
-  agent: 'Identity is optional by default. Codex in tmux resolves it automatically. Use BMUX_AGENT_TYPE=tmux for other tmux callers.',
+  agent: 'Identity is optional by default. Codex and Claude Code in tmux resolve it automatically. Use BMUX_AGENT_TYPE=tmux for other tmux callers.',
 }
 
 export let commandHelp = ([command, subcommand]) => {
