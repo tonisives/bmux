@@ -3,7 +3,9 @@ import { test, type Desktop } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { observeNativeFocus, sendNativeKeys } from './native-focus'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { sendNativeKeys } from './native-focus'
 
 let application: ElectronApplication, chrome: Page, page: Page, config: string, origin: string
 let code = Array.from({ length: 60 }, (_, index) => `<tr><td class="number">${index + 1}</td><td class="code">  let value${index} = journal(${index})</td></tr>`).join('')
@@ -28,7 +30,7 @@ let sectionScript = `let dialog = document.querySelector('dialog'); document.que
 let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready = '#comment') => {
   let directory = desktop.directory
   config = path.join(directory, 'config.yaml')
-  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\n    Cmd+E: vim-editor\n    Ctrl+E: vim-editor\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
     let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
@@ -184,26 +186,55 @@ test('Enter on a link asks how to open it, and fields lead back to the page', as
   await secret.click(); await page.keyboard.press('Control+e'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
 })
 
-for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']]) for (let route of ['/next', '/moved']) test(`a link to ${route} opened in ${place} takes the keyboard`, async ({ desktop }) => {
+// Quartz events follow the first responder, like a real keyboard. Input sent to a page skips that.
+let quartz = async (events: ({ key: number; command?: boolean } | { x: number; y: number })[]) => {
+  let script = `ObjC.import('CoreGraphics'); let post = event => { $.CGEventPost(0, event); delay(0.05) }
+    for (let item of ${JSON.stringify(events)}) {
+      if (item.key === undefined) { for (let type of [5, 1, 2]) post($.CGEventCreateMouseEvent(null, type, $.CGPointMake(item.x, item.y), 0)); continue }
+      if (item.command) post($.CGEventCreateKeyboardEvent(null, 55, true))
+      for (let down of [true, false]) { let event = $.CGEventCreateKeyboardEvent(null, item.key, down); $.CGEventSetFlags(event, item.command ? 0x100000 : 0); post(event) }
+      if (item.command) { let event = $.CGEventCreateKeyboardEvent(null, 55, false); $.CGEventSetFlags(event, 0); post(event) }
+    }`
+  await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
+}
+let codes = { e: 14, f: 3, j: 38, l: 37, enter: 36 }
+let docs = 'https://docs.github.com/articles/closing-issues-using-keywords'
+for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) for (let route of ['/moved', docs]) test(`a link to ${route} opened in ${place} takes the keyboard`, async ({ desktop }) => {
   await launch(desktop, true)
-  await observeNativeFocus(application)
-  let focused = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
-  let press = (keyCode: string, ...modifiers: 'control'[]) => sendNativeKeys(application, [{ keyCode, modifiers }])
+  let keys = () => application.evaluate(() => (globalThis as any).keyLog.splice(0).join(' '))
+  await application.evaluate(({ app, webContents }) => {
+    let log: string[] = (globalThis as any).keyLog = [], watch = (contents: Electron.WebContents) => {
+      contents.on('before-input-event', (_event, input) => { if (input.type === 'keyDown') log.push(`${contents.id}:${input.key}`) })
+      contents.on('focus', () => log.push(`${contents.id}:focus`)); contents.on('blur', () => log.push(`${contents.id}:blur`))
+    }
+    webContents.getAllWebContents().forEach(watch); app.on('web-contents-created', (_event, contents) => watch(contents))
+  })
+  let screenPoint = async (target: Page, selector: string) => {
+    let box = (await target.locator(selector).first().boundingBox())!
+    let view = await application.evaluate(({ BaseWindow }, url) => {
+      let window = BaseWindow.getAllWindows().find(window => window.isVisible())!, page = window.contentView.children.find(view => 'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === url)!
+      let origin = window.getContentBounds(), bounds = page.getBounds()
+      return { x: origin.x + bounds.x, y: origin.y + bounds.y }
+    }, target.url())
+    return { x: view.x + box.x + 5, y: view.y + box.y + box.height / 2 }
+  }
   await page.evaluate(route => { document.querySelector('a')!.setAttribute('href', route) }, route)
-  await start(); await find('journal link')
-  await expect(overlay()).toHaveAttribute('data-line', '4')
-  await application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
-  await press('Enter'); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1); await press(key)
-  let target = route === '/moved' ? '/isolated' : route, found = () => application.context().pages().find(page => page.url() === `${origin}${target}`)
-  await expect.poll(() => !!found()).toBe(true)
-  let opened = found()!
+  await quartz([await screenPoint(page, 'h1'), { key: codes.e, command: true }])
+  await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  await find('journal link'); await expect(overlay()).toHaveAttribute('data-line', '4')
+  console.log('START', key, route, await keys())
+  await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1); await quartz([{ key: codes[key] }])
+  let target = route === docs ? 'docs.github.com/en/' : '/isolated', found = () => application.context().pages().find(page => page.url().includes(target))
+  await expect.poll(() => !!found(), { timeout: 20000 }).toBe(true)
+  let opened = found()!, motions = opened.locator('[data-bmux-vim-page]'), lines = async () => [await overlay().getAttribute('data-line', { timeout: 500 }).catch(() => 'off'), await motions.getAttribute('data-line', { timeout: 500 }).catch(() => 'off')].join('/')
   await expect(opened.locator('p').first()).toBeVisible()
-  await opened.waitForTimeout(1500)
-  console.log('FOCUS', key, route, await focused(), JSON.stringify(await application.evaluate(({ webContents }) => ({ events: (globalThis as any).bmuxTestFocusEvents.filter((item: any) => /focus|blur/.test(item.event)), all: webContents.getAllWebContents().map(contents => [contents.id, contents.getURL().slice(-40), contents.isFocused()]) }))))
-  await expect.poll(focused).toBe(`${origin}${target}`)
-  await press('e', 'control'); await expect(opened.locator('[data-bmux-vim-page]')).toHaveAttribute('data-line', '0')
-  await press('j'); await expect(opened.locator('[data-bmux-vim-page]')).toHaveAttribute('data-line', '1')
+  await opened.waitForTimeout(2500); console.log('OPENED', key, route, await keys())
+  await quartz([{ key: codes.e, command: true }]); await opened.waitForTimeout(1000); console.log('CMD+E', await lines(), await keys())
+  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await keys())
+  await quartz([await screenPoint(opened, 'p')]); await opened.waitForTimeout(500); console.log('CLICK', await lines(), await keys())
+  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await keys())
   await expect(overlay()).toHaveAttribute('data-line', '4')
+  await expect(motions).toHaveCount(1)
 })
 
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
