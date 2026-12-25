@@ -34,7 +34,7 @@ let covers = (element: Element) => {
   return style.backgroundImage !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)
 }
 
-let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"],[onclick]'
+let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[role="treeitem"],[onclick]'
 let items = 'li,[role="listitem"]'
 // The checkbox a list item is about, unless the text has its own action.
 let checkboxFor = (element: Element) => {
@@ -476,7 +476,7 @@ export let createPageMode = (options: Options) => {
       else {
         // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
         let box = cursorBox(model.lines[line], ch), point = box ? { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 } : undefined, over = point ? deepestAt(point.x, point.y)[0] : undefined
-        let target = over instanceof HTMLElement && !run.control ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
+        let target = run.control ? closestAcross(run.element, controls) as HTMLElement : over instanceof HTMLElement ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
         if (box && point && link instanceof HTMLAnchorElement && /^(https?|file):$/.test(link.protocol)) {
           let { x, y } = point, around = [...link.getClientRects()].find(rect => rect.left <= x && rect.right >= x && rect.top <= y && rect.bottom >= y) ?? box
           host.dataset.link = JSON.stringify({ x: around.left, y: around.top, width: around.right - around.left, height: around.bottom - around.top, point, title: link.textContent.trim().slice(0, 80), url: link.href })

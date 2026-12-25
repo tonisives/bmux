@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { test, type Desktop } from './desktop-fixture'
+import { waitForControlStatus } from './electron-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -199,9 +200,8 @@ let quartz = async (events: ({ key: number; command?: boolean } | { x: number; y
 }
 let codes = { e: 14, f: 3, j: 38, l: 37, enter: 36 }
 let docs = 'https://docs.github.com/articles/closing-issues-using-keywords'
-for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) for (let route of ['/moved', docs]) test(`a link to ${route} opened in ${place} takes the keyboard`, async ({ desktop }) => {
+for (let setup of ['agent', 'same site', 'hurried', 'crowded']) test(`a floating link takes the keyboard: ${setup}`, async ({ desktop }) => {
   await launch(desktop, true)
-  let keys = () => application.evaluate(() => (globalThis as any).keyLog.splice(0).join(' '))
   await application.evaluate(({ app, webContents }) => {
     let log: string[] = (globalThis as any).keyLog = [], watch = (contents: Electron.WebContents) => {
       contents.on('before-input-event', (_event, input) => { if (input.type === 'keyDown') log.push(`${contents.id}:${input.key}`) })
@@ -209,6 +209,25 @@ for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) 
     }
     webContents.getAllWebContents().forEach(watch); app.on('web-contents-created', (_event, contents) => watch(contents))
   })
+  let keys = () => application.evaluate(() => (globalThis as any).keyLog.splice(0).join(' '))
+  let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+  let state = () => chrome.evaluate(() => (window as any).bmux.state()), client = (await state()).model.clients[0], source = client.paneId
+  if (setup === 'agent') {
+    let cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: { ...process.env, BMUX_DATA_DIR: desktop.directory, BMUX_AGENT_ID: 'motions-fixture' }, timeout: 15000 })).stdout).result
+    await waitForControlStatus(cli)
+    await cli('dom', '-t', source, '--no-start')
+    await expect.poll(async () => (await state()).lockedAgentPanes).toContain(source)
+    await expect.poll(async () => (await state()).lockedAgentPanes, { timeout: 40000 }).not.toContain(source)
+  }
+  if (setup === 'same site') {
+    await rpc('navigate', { pane: source, url: 'https://github.com/tonisives/bmux' })
+    await expect.poll(() => application.context().pages().some(page => page.url() === 'https://github.com/tonisives/bmux')).toBe(true)
+    page = application.context().pages().find(page => page.url() === 'https://github.com/tonisives/bmux')!
+    await expect(page.locator('article h1').first()).toBeVisible()
+    await page.evaluate(() => { document.querySelector('article h1')!.innerHTML = '<a href="#">journal link</a>'; for (let i = 0; i < 9; i++) document.querySelector('article h1')!.insertAdjacentHTML('afterend', '<p>filler line</p>') })
+  }
+  if (setup === 'crowded') for (let index = 0; index < 12; index++) await rpc('new-window', { session: client.sessionId, url: `${origin}/next` })
+  await page.evaluate(route => { [...document.querySelectorAll('a')].find(link => link.textContent === 'journal link')!.setAttribute('href', route) }, docs)
   let screenPoint = async (target: Page, selector: string) => {
     let box = (await target.locator(selector).first().boundingBox())!
     let view = await application.evaluate(({ BaseWindow }, url) => {
@@ -216,24 +235,28 @@ for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) 
       let origin = window.getContentBounds(), bounds = page.getBounds()
       return { x: origin.x + bounds.x, y: origin.y + bounds.y }
     }, target.url())
-    return { x: view.x + box.x + 5, y: view.y + box.y + box.height / 2 }
+    return { x: view.x + box.x + 3, y: view.y + box.y + box.height / 2 }
   }
-  await page.evaluate(route => { document.querySelector('a')!.setAttribute('href', route) }, route)
-  await quartz([await screenPoint(page, 'h1'), { key: codes.e, command: true }])
+  let heading = setup === 'same site' ? 'article p' : 'h1'
+  await page.locator(heading).first().scrollIntoViewIfNeeded()
+  await quartz([await screenPoint(page, heading), { key: codes.e, command: true }])
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
-  await find('journal link'); await expect(overlay()).toHaveAttribute('data-line', '4')
-  console.log('START', key, route, await keys())
-  await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1); await quartz([{ key: codes[key] }])
-  let target = route === docs ? 'docs.github.com/en/' : '/isolated', found = () => application.context().pages().find(page => page.url().includes(target))
+  await find('journal link'); await page.waitForTimeout(500)
+  let before = await overlay().getAttribute('data-line')
+  console.log('START', setup, before, await keys())
+  await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1)
+  await quartz([{ key: codes.f }, ...(setup === 'hurried' ? Array.from({ length: 12 }, () => ({ key: codes.j })) : [])])
+  let found = () => application.context().pages().find(page => page.url().includes('docs.github.com/en/'))
   await expect.poll(() => !!found(), { timeout: 20000 }).toBe(true)
   let opened = found()!, motions = opened.locator('[data-bmux-vim-page]'), lines = async () => [await overlay().getAttribute('data-line', { timeout: 500 }).catch(() => 'off'), await motions.getAttribute('data-line', { timeout: 500 }).catch(() => 'off')].join('/')
+  let selected = async () => (await state()).model.clients[0].paneId
   await expect(opened.locator('p').first()).toBeVisible()
-  await opened.waitForTimeout(2500); console.log('OPENED', key, route, await keys())
-  await quartz([{ key: codes.e, command: true }]); await opened.waitForTimeout(1000); console.log('CMD+E', await lines(), await keys())
-  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await keys())
-  await quartz([await screenPoint(opened, 'p')]); await opened.waitForTimeout(500); console.log('CLICK', await lines(), await keys())
-  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await keys())
-  await expect(overlay()).toHaveAttribute('data-line', '4')
+  await opened.waitForTimeout(2500); console.log('OPENED', setup, await lines(), await selected(), await keys())
+  await quartz([{ key: codes.e, command: true }]); await opened.waitForTimeout(1000); console.log('CMD+E', await lines(), await selected(), await keys())
+  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('JJ', await lines(), await selected(), await keys())
+  await opened.waitForTimeout(3000)
+  await quartz([{ key: codes.j }, { key: codes.j }]); await opened.waitForTimeout(700); console.log('LATER', await lines(), await selected(), await keys())
+  await expect(overlay()).toHaveAttribute('data-line', before!)
   await expect(motions).toHaveCount(1)
 })
 

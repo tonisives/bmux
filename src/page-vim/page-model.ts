@@ -176,15 +176,20 @@ let withoutCovers = (fragments: Fragment[]) => {
 }
 
 export let buildPage = (root: Element, keep?: Node): PageModel => {
-  type Item = { node?: Text; field?: HTMLElement; control?: boolean; element: Element; broken: boolean }
+  type Item = { node?: Text; field?: HTMLElement; control?: boolean; icon?: boolean; element: Element; broken: boolean }
   let items: Item[] = [], roots: ShadowRoot[] = [], broken = false
+  let icon = (element: Element) => { items.push({ control: true, icon: true, element, broken: false }) }
   let visit = (node: Node, parent: Element) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (!node.nodeValue) return
       items.push({ node: node as Text, element: parent, broken }); broken = false
       return
     }
-    if (!(node instanceof Element) || skipped.has(node.tagName.toUpperCase())) return
+    if (!(node instanceof Element) || skipped.has(node.tagName.toUpperCase())) {
+      if (node instanceof HTMLImageElement) icon(node)
+      return
+    }
+    if (node instanceof SVGSVGElement) { icon(node); if (!node.querySelector('text')) return }
     if (node.tagName === 'BR') { broken = true; return }
     if (node instanceof HTMLElement) {
       if (node.dataset.bmuxVim || node.dataset.bmuxVimHints || node.dataset.bmuxVimPage) return
@@ -263,6 +268,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     for (; last?.control && holds(last.element, fragment.element); last = fragments.at(-1)) { fragments.pop(); space ||= last.space; hard ||= last.hard }
     fragments.push({ ...fragment, box, space, hard, layer, fixed, rtl, across: panes(fragment.element) }); space = false; hard = false
   }
+  let icons: { element: Element; box: Box; block: Element; at: number }[] = []
   for (let item of items) {
     if (item.broken) { hard = true; space = false }
     let style = styleOf(item.element)
@@ -275,7 +281,10 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (item.control) {
       let box = item.element.getBoundingClientRect(), parent = parentOf(item.element)
       // Larger ones are pictures and whole cards.
-      if (box.width > 8 && box.height > 8 && box.width <= 400 && box.height <= 64) push({ text: controlText, box, block: parent ? blockOf(parent) : style.block, element: item.element, control: true })
+      if (box.width <= 8 || box.height <= 8 || box.width > 400 || box.height > 64) continue
+      let block = parent ? blockOf(parent) : style.block
+      if (item.icon) icons.push({ element: item.element, box, block, at: fragments.length })
+      else push({ text: controlText, box, block, element: item.element, control: true })
       continue
     }
     let node = item.node!, { parts, trailing } = renderedText(node.nodeValue!, style.mode)
@@ -314,6 +323,16 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (trailing) space = true
   }
 
+  // An icon gets its own stop where it stands apart from its button's text, like a gear at the end of a heading.
+  for (let { element, box, block, at } of icons.toReversed()) {
+    let button = parentOf(element)
+    while (button && button !== root && !(button instanceof HTMLElement && isControl(button))) button = parentOf(button)
+    if (!button || button === root) continue
+    let texts = fragments.slice(Math.max(0, at - 2), at + 3).filter(fragment => fragment.node && holds(button, fragment.element) && sameRow(fragment.box, box))
+    if (!texts.length || texts.some(text => gapBetween(text.box, box) < 24)) continue
+    let { layer, fixed, rtl, across } = texts[0]
+    fragments.splice(at, 0, { text: controlText, box, block, element, control: true, space: false, hard: false, layer, fixed, rtl, across })
+  }
   fragments = withoutCovers(fragments)
   for (let [index, section] of findSections(fragments, root).entries()) fragments[index].section = section
   fragments.sort((a, b) => a.section! - b.section!)
