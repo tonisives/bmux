@@ -78,8 +78,11 @@ gscctl index https://clawjobs.cc/ai/guide/forward-deployed-engineer
 The CLI derives the terminal IDs and origin on every browser command when the
 type is `tmux`. It uses process ancestry to find the calling terminal. Codex
 commands in tmux identify their terminal using their thread ID, session name,
-and working directory; their thread ID is also the default agent ID. A regular
-shell must opt in with `BMUX_AGENT_TYPE=tmux` or `--agent-type tmux`.
+and working directory; their thread ID is also the default agent ID. Claude Code
+commands in tmux are detected through `CLAUDECODE` and use process ancestry, with
+the terminal pane ID as the default agent ID. If no pane is found, the command is
+sent without automatic context. A regular shell must opt in with
+`BMUX_AGENT_TYPE=tmux` or `--agent-type tmux`.
 
 Saved conversations with the same name do not reserve a terminal name. Lookup
 uses live Codex panes, ignoring exited panes and shells with an old title. If

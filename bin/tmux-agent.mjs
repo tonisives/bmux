@@ -113,9 +113,16 @@ export let resolveTmuxAgent = async ({ env = process.env, pid = process.pid, pan
 export let identifyTmuxAgent = async (command, env = process.env, resolve = resolveTmuxAgent) => {
   let methods = ['navigate', 'wait', 'dom', 'eval', 'click', 'type', 'key', 'screenshot', 'cdp', 'back', 'forward', 'reload', 'hard-reload', 'scroll', 'history.go-to', 'forms.inspect', 'forms.fill', 'plugin.run', 'automation.acquire', 'new-window', 'new-pane', 'split-window', 'tab.create']
   if (!methods.includes(command.method) || command.args?.agentType && command.args.agentType !== 'tmux' || !env.TMUX) return command
-  if (!command.args?.agentType && !env.CODEX_THREAD_ID && !env.CODEX_SESSION_ID) return command
   let args = command.args ?? {}
-  let context = await resolve({ env, paneId: args.agentData?.paneId })
+  let required = args.agentType || env.CODEX_THREAD_ID || env.CODEX_SESSION_ID
+  if (!required && !env.CLAUDECODE) return command
+  let context
+  try { context = await resolve({ env, paneId: args.agentData?.paneId }) }
+  catch (error) {
+    // Claude can run outside its pane's process tree. Send the command without an ID then.
+    if (!required) return command
+    throw error
+  }
   for (let key of ['sessionId', 'windowId', 'paneId']) {
     if (args.agentData?.[key] !== undefined && args.agentData[key] !== context.agentData[key]) throw new Error(`Agent terminal ${key} is ${context.agentData[key]}, but supplied ${args.agentData[key]}; run bmux agent context for the actual tmux IDs`)
   }

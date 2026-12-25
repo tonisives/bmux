@@ -65,6 +65,30 @@ test('every tmux CLI browser call carries fresh origin and rejects a different s
   expect(await identifyTmuxAgent({ method: 'list-panes', args: { window: '@1' } }, env, resolve)).toEqual({ method: 'list-panes', args: { window: '@1' } })
 })
 
+test('Claude Code in tmux identifies its pane from process ancestry without an explicit type', async () => {
+  let env = { TMUX: '/tmp/agent-tmux,123,5', TMUX_PANE: '%70', CLAUDECODE: '1' }
+  let command = { method: 'eval', args: { pane: '%10' } }
+  let processes = '999 998\n998 54617\n54617 1\n'
+  let resolve: typeof resolveTmuxAgent = options => resolveTmuxAgent({ ...options, pid: 999, execute: async name => name === 'ps' ? processes : list() })
+  expect(await identifyTmuxAgent(command, env, resolve)).toEqual({ method: 'eval', args: {
+    pane: '%10', agentId: '%76', agentType: 'tmux',
+    agentData: { sessionId: '$5', windowId: '@59', paneId: '%76', clientTty: '/dev/ttys000', sessionName: 'publishing', windowIndex: '11' },
+    agentOrigin: { type: 'tmux', paneId: '%76', panePid: '54617', socketPath: '/tmp/agent-tmux' },
+  } })
+  let unused = async () => { throw new Error('must not resolve') }
+  expect(await identifyTmuxAgent(command, { ...env, CLAUDECODE: undefined }, unused)).toEqual(command)
+  expect(await identifyTmuxAgent(command, { ...env, TMUX: undefined }, unused)).toEqual(command)
+})
+
+test('Claude Code outside its pane process tree browses without an ID while explicit and Codex callers still fail', async () => {
+  let env = { TMUX: '/tmp/agent-tmux,123,5', TMUX_PANE: '%76', CLAUDECODE: '1' }
+  let command = { method: 'eval', args: { pane: '%10' } }
+  let resolve: typeof resolveTmuxAgent = options => resolveTmuxAgent({ ...options, pid: 999, execute: async name => name === 'ps' ? '999 1\n' : list(), threadForId: async () => ({ ...thread, name: 'Renamed' }) })
+  expect(await identifyTmuxAgent(command, env, resolve)).toEqual(command)
+  await expect(identifyTmuxAgent({ method: 'eval', args: { pane: '%10', agentType: 'tmux' } }, env, resolve)).rejects.toThrow('ancestry')
+  await expect(identifyTmuxAgent(command, { ...env, CODEX_THREAD_ID: thread.id }, resolve)).rejects.toThrow('unique')
+})
+
 test('focus verifies the agent thread again and never falls back to an unrelated or recycled pane', async () => {
   let execute = async () => list(), threadForId = async () => thread
   expect(await focusTmuxPane(context.agentData, context.agentOrigin, { execute, threadForId })).toBe('%70')

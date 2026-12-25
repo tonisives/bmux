@@ -127,6 +127,7 @@ directory. The title must identify one saved thread and one tmux pane; the selec
 tmux pane and inherited `TMUX_PANE` are not used as identity. It
 rejects supplied terminal IDs that disagree with the caller. Codex agents in tmux
 get this context automatically, with their thread ID as the default agent ID.
+Claude Code in tmux gets it too, with its terminal pane ID as the default.
 `bmux agent context` prints the resolved context without starting the browser.
 
 These terminal IDs are separate from BMUX session, window and pane IDs. The CLI
