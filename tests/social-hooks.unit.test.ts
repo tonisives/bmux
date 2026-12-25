@@ -101,3 +101,31 @@ it('routes a selected search to independent named destinations and skips passive
     expect((await restarted.state('bmux.x','one')).sent).toBe(0)
   } finally { await rm(directory,{recursive:true,force:true}) }
 })
+
+it('keeps capturing and delivering when one page never answers', async () => {
+  let directory = await mkdtemp(join(tmpdir(),'social-hung-page-'))
+  let answer: (posts: unknown[]) => void = () => {}
+  let page = (id: string, run: () => Promise<unknown[]>) => ({
+    contents: { getURL: () => 'https://www.reddit.com/r/test/comments/'+id, executeJavaScriptInIsolatedWorld: run } as unknown as import('electron').WebContents,
+    profile: id, private: false,
+  })
+  let targets = [
+    page('hung',() => new Promise(resolve => { answer = resolve })),
+    page('working',async () => [{url:'https://www.reddit.com/r/test/comments/working',text:'Working'}]),
+  ]
+  let requests: {posts:{profileId:string}[]}[] = []
+  try {
+    let hooks = createSocialHooks({
+      directory, available: () => true, encrypt: Buffer.from, decrypt: data => data.toString(), targets: () => targets,
+      enabled: () => true, changed: () => {}, pageTimeout: 20,
+      fetcher: (async (_url:unknown, init:RequestInit) => { requests.push(JSON.parse(String(init.body))); return new Response('{}') }) as typeof fetch,
+    })
+    await hooks.save('bmux.reddit','',{...emptySocialHook(),enabled:true,url:'https://receiver.test'})
+    await hooks.tick()
+    expect(requests.map(request => request.posts[0].profileId)).toEqual(['working'])
+    answer([{url:'https://www.reddit.com/r/test/comments/hung',text:'Late'}])
+    await expect.poll(async () => (await hooks.state('bmux.reddit','hung')).pending).toBe(1)
+    await hooks.tick()
+    expect(requests.map(request => request.posts[0].profileId)).toEqual(['working','hung'])
+  } finally { await rm(directory,{recursive:true,force:true}) }
+})

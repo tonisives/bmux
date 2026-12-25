@@ -12,7 +12,7 @@ export type SocialCapture = { runId: string; query: string; group?: string }
 type Job = { hook?: string; capture?: SocialCapture; id: string; plugin: string; profile: string; posts: Post[]; attempts: number; due: number; destination: string; failed?: boolean }
 export type AccountSocialHook = { config: SocialHookConfig; sent: number; recent: SocialHookReceipt[] }
 type Data = { excludedSearches?: Record<string, string[]>; configs: Record<string, SocialHookConfig>; jobs: Job[]; seen: Record<string, string>; recent: SocialHookReceipt[]; counts: Record<string, number>; migrated: string[] }
-type Options = { directory: string; encrypt: (text: string) => Buffer; decrypt: (data: Buffer) => string; available: () => boolean; targets: () => { contents: WebContents; profile: string; private: boolean }[]; enabled: (id: string) => boolean; changed: () => void; fetcher?: typeof fetch }
+type Options = { directory: string; encrypt: (text: string) => Buffer; decrypt: (data: Buffer) => string; available: () => boolean; targets: () => { contents: WebContents; profile: string; private: boolean }[]; enabled: (id: string) => boolean; changed: () => void; fetcher?: typeof fetch; pageTimeout?: number }
 export let socialHookNames = (value: unknown): string[] => {
   if (typeof value !== 'string') throw new Error('Invalid social hook selection')
   let names = value.split(',').map(name => name.trim())
@@ -30,8 +30,15 @@ let extractPosts = () => [...document.querySelectorAll<HTMLElement>('article,shr
   let canonical = new URL(url, location.href); canonical.hash = ''; if (!canonical.pathname.includes('/watch')) canonical.search = ''
   return [{ id: canonical.href, url: canonical.href, text, author: card.querySelector('[rel="author"]')?.textContent || null, publishedAt: card.querySelector('time')?.getAttribute('datetime') || null, media: [...card.querySelectorAll<HTMLImageElement>('img')].slice(0,10).map(image => image.currentSrc || image.src) }]
 })
+// Electron may never settle a script call when its page hangs or is replaced.
+let settleWithin = async (work: Promise<unknown>, timeout: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Page script timed out')),timeout) })
+  try { await Promise.race([work,expired]) } finally { clearTimeout(timer) }
+}
 export let createSocialHooks = (options: Options) => {
   let file = path.join(options.directory,'social-hooks.json'), data: Data = { configs: {}, jobs: [], seen: {}, recent: [], counts: {}, migrated: [] }, busy = false
+  let pageTimeout = options.pageTimeout ?? 10000
   let writes = Promise.resolve()
   let ready = fs.readFile(file,'utf8').then(value => { data = JSON.parse(value) }).catch(error => { if (error.code !== 'ENOENT') throw error })
   let persist = () => { let value = JSON.stringify(data); writes = writes.catch(() => undefined).then(async () => { await fs.mkdir(options.directory,{recursive:true}); await fs.writeFile(file+'.tmp',value,{mode:0o600}); await fs.rename(file+'.tmp',file) }); return writes }
@@ -97,7 +104,7 @@ export let createSocialHooks = (options: Options) => {
         let url = target.contents.getURL(), site = socialPlatform(url), plugin = 'bmux.'+site
         if (target.private || !site) continue
         if (excluded(target.profile,url) || !options.enabled(plugin) || !effective(plugin,target.profile).enabled) {
-          await target.contents.executeJavaScriptInIsolatedWorld(996,[{code:'globalThis.__bmuxSocialPosts?.cleanup(); delete globalThis.__bmuxSocialPosts'}]).catch(() => undefined)
+          await settleWithin(target.contents.executeJavaScriptInIsolatedWorld(996,[{code:'globalThis.__bmuxSocialPosts?.cleanup(); delete globalThis.__bmuxSocialPosts'}]),pageTimeout).catch(() => undefined)
           continue
         }
         try {
@@ -114,7 +121,9 @@ export let createSocialHooks = (options: Options) => {
             }
             return globalThis.__bmuxSocialPosts.queue.splice(0,200);
           })()`
-          let posts = await target.contents.executeJavaScriptInIsolatedWorld(996,[{code}]); if (Array.isArray(posts) && target.contents.getURL() === url && !excluded(target.profile,url)) await enqueue(plugin,target.profile,posts.slice(0,200)) } catch { /* Retry documents replaced during extraction on the next scan. */ }
+          // The page drops posts once it returns them, so a late result is still queued.
+          let capture = target.contents.executeJavaScriptInIsolatedWorld(996,[{code}]).then(async (posts: unknown) => { if (Array.isArray(posts) && target.contents.getURL() === url && !excluded(target.profile,url)) await enqueue(plugin,target.profile,posts.slice(0,200)) })
+          await settleWithin(capture,pageTimeout) } catch { /* Retry hung pages and documents replaced during extraction on the next scan. */ }
       }
       let job = data.jobs.find(j => !j.failed && j.due <= Date.now() && effective(j.plugin,j.profile,j.hook).enabled && options.enabled(j.plugin))
       if (!job) return

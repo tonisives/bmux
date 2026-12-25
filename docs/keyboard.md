@@ -312,7 +312,7 @@ Press the `vim-editor` shortcut to start and Escape to exit; after a search, the
 first Escape clears the highlights. Starting again resumes where you left off.
 From a text field, Escape goes to the page unless the website uses it, and the
 shortcut opens the Vim editor first. Escape or the shortcut then leads from the
-editor to the page.
+editor to the page. The mode stays on when a link leads to another page.
 
 | Keys | Action |
 | --- | --- |
@@ -321,21 +321,24 @@ editor to the page.
 | `v`, `V` | Select, then `y` to copy |
 | `*`, `#`, `/`, `?`, `n`, `N` | Search the whole page and highlight matches |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+K`, `Ctrl+L` | Move to the section on that side |
-| `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `zz`, `zt`, `zb` | Scroll |
+| `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `Ctrl+E`, `Ctrl+Y`, `zz`, `zt`, `zb` | Scroll. `Ctrl+E` starts and leaves the mode by default; bind `vim-editor` to another key to scroll with it |
 | `i`, `a`, `I`, `A` | Edit the field under the cursor, or open the search a button leads to. Escape in Normal mode returns to the page |
-| Enter | On a link, choose how to open it with the [Click mode](#click-mode) keys, or press Enter again for a normal click. Otherwise press the button under the cursor or toggle the checkbox of a list item |
+| Enter | Follow the link or press the button under the cursor, or toggle the checkbox of a list item |
+| Shift+Enter | On a link, open a menu beside it: Cmd click, right pane, left pane, floating pane and other clicks. Choose with its key, or with `j`, `k` and Enter |
 
 Sidebars, columns and floating bars are separate sections; the rest of the page is
 one section. When a page has more than one, borders split the window between them
-like panes. Click a section to go there. Buttons without text, such as icons and
-checkboxes, are one stop on their line, and `Enter` presses them. Relative line numbers
+like panes, and the current one has a soft edge. Click a section to go there. Buttons without text, such as icons and
+checkboxes, and linked pictures are one stop on their line, and `Enter` presses them. Relative line numbers
 show in the current section, and each section keeps its own cursor. Counts, `gg`
 and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
 `Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at
 the edge of the page.
 
-Copied paragraphs drop soft wraps. The mode covers one frame and ends when a new
-page loads. Text drawn on a canvas and closed shadow roots are not reachable.
+While the page scrolls, the cursor stays on its text, then moves along at the edge
+of the window.
+
+Copied paragraphs drop soft wraps. The mode covers one frame. Text drawn on a canvas and closed shadow roots are not reachable.
 
 A shortcut can specify an action and a context. For example, use Command+Z to
 zoom the active pane while retaining Undo in text fields:
@@ -349,6 +352,9 @@ keyboard:
 ```
 
 `pane-not-editing` requires page focus in the active pane, outside text fields.
+While Vim motions are on, it covers shortcuts with a modifier that the motions do
+not use. For example, `Ctrl+O: { action: back, when: pane-not-editing }` goes back
+in page history, and leaves Ctrl+O alone while you type.
 By default, Tab and Shift+Tab use this context to switch windows only when a
 page field is not focused. In a field, they move focus through the page.
 The URL bar, browser prompts, website inputs, and editable page content retain

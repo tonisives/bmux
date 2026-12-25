@@ -1,5 +1,10 @@
 export type DoubleTapModifier = 'Option' | 'Command' | 'Control' | 'Shift' | 'Escape' | null
 export type ClickAction = 'normal' | 'right' | 'command' | 'double' | 'float' | 'split-left' | 'split-right'
+// The choices for one link, in the order they are listed. The first is chosen until another is.
+export let linkChoices: { key: string; action: ClickAction; label: string }[] = [
+  { key: 'c', action: 'command', label: 'Cmd click' }, { key: 'l', action: 'split-right', label: 'Right pane' }, { key: 'h', action: 'split-left', label: 'Left pane' }, { key: 'f', action: 'float', label: 'Floating pane' },
+  { key: 'n', action: 'normal', label: 'Click' }, { key: 'd', action: 'double', label: 'Double click' }, { key: 'r', action: 'right', label: 'Right click' },
+]
 export type ClickModeState = { paneId: string; input: string; action: ClickAction; link?: boolean }
 export type ClickModeSettings = {
   enabled: boolean
