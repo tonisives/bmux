@@ -1577,8 +1577,12 @@ let AgentInformation = () => {
     try { await run('agent.focus', { pane: actor.paneId, agentId: actor.agentId, agentOrigin: actor.agentOrigin }) } finally { setBusy(null) }
   }
   let toggleCursor = async (actor: AutomationActor) => {
+    let hidden = !state.hiddenAgentCursors?.includes(actor.paneId)
     setBusy(actor.paneId)
-    try { await run('agent.cursor.set', { pane: actor.paneId, agentId: actor.agentId, hidden: !state.hiddenAgentCursors?.includes(actor.paneId) }) } finally { setBusy(null) }
+    try {
+      let result = await run('agent.cursor.set', { pane: actor.paneId, agentId: actor.agentId, hidden })
+      if (hidden && result) dismiss()
+    } finally { setBusy(null) }
   }
   let toggleLock = async (actor: AutomationActor) => {
     let enabled = !state.agentLockOverrides?.[actor.paneId]

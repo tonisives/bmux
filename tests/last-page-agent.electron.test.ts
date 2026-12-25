@@ -140,6 +140,18 @@ test('unidentified page agent shows only its icon and time, with a note in Agent
     await button.click()
     await expect(chrome.getByRole('dialog', { name: 'Agent information', exact: true })).toContainText('No ID or pane provided')
     await chrome.screenshot({ path: testInfo.outputPath('unidentified-agent-information.png') })
+    await chrome.getByRole('dialog', { name: 'Agent information', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
+    let pointer = application.context().pages().find(page => page.url() === url)!.locator('#bmux-virtual-mouse')
+    await expect(pointer).toBeVisible()
+    await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('#plugin-overlay'))).toBe(true)
+    let dock = application.context().pages().find(page => page.url().endsWith('#plugin-overlay'))!
+    let agentTab = dock.getByRole('tab', { name: 'Agent control', exact: true })
+    await agentTab.click()
+    await dock.getByRole('button', { name: 'Hide agent cursor', exact: true }).click()
+    await expect(pointer).toBeHidden()
+    await expect(dock.getByRole('region', { name: 'Agent control', exact: true })).toHaveCount(0)
+    await expect(agentTab).toBeVisible()
+    await chrome.screenshot({ path: testInfo.outputPath('agent-cursor-hidden.png') })
   } finally {
     await closeTestApplication(application)
     await new Promise<void>(resolve => server.close(() => resolve()))

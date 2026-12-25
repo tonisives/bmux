@@ -77,6 +77,8 @@ let pointerScript = (configuration: AgentFeedbackSettings) => `(() => {
   };
   pointer.addEventListener('bmux-agent-cursor-settings', event => configure(event.detail));
   reducedMotion.addEventListener('change', updateMotion);
+  // A page restored by Back must not bring its old cursor with it.
+  addEventListener('pagehide', () => { clearTimeout(idleTimer); hide(); });
   configure(configuration);
   pointer.addEventListener('bmux-agent-cursor', event => {
     let {x,y,hidden,click,moving:inputMoving} = event.detail;
@@ -135,16 +137,19 @@ export let createVirtualMouse = (sleep = (ms: number) => new Promise<void>(resol
     cursor.timer = setTimeout(() => scheduleHide(tab), remaining)
     cursor.timer.unref()
   }
-  let update = async (tab: string, send: Send, detail: Record<string, unknown> = {}, validate?: () => void) => {
-    let hidden = hiddenTabs.has(tab)
-    let result = await send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor',{detail:${JSON.stringify({ ...detail, hidden })}}))` })
-    validate?.()
-    if (hidden || hiddenTabs.has(tab) || result?.result?.value !== true) return
+  let markVisible = (tab: string) => {
     let cursor = visible.get(tab)
     if (cursor) { cursor.lastActivity = Date.now(); return }
     visible.set(tab, { lastActivity: Date.now() })
     scheduleHide(tab)
     visibilityChanged()
+  }
+  let update = async (tab: string, send: Send, detail: Record<string, unknown> = {}, validate?: () => void) => {
+    let hidden = hiddenTabs.has(tab)
+    let result = await send('Runtime.evaluate', { expression: `document.getElementById('bmux-virtual-mouse')?.dispatchEvent(new CustomEvent('bmux-agent-cursor',{detail:${JSON.stringify({ ...detail, hidden })}}))` })
+    // The page has drawn the cursor by now, even if validation stops the action.
+    if (!hidden && !hiddenTabs.has(tab) && result?.result?.value === true) markVisible(tab)
+    validate?.()
   }
   let startPoint = async (tab: string, send: Send, validate: () => void) => {
     validate()

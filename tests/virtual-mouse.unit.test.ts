@@ -60,7 +60,9 @@ test('shows click halos, fades bounded movement trails, rotates only while idle,
     }
     let motion = Object.assign(new EventTarget(), { matches: false })
     class CursorEvent extends Event { detail: unknown; constructor(type: string, options: { detail: unknown }) { super(type); this.detail = options.detail } }
+    let page = new EventTarget()
     let context = createContext({
+      addEventListener: page.addEventListener.bind(page),
       innerWidth: 1000, innerHeight: 800, CustomEvent: CursorEvent, Date, setTimeout, clearTimeout,
       matchMedia: () => motion,
       document: { getElementById: () => pointer, createElement: element, createElementNS: (_ns: string, tag: string) => element(tag), documentElement: { append: (node: any) => { pointer = node } } }
@@ -128,8 +130,14 @@ test('shows click halos, fades bounded movement trails, rotates only while idle,
     await mouse.show('one', send, () => {})
     expect(pointer.style.display).toBe('block')
     expect(mouse.isVisible('one')).toBe(true)
+    page.dispatchEvent(new Event('pagehide'))
+    expect(pointer.style.display).toBe('none')
     mouse.clearVisibility('one')
     expect(mouse.isVisible('one')).toBe(false)
+    let checks = 0
+    await expect(mouse.show('one', send, () => { if (++checks === 4) throw new Error('Document changed') })).rejects.toThrow('Document changed')
+    expect(pointer.style.display).toBe('block')
+    expect(mouse.isVisible('one')).toBe(true)
     await mouse.setHidden('one', true, send)
     mouse.forget('one')
     expect([...mouse.hiddenTabs]).toEqual([])

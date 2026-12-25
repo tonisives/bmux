@@ -270,7 +270,8 @@ needed for these defaults:
   It tilts while idle, leaves a brief pink trail while moving, and shows a large
   pink halo on clicks. By default it hides after 20 seconds without pointer or
   navigation activity. The **Agent control** icon stays on the page while the
-  cursor is visible. Choose **Hide agent cursor** there to hide it for that pane.
+  cursor is visible. Choose **Hide agent cursor** there to hide it for that pane
+  and close the panel.
   To bring it back, choose **Show agent cursor** in **Agent information**.
   Agent activity locks human mouse and keyboard input to that page; a lock badge
   appears over the pane and in its toolbar. Input unlocks after commands finish

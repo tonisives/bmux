@@ -3271,7 +3271,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (!debuggerApi.isAttached()) debuggerApi.attach('1.3')
         return debuggerApi.sendCommand(method, params)
       })
-      if (!args.hidden && automationPointerTabs.has(pane.id)) showAutomationPointer(pane.id)
+      if (args.hidden) collapseAgentOverlay(sourceClientId + ':' + pane.id)
+      else if (automationPointerTabs.has(pane.id)) showAutomationPointer(pane.id)
       publish()
       return { hidden: args.hidden }
     }
