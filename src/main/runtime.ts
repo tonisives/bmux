@@ -45,7 +45,7 @@ import { resolvePaneTarget, selectedPane } from '../shared/command-target'
 import { checkSessionTransfer, insertionIndex, moveWindow, reorderSession, rotatePanes, swapPanes, swapWindows, toggleWindowPin } from './movement'
 import { createConfig, configPath, DEFAULT_MEMORY } from './config'
 import type { Shortcut } from '../shared/keyboard'
-import { readOnlyAction, DEFAULT_KEYBOARD, isModifierKeyBinding, matchesBinding, prefixAction, shortcutAction, shortcutWhen, shortcutMatchesContext } from '../shared/keyboard'
+import { readOnlyAction, DEFAULT_KEYBOARD, isModifierKeyBinding, matchesBinding, pageMotionsKeep, prefixAction, shortcutAction, shortcutWhen, shortcutMatchesContext } from '../shared/keyboard'
 import { createPlugins } from './plugins'
 import { createAccountJobs } from './account-jobs'
 import { accountFingerprint, accountPaneIdentity, lockedPaneInventory } from './locked-pane-inventory'
@@ -1508,7 +1508,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     schedulePageLimit()
     publish()
   }
-  let matchesContext = (binding: Shortcut, contents: WebContents) => {
+  let matchesContext = (binding: Shortcut, contents: WebContents, input?: Electron.Input) => {
     let client = model.clients.find(client => client.id === focusedClientId)
     let owner = client ? clients.get(client.id) : undefined
     let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
@@ -1516,7 +1516,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (isFindRepeat(shortcutAction(binding)) && (!pane || findResults[pane.id]?.clientId !== client?.id)) return false
     let inputLocked = live?.inputLock?.contents === contents
     let paneFocused = !!owner?.window.isFocused() && contents.isFocused() && (live?.contents === contents || inputLocked) && live?.parent === owner.window && !overlays.has(client!.id)
-    return shortcutMatchesContext(binding, paneFocused, inputLocked ? false : paneFocused ? pageTools?.editing(pane!.id!) : undefined)
+    return shortcutMatchesContext(binding, paneFocused, inputLocked || paneFocused && input && !pageMotionsKeep(input) && pageTools?.moving(pane!.id!) ? false : paneFocused ? pageTools?.editing(pane!.id!) : undefined)
   }
   let syncPageSelection = (contents: WebContents, restoringFocus = false) => {
     if (automatedContents.has(contents.id)) return
@@ -1634,7 +1634,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         event.preventDefault(); return
       }
       let entry = Object.entries(keyboard.shortcuts).find(([key]) => matchesBinding(key, input))
-      if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
+      if (!entry || shortcutAction(entry[1]) === 'vim-editor' || !matchesContext(entry[1], contents, input) || (shortcutAction(entry[1]) === 'stop' && contents === focused.chrome.webContents)) return
       if (input.isComposing && isFindRepeat(shortcutAction(entry[1]))) return
       // Like Vim splits inside tmux: Ctrl+H/J/K/L crosses page sections before panes.
       let direction = input.control && !input.meta && !input.alt && !input.shift && /^pane-(left|down|up|right)$/.test(shortcutAction(entry[1])) ? ({ h: 'left', j: 'down', k: 'up', l: 'right' } as Record<string, string>)[input.key.toLowerCase()] : undefined

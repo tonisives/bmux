@@ -6,12 +6,13 @@ export type Box = { left: number; right: number; top: number; bottom: number }
 // Offsets map each character to its source.
 export type Run = { ch: number; text: string; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean }
 // `wrap` is the text a soft line break replaced; it is undefined where a line really ends.
-export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; wrap?: string }
+// A `sticky` line can stay in place while the text around it scrolls.
+export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; sticky?: boolean; wrap?: string }
 // A run of lines the cursor moves through on its own, such as a sidebar.
 export type Section = { from: number; to: number; fixed: boolean }
 export type PageModel = { root: Element; lines: PageLine[]; sections: Section[]; text: string; truncated: boolean; roots: ShadowRoot[]; find: (node: Node, offset: number) => { line: number; ch: number } | undefined }
 // `layer` scrolls or sticks apart from the text around it. `across` is the width its scrollable ancestors show.
-export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; across?: Box; rtl?: boolean }
+export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; sticky?: boolean; across?: Box; rtl?: boolean }
 
 let nodeLimit = 12000
 let skipped = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SELECT', 'IFRAME', 'OBJECT', 'VIDEO', 'AUDIO', 'CANVAS', 'IMG', 'METER', 'PROGRESS'])
@@ -91,7 +92,7 @@ export let joinLines = (fragments: Fragment[]): PageLine[] => {
     for (let layer of layers.values()) layer.sort((a, b) => a.parts[0].box.top - b.parts[0].box.top)
     let ordered = rows.map(row => layers.get(row.parts[0].layer)!.shift()!)
     for (let [index, row] of ordered.entries()) {
-      let { block, rtl, fixed, section = 0 } = row.parts[0], line: PageLine = { runs: [], text: '', box: row.parts[0].box, block, section, fixed: !!fixed }, before: Fragment | undefined
+      let { block, rtl, fixed, sticky, section = 0 } = row.parts[0], line: PageLine = { runs: [], text: '', box: row.parts[0].box, block, section, fixed: !!fixed, sticky }, before: Fragment | undefined
       if (row.mixed) row.parts.sort((a, b) => rtl ? b.box.right - a.box.right : a.box.left - b.box.left)
       for (let part of row.parts) {
         if (before && (part.space || part.control || before.control || gapBetween(before.box, part.box) > (before.box.bottom - before.box.top) / 8)) line.text += ' '
@@ -175,6 +176,27 @@ let withoutCovers = (fragments: Fragment[]) => {
   })
 }
 
+// A bar is often built from several fixed boxes laid over one strip. It still reads as one row.
+let joinBars = (fragments: Fragment[]) => {
+  let boxes = new Map([...new Set(fragments.map(fragment => fragment.fixed))].filter(fixed => !!fixed).map(fixed => [fixed, fixed.getBoundingClientRect()]))
+  let strips = [...boxes].filter(([, box]) => box.width && box.height && Math.min(box.width, box.height) <= 120)
+  let inside = (a: Box, b: Box) => a.left >= b.left - 2 && a.right <= b.right + 2 && a.top >= b.top - 2 && a.bottom <= b.bottom + 2
+  let bars = new Map<Element, Element>()
+  for (let [part, box] of strips) {
+    let around = strips.filter(([other, area]) => other !== part && inside(box, area)).sort(([, a], [, b]) => b.width * b.height - a.width * a.height)[0]
+    if (around && bars.get(around[0]) !== part) bars.set(part, around[0])
+  }
+  if (!bars.size) return
+  let sections = new Map<Element, number>()
+  for (let fragment of fragments) {
+    if (!fragment.fixed) continue
+    let bar = bars.get(fragment.fixed) ?? fragment.fixed
+    if (bar === fragment.fixed && ![...bars.values()].includes(bar)) continue
+    if (!sections.has(bar)) sections.set(bar, fragment.section!)
+    fragment.section = sections.get(bar); fragment.layer = bar
+  }
+}
+
 export let buildPage = (root: Element, keep?: Node): PageModel => {
   type Item = { node?: Text; field?: HTMLElement; control?: boolean; icon?: boolean; element: Element; broken: boolean }
   let items: Item[] = [], roots: ShadowRoot[] = [], broken = false
@@ -219,15 +241,16 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     items = items.slice(start, start + nodeLimit)
   }
 
-  type Style = { visible: boolean; mode: string; block: Element; rtl: boolean; layer?: Element; fixed?: Element }
+  type Style = { visible: boolean; mode: string; block: Element; rtl: boolean; layer?: Element; fixed?: Element; sticky?: boolean }
   let styles = new Map<Element, Style>()
   let blockOf = (element: Element): Element => {
     let current: Element | null = element
     while (current && current !== root && /^(inline|contents|ruby)/.test(getComputedStyle(current).display) && getComputedStyle(current).display !== 'inline-block') current = parentOf(current)
     return current ?? root
   }
-  let layers = new Map<Element, { layer?: Element; fixed?: Element }>()
-  let layerOf = (element: Element | null): { layer?: Element; fixed?: Element } => {
+  type Layer = { layer?: Element; fixed?: Element; sticky?: boolean }
+  let layers = new Map<Element, Layer>()
+  let layerOf = (element: Element | null): Layer => {
     if (!element || element === root) return {}
     let known = layers.get(element)
     if (!known) {
@@ -235,7 +258,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       if (position === 'fixed') known = { layer: element, fixed: element }
       else {
         known = layerOf(parentOf(element))
-        if (position === 'sticky' || /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight + 1) known = { ...known, layer: element }
+        if (position === 'sticky' || /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight + 1) known = { ...known, layer: element, sticky: position === 'sticky' || known.sticky }
       }
       layers.set(element, known)
     }
@@ -263,10 +286,10 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     // Collapsed text is laid out but can never be seen, so the cursor must skip it.
     let box = overlap(fragment.box, clip(fragment.element))
     if (box.right - box.left < 2 || box.bottom - box.top < (fragment.box.bottom - fragment.box.top) / 2) return
-    let { layer, fixed, rtl } = styleOf(fragment.element), last = fragments.at(-1)
+    let { layer, fixed, sticky, rtl } = styleOf(fragment.element), last = fragments.at(-1)
     // A control with text of its own needs no stand-in.
     for (; last?.control && holds(last.element, fragment.element); last = fragments.at(-1)) { fragments.pop(); space ||= last.space; hard ||= last.hard }
-    fragments.push({ ...fragment, box, space, hard, layer, fixed, rtl, across: panes(fragment.element) }); space = false; hard = false
+    fragments.push({ ...fragment, box, space, hard, layer, fixed, sticky, rtl, across: panes(fragment.element) }); space = false; hard = false
   }
   let icons: { element: Element; box: Box; block: Element; at: number }[] = []
   for (let item of items) {
@@ -330,11 +353,12 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (!button || button === root) continue
     let texts = fragments.slice(Math.max(0, at - 2), at + 3).filter(fragment => fragment.node && holds(button, fragment.element) && sameRow(fragment.box, box))
     if (!texts.length || texts.some(text => gapBetween(text.box, box) < 24)) continue
-    let { layer, fixed, rtl, across } = texts[0]
-    fragments.splice(at, 0, { text: controlText, box, block, element, control: true, space: false, hard: false, layer, fixed, rtl, across })
+    let { layer, fixed, sticky, rtl, across } = texts[0]
+    fragments.splice(at, 0, { text: controlText, box, block, element, control: true, space: false, hard: false, layer, fixed, sticky, rtl, across })
   }
   fragments = withoutCovers(fragments)
   for (let [index, section] of findSections(fragments, root).entries()) fragments[index].section = section
+  joinBars(fragments)
   fragments.sort((a, b) => a.section! - b.section!)
   let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>()
   for (let [index, line] of lines.entries()) {

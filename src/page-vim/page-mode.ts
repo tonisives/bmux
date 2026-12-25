@@ -11,7 +11,8 @@ import css from './page.css?inline'
 
 type Options = { edit: (field: HTMLElement, key: string) => void; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean> }
 type Block = 'nearest' | 'start' | 'center' | 'end'
-type Place = { node: Node; offset: number; text: string; line: number }
+type Place = { node: Node; offset: number; text: string; line: number; ch: number }
+type Shown = { index: number; line: PageLine; box: Box }
 let rebuilt = Annotation.define<boolean>()
 
 let deepActive = () => {
@@ -31,7 +32,7 @@ let deepestAt = (x: number, y: number) => {
 let covers = (element: Element) => {
   if (['IMG', 'VIDEO', 'CANVAS', 'IFRAME'].includes(element.tagName)) return true
   let style = getComputedStyle(element)
-  return style.backgroundImage !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)
+  return style.backgroundImage !== 'none' || style.backdropFilter !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)
 }
 
 let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[role="treeitem"],[onclick]'
@@ -51,6 +52,10 @@ let fieldButton = (element: Element) => {
   return /^(open\b.*)?search\b|\bto search\b|^type\b/i.test(name) || /^(reply|write|ask|comment|message|search)\b.*(…|\.{3})$/i.test(text) ? button : undefined
 }
 
+// After a navigation pages focus their whole content area, or the link that led away. Neither is where the cursor is.
+let areaRings = ':is(main,article,section,h1,h2,h3,h4,h5,h6,div:not([role]),[role="main"],[role="region"],[role="document"])[tabindex="-1"]:focus{outline:none!important}'
+let controlRings = ':is(a,button,summary,[role],[tabindex]):focus:not(input,textarea,select,[contenteditable]){outline:none!important}'
+
 // Vim's normal and visual modes over rendered page text. CodeMirror Vim runs on a
 // hidden read-only copy; its cursor and selection are drawn over the live page.
 export let createPageMode = (options: Options) => {
@@ -68,6 +73,11 @@ export let createPageMode = (options: Options) => {
   let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, pageBox: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
   let copied: { from: number; to: number }[] = [], copyTimer: ReturnType<typeof setTimeout> | undefined
   let frame = 0, settleTimer: ReturnType<typeof setTimeout> | undefined, rebuildTimer: ReturnType<typeof setTimeout> | undefined, cost = 0
+  // The cursor's place and column after the last key, and how far its surroundings have scrolled since.
+  let seat = { top: 0, ch: 0 }, drift = 0, lastY = 0, drifting = false
+  // Until a key is pressed on a page that just opened, the cursor waits for its content.
+  let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
+  let rings = new CSSStyleSheet()
   let observer = new MutationObserver(records => { if (records.some(record => record.target !== host)) scheduleRebuild() })
   let state = () => Vim.maybeInitVimState_(cm)
   let prompt = () => root.querySelector<HTMLInputElement>('.cm-panels input')
@@ -87,7 +97,7 @@ export let createPageMode = (options: Options) => {
   let address = () => location.href.replace(/#.*/, '')
   let placeAt = ({ line, ch }: { line: number; ch: number }): Place | undefined => {
     let text = model.lines[line]?.text, run = text && runAt(model.lines[line], ch)
-    return run ? { node: run.node ?? run.element, offset: run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0, text: text!, line } : undefined
+    return run ? { node: run.node ?? run.element, offset: run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0, text: text!, line, ch } : undefined
   }
   let remember = () => { let place = placeAt(head()); if (place) trail = [place, ...trail].slice(0, 20) }
   let recall = (section: number) => { for (let place of trail) { let found = model.find(place.node, place.offset); if (found && model.lines[found.line].section === section) return found } }
@@ -117,7 +127,7 @@ export let createPageMode = (options: Options) => {
     return row || box.left - left < 60 ? left : box.left
   }
   let visible = () => {
-    let result: { index: number; line: PageLine; box: Box }[] = [], clip = createClips(true)
+    let result: Shown[] = [], clip = createClips(true)
     for (let [index, line] of model.lines.entries()) {
       let cached = viewportBox(line)
       if (cached.bottom < -200 || cached.top > innerHeight + 200) continue
@@ -146,8 +156,14 @@ export let createPageMode = (options: Options) => {
       let holders = new Set<Element>(), seen = new Set<Element>()
       for (let line of model.lines.slice(from, to + 1)) for (let run of line.runs) {
         let element = run.element, parent = holder(element, fixed)
-        while (!seen.has(element) && parent && owners[Number(fixed)].get(parent) === section) { seen.add(element); element = parent; parent = holder(element, fixed) }
-        if (!seen.has(element) && owners[Number(fixed)].get(element) === section) holders.add(element)
+        if (fixed) {
+          // Fixed boxes are often invisible wrappers around one button; outline only what is painted.
+          let outer = element
+          for (let current: Element | null = element; current && owners[1].get(current) === section; current = holder(current, true)) if (covers(current)) outer = current
+          holders.add(outer); continue
+        }
+        while (!seen.has(element) && parent && owners[0].get(parent) === section) { seen.add(element); element = parent; parent = holder(element, fixed) }
+        if (!seen.has(element) && owners[0].get(element) === section) holders.add(element)
       }
       let parts = [...holders].slice(0, 500).map(element => overlap(element.getBoundingClientRect(), clip(element))).filter(part => part.right - part.left > 1 && part.bottom - part.top > 1).map(part => ({ left: part.left + scrollX, right: part.right + scrollX, top: part.top + scrollY, bottom: part.bottom + scrollY }))
       let box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity }, rows: Region['rows'] = []
@@ -197,6 +213,8 @@ export let createPageMode = (options: Options) => {
   let draw = () => {
     frame = 0
     if (!on || !host.isConnected) return
+    let lines = visible()
+    if (drifting) follow(lines)
     let nodes = document.createDocumentFragment(), current = head(), vimState = state(), colors = new Map<Element, string>()
     let color = (element: Element) => { let known = colors.get(element); if (!known) { known = getComputedStyle(element).color; colors.set(element, known) } return known }
     let add = (name: string, box: Box, paint?: string) => {
@@ -212,23 +230,29 @@ export let createPageMode = (options: Options) => {
     let ranges = [...(vimState.visualMode ? view.state.selection.ranges.map(range => ({ name: 'selection', from: range.from, to: range.to })) : []), ...copied.map(range => ({ name: 'copy', ...range }))]
     let query = matches ? Vim.getVimGlobalState_().query as RegExp | undefined : undefined
     let pattern = query && new RegExp(query.source, query.ignoreCase ? 'gi' : 'g')
-    let lines = visible(), section = model.lines[current.line]?.section, heights: number[] = []
+    let section = model.lines[current.line]?.section, heights: number[] = []
     let shapes = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), whole = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
     for (let index of [...bands.keys()].sort((a, b) => Number(a === section) - Number(b === section))) {
       let { x, y } = offsetOfSection(index), shape = document.createElementNS('http://www.w3.org/2000/svg', 'path')
       let { fixed } = regions[index], limit = fixed ? whole : open
       if (fixed && hidden(regions[index])) continue
-      // Edges past the window stay out of view, so an open side means the section goes on.
-      let low = limit.top ? limit.top + 1 : 1 - y, high = limit.bottom < innerHeight ? limit.bottom - 1 : pageBox.bottom - y - 1
+      // A section that goes on past the window still closes at its edge.
+      let low = limit.top + 1, high = limit.bottom - 1
       let sides = bands[index].map(band => ({ left: Math.max(limit.left + 1, band.left - x), right: Math.min(limit.right - 1, band.right - x), top: Math.max(low, band.top - y), bottom: Math.min(high, band.bottom - y) })).filter(side => side.bottom > side.top && side.right > side.left)
-      if (!sides.some(side => side.bottom > 0 && side.top < innerHeight)) continue
+      if (!sides.length) continue
       let points = [...sides.flatMap(side => [[side.right, side.top], [side.right, side.bottom]]), ...sides.toReversed().flatMap(side => [[side.left, side.bottom], [side.left, side.top]])]
       shape.setAttribute('class', index === section ? 'frame current' : 'frame')
-      shape.setAttribute('d', `M${points.map(point => point.map(Math.round).join(' ')).join('L')}Z`)
+      let outline = `M${points.map(point => point.map(Math.round).join(' ')).join('L')}Z`
+      shape.setAttribute('d', outline)
+      if (index === section) {
+        let glow = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+        glow.setAttribute('class', 'glow'); glow.setAttribute('d', outline); glow.style.clipPath = `path("${outline}") view-box`
+        shapes.append(glow)
+      }
       shapes.append(shape)
     }
     // A section alone in the window needs no border.
-    if (shapes.childElementCount > 1) nodes.append(shapes)
+    if (shapes.querySelectorAll('.frame').length > 1) nodes.append(shapes)
     // One gutter for each stretch of the section, left of all its text.
     let gutters = new Map<number, number>(), numbered = lines.filter(({ line }) => line.section === section), offset = offsetOfSection(section)
     let textAt = (box: Box) => (bands[section].find(band => (box.top + box.bottom) / 2 <= band.bottom - offset.y) ?? bands[section].at(-1))?.text ?? 0
@@ -266,9 +290,59 @@ export let createPageMode = (options: Options) => {
   }
   let schedule = () => { if (on && !frame) frame = requestAnimationFrame(draw) }
 
-  let reveal = (block: Block = 'nearest') => {
+  // The scrollable panels around an element, innermost first.
+  let panelsOf = (from: Element | null | undefined) => {
+    let panels: { element: Element; vertical: boolean; horizontal: boolean }[] = []
+    for (let element = from ? parentOf(from) : null; element; element = parentOf(element)) {
+      if (element === document.body || element === document.documentElement) continue
+      let style = getComputedStyle(element), vertical = /auto|scroll/.test(style.overflowY) && element.scrollHeight > element.clientHeight, horizontal = /auto|scroll/.test(style.overflowX) && element.scrollWidth > element.clientWidth
+      if (vertical || horizontal) panels.push({ element, vertical, horizontal })
+    }
+    return panels
+  }
+  let edgeMargin = () => Math.min(100, innerHeight * .15)
+  // Where the cursor can be without the next key scrolling. The ends of the page have no margin.
+  let room = (element: Element) => {
+    let margin = edgeMargin(), low = scrollY > 1 ? margin : 0, high = scrollY + innerHeight < document.documentElement.scrollHeight - 1 ? innerHeight - margin : innerHeight
+    for (let panel of panelsOf(element)) {
+      if (!panel.vertical) continue
+      let { top, bottom } = panel.element.getBoundingClientRect(), { scrollTop, clientHeight, scrollHeight } = panel.element
+      low = Math.max(low, top + (scrollTop > 1 ? 30 : 0)); high = Math.min(high, bottom - (scrollTop + clientHeight < scrollHeight - 1 ? 30 : 0))
+    }
+    return { low: low - 2, high: high + 2 }
+  }
+  let sit = (ch = head().ch) => { let { line, ch: at } = head(), box = model.lines[line] && cursorBox(model.lines[line], at); seat = { top: box?.top ?? 0, ch }; drift = 0; lastY = scrollY }
+  // While the page scrolls the cursor stays on its text, and moves along once that text leaves the room.
+  let follow = (lines: Shown[]) => {
+    drifting = false
+    if (typing() || prompt() || state().visualMode || pending()) return
+    let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
+    if (!line || line.fixed) return
+    let box = cursorBox(line, ch) ?? viewportBox(line), { low, high } = room(line.runs[0].element)
+    // Text on a sticky header stays put while the page moves under it.
+    let stuck = here && line.sticky && Math.abs(drift) > 8 && Math.abs(box.top - seat.top) < 2
+    if (here && !stuck && box.top >= low && box.bottom <= high) return
+    let section = lines.filter(item => item.line.section === line.section), moving = section.filter(item => !item.line.sticky)
+    let same = moving.length || here ? moving : section, roomy = same.filter(item => item.box.top >= low && item.box.bottom <= high)
+    let options = roomy.length || here ? roomy : same
+    if (!options.length) return
+    let target = options.reduce((a, b) => Math.abs(b.box.top - box.top) < Math.abs(a.box.top - box.top) ? b : a)
+    place(target.index, Math.min(seat.ch, target.line.text.length - 1)); sit(seat.ch)
+  }
+  // Scrolls by about a line, like Ctrl+E and Ctrl+Y.
+  let nudge = (amount: number) => {
+    let line = model.lines[head().line], center = deepestAt(innerWidth / 2, innerHeight / 2)[0]
+    let moves = (element: Element) => amount > 0 ? element.scrollTop + element.clientHeight < element.scrollHeight - 1 : element.scrollTop > 0
+    let find = (from?: Element) => panelsOf(from).find(panel => panel.vertical && moves(panel.element))?.element
+    let target = find(line?.runs[0].element) ?? (moves(document.scrollingElement ?? document.documentElement) ? window : find(center) ?? window)
+    target.scrollBy({ top: amount, behavior: 'instant' })
+  }
+
+  // `still` keeps the page in place when the cursor did not change its line.
+  let reveal = (block: Block = 'nearest', still = false) => {
     let { line: index, ch } = head(), line = model.lines[index]
     if (!line) return
+    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && shown(runAt(line, ch), start)
     let shift = (start: number, end: number, low: number, high: number, margin: number, mode: Block) => {
       if (mode === 'start') return start - low - margin
       if (mode === 'end') return end - high + margin
@@ -276,16 +350,13 @@ export let createPageMode = (options: Options) => {
       margin = Math.min(margin, (high - low) / 4)
       return start < low + margin ? start - low - margin : end > high - margin ? end - high + margin : 0
     }
-    for (let element = parentOf(runAt(line, ch).element); element; element = parentOf(element)) {
-      if (element === document.body || element === document.documentElement) continue
-      let style = getComputedStyle(element), vertical = /auto|scroll/.test(style.overflowY) && element.scrollHeight > element.clientHeight, horizontal = /auto|scroll/.test(style.overflowX) && element.scrollWidth > element.clientWidth
-      if (!vertical && !horizontal) continue
+    for (let { element, vertical, horizontal } of panelsOf(runAt(line, ch).element)) {
       let box = cursorBox(line, ch), bounds = element.getBoundingClientRect()
-      if (box) element.scrollBy({ top: vertical ? shift(box.top, box.bottom, bounds.top, bounds.bottom, 30, block) : 0, left: horizontal ? shift(box.left, box.right, bounds.left, bounds.right, 30, 'nearest') : 0, behavior: 'instant' })
+      if (box) element.scrollBy({ top: vertical && !fixed ? shift(box.top, box.bottom, bounds.top, bounds.bottom, 30, block) : 0, left: horizontal ? shift(box.left, box.right, bounds.left, bounds.right, 30, 'nearest') : 0, behavior: 'instant' })
     }
     let box = cursorBox(line, ch)
     if (!box) return
-    scrollBy({ top: shift(box.top, box.bottom, 0, innerHeight, Math.min(100, innerHeight * .15), block), left: shift(box.left, box.right, 0, innerWidth, 20, 'nearest'), behavior: 'instant' })
+    scrollBy({ top: fixed ? 0 : shift(box.top, box.bottom, 0, innerHeight, edgeMargin(), block), left: shift(box.left, box.right, 0, innerWidth, 20, 'nearest'), behavior: 'instant' })
     // Step out from under sticky headers, whose height the page does not declare.
     for (let step = 0; step < 4; step++) {
       let now = cursorBox(line, ch)
@@ -305,6 +376,9 @@ export let createPageMode = (options: Options) => {
     cost = performance.now() - started
     // A route change can leave the page empty for a moment; keep the last text until it fills.
     if (!next.lines.length) return
+    let now = performance.now(), spot = placeAt(head())
+    if (route !== address()) { if (spot) left.set(route, { place: spot, selection: [null, -1] }); route = address(); arrival = now + 8000 }
+    let lost = !!cursor.run && !next.find(cursor.run.node ?? cursor.run.element, 0)
     if (next.root !== model.root) { asked = undefined; if (next.root !== document.body) remember() }
     let previous = model, returned = next.root !== previous.root ? trail.map(place => next.find(place.node, place.offset)).find(Boolean) : undefined
     model = next
@@ -317,7 +391,7 @@ export let createPageMode = (options: Options) => {
         let found = run && next.find(run.node ?? run.element, run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0)
         // A closed dialog takes its text along; go back to where it was opened.
         if (!found && returned) return starts[returned.line] + returned.ch
-        let index = found?.line ?? (box ? nearest(next.lines, box) : Math.min(line, next.lines.length - 1))
+        let index = found?.line ?? (box ? successor(previous, line, box) : Math.min(line, next.lines.length - 1))
         // A visual selection ends after its last character, which can be the run's edge.
         let column = found ? found.ch + (run?.offsets && ch - run.ch >= run.offsets.length ? 1 : 0) : 0
         return starts[index] + Math.min(next.lines[index].text.length, column)
@@ -328,7 +402,25 @@ export let createPageMode = (options: Options) => {
       while (to > from && end > from && previous.text[to - 1] === next.text[end - 1]) { to--; end-- }
       view.dispatch({ changes: { from, to, insert: next.text.slice(from, end) }, selection: { anchor: locate(anchor), head: locate(cursor) }, annotations: rebuilt.of(true) })
     }
-    schedule()
+    if (lost && !returned && now < arrival) arriving = true
+    if (arriving && now < arrival) { let start = startHere(); if (start) { place(start.line, start.ch); sit() } }
+    drifting = true; schedule()
+  }
+  // Feeds drop the posts that scrolled away. The cursor goes to what is left of its own section, never to a bar over it.
+  let successor = (previous: PageModel, index: number, box: Box) => {
+    let { section, fixed } = previous.lines[index], kin: number | undefined
+    for (let step = 1; step < 400 && kin === undefined; step++) for (let near of [previous.lines[index - step], previous.lines[index + step]]) {
+      let found = near?.section === section ? model.find(near.runs[0].node ?? near.runs[0].element, 0) : undefined
+      if (found) { kin = model.lines[found.line].section; break }
+    }
+    let family = [(line: PageLine) => line.section === kin, (line: PageLine) => line.fixed === fixed].map(belongs => model.lines.flatMap((line, index) => belongs(line) ? [{ line, index }] : [])).find(lines => lines.length)
+    return family ? family[nearest(family.map(({ line }) => line), box)].index : nearest(model.lines, box)
+  }
+  // The place left on this address before, else the start of the text in view.
+  let startHere = () => {
+    let lines = visible(), known = left.get(address())?.place, first = startOf(lines)
+    let same = known && (model.find(known.node, known.offset) ?? [known.line, model.lines.findIndex(line => line.text === known.text)].filter(line => model.lines[line]?.text === known.text).map(line => ({ line, ch: known.ch }))[0])
+    return same && lines.some(({ index }) => index === same.line) ? same : first && { line: first.index, ch: 0 }
   }
   // Busy pages change constantly; keep indexing to a small share of the time.
   let scheduleRebuild = () => { if (on) rebuildTimer ??= setTimeout(rebuild, Math.max(200, cost * 8)) }
@@ -348,10 +440,20 @@ export let createPageMode = (options: Options) => {
   }
   let watch = () => {
     observer.disconnect()
+    for (let target of [document, ...model.roots]) if (!target.adoptedStyleSheets.includes(rings)) target.adoptedStyleSheets.push(rings)
     for (let target of [document, ...model.roots]) observer.observe(target, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'placeholder'] })
   }
-  let scrolled = () => {
-    schedule()
+  // Boxes are in document coordinates, so a panel's own scrolling moves the lines inside it.
+  let slide = (panel: Element) => {
+    let inside = model.lines.filter(line => panel.contains(line.runs[0].element)), moved = 0
+    for (let line of inside) { let box = line.sticky ? undefined : boxesFor(line, 0, 1)[0]; if (box) { moved = box.top + scrollY - line.box.top; break } }
+    for (let line of inside) line.box = { ...line.box, top: line.box.top + moved, bottom: line.box.bottom + moved }
+    if (inside.includes(model.lines[head().line])) drift -= moved
+  }
+  let scrolled = (event: Event) => {
+    if (event.target instanceof Element && event.target !== document.scrollingElement) slide(event.target)
+    drift += scrollY - lastY; lastY = scrollY
+    drifting = true; schedule()
     clearTimeout(settleTimer)
     settleTimer = setTimeout(() => {
       if (!on) return
@@ -361,16 +463,18 @@ export let createPageMode = (options: Options) => {
         if (box) line.box = { left: box.left + scrollX, right: box.left + scrollX + line.box.right - line.box.left, top: box.top + scrollY, bottom: box.bottom + scrollY }
       }
       measure()
-      let current = head(), box = model.lines[current.line] && cursorBox(model.lines[current.line], current.ch)
-      if (!typing() && !state().visualMode && !pending() && (!box || box.bottom < 0 || box.top > innerHeight)) {
-        let all = visible(), same = all.filter(({ line }) => line.section === model.lines[current.line]?.section), lines = same.length ? same : [startOf(all)!].filter(Boolean)
-        if (lines.length) place((!box || box.bottom < 0 ? lines[0] : lines.at(-1)!).index, 0)
+      let line = model.lines[head().line]
+      if (line && !typing() && !prompt() && !state().visualMode && !pending()) {
+        // Past the end of a sidebar the cursor goes to the main text. Gaps in a feed fill up again, so it waits there.
+        let all = visible(), width = ({ section }: PageLine) => regions[section].box.right - regions[section].box.left
+        let other = all.some(item => item.line.section === line.section) ? undefined : startOf(all.filter(item => !item.line.fixed))
+        if (other && (line.fixed || width(other.line) > width(line))) { place(other.index, 0); sit() }
       }
-      schedule()
+      drifting = true; schedule()
     }, 120)
   }
   // Start in the section that shows the most text.
-  let startOf = (lines: ReturnType<typeof visible>) => {
+  let startOf = (lines: Shown[]) => {
     let main = lines.filter(({ line }) => closestAcross(line.runs[0].element, 'main,article,[role="main"]')), found = main.length ? main : lines, sizes = new Map<number, number>()
     for (let { line } of found) sizes.set(line.section, (sizes.get(line.section) ?? 0) + line.text.length)
     let section = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0]
@@ -394,7 +498,7 @@ export let createPageMode = (options: Options) => {
       send(['0'])
       return
     }
-    let limit = bounds(), lines = visible().filter(({ index }) => index >= limit.from && index <= limit.to)
+    let limit = bounds(), all = visible().filter(({ index }) => index >= limit.from && index <= limit.to), moving = all.filter(({ line }) => !line.sticky), lines = moving.length ? moving : all
     let target = key === 'H' ? lines[0] : key === 'L' ? lines.at(-1) : lines[Math.floor(lines.length / 2)]
     if (target) goTo(target.index)
   }
@@ -444,6 +548,10 @@ export let createPageMode = (options: Options) => {
     if (queued !== undefined && event.key.length === 1 && !event.ctrlKey) { queued += event.key; return }
     if (action === 'block' || event.isComposing) return
     options.authorize()
+    arriving = false; arrival = 0
+    if (scrollY !== lastY) { drift += scrollY - lastY; lastY = scrollY; drifting = true }
+    if (drifting) follow(visible())
+    let started = head().line
     // '' and `a jump across sections, as searches do.
     home = model.lines[head().line]?.section ?? 0
     let typed = state().inputState.keyBuffer.join('')
@@ -477,7 +585,7 @@ export let createPageMode = (options: Options) => {
         // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
         let box = cursorBox(model.lines[line], ch), point = box ? { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 } : undefined, over = point ? deepestAt(point.x, point.y)[0] : undefined
         let target = run.control ? closestAcross(run.element, controls) as HTMLElement : over instanceof HTMLElement ? over : run.element as HTMLElement, link = closestAcross(target, 'a[href]') ?? closestAcross(run.element, 'a[href]')
-        if (box && point && link instanceof HTMLAnchorElement && /^(https?|file):$/.test(link.protocol)) {
+        if (event.shiftKey && box && point && link instanceof HTMLAnchorElement && /^(https?|file):$/.test(link.protocol)) {
           let { x, y } = point, around = [...link.getClientRects()].find(rect => rect.left <= x && rect.right >= x && rect.top <= y && rect.bottom >= y) ?? box
           host.dataset.link = JSON.stringify({ x: around.left, y: around.top, width: around.right - around.left, height: around.bottom - around.top, point, title: link.textContent.trim().slice(0, 80), url: link.href })
           void options.link().then(shown => { if (!shown && target.isConnected) target.click() })
@@ -489,6 +597,12 @@ export let createPageMode = (options: Options) => {
     } else if (action === 'screen' && event.key === 'z') { screenKey = true; return }
     else if (action === 'screen') screen(event.key)
     else if (action === 'scroll') scroll(event.key)
+    else if (action === 'nudge') {
+      let count = Number(state().inputState.prefixRepeat.join('')) || 1
+      if (waiting) send(['<Esc>'])
+      nudge(40 * count * (event.key === 'e' ? 1 : -1))
+      return
+    }
     else if (event.key === 'Escape' && !state().visualMode) {
       if (waiting) send(['<Esc>'])
       else if (matches) matches = false
@@ -500,7 +614,10 @@ export let createPageMode = (options: Options) => {
       if ('*#/?nN'.includes(key) && !waiting) matches = true
       let vertical = !waiting && !state().visualMode ? ({ j: 'down', '<Down>': 'down', k: 'up', '<Up>': 'up' } as Record<string, Direction>)[key] : undefined
       let { from, to } = bounds(), edge = vertical && head().line === (vertical === 'down' ? to : from)
-      if (edge && toward(vertical!, true) !== undefined) visit(vertical!, true)
+      // Below a sticky header comes the text next to it on screen, not the text it left behind.
+      let here = model.lines[head().line], under = vertical === 'down' && here.sticky && model.lines[head().line + 1]?.box.bottom < here.box.top ? visible().find(({ line, box }) => line.section === here.section && !line.sticky && box.top > viewportBox(here).top) : undefined
+      if (under) place(under.index, 0)
+      else if (edge && toward(vertical!, true) !== undefined) visit(vertical!, true)
       else {
         let before = head(), section = model.lines[before.line].section, place = placeAt(before)
         Vim.handleKey(cm, key, 'user')
@@ -509,7 +626,7 @@ export let createPageMode = (options: Options) => {
     }
     if (!on) return
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
-    reveal(block); schedule()
+    reveal(block, head().line === started); sit(); schedule()
   }
   let released = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && asked === model.root) return
@@ -534,7 +651,8 @@ export let createPageMode = (options: Options) => {
     let caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: model.roots })
     let found = caret && model.find(caret.offsetNode, caret.offset), box = found && viewportBox(model.lines[found.line])
     if (!box || event.clientY < box.top - 4 || event.clientY > box.bottom + 4) found = nearby(event.clientX, event.clientY) ?? found
-    if (found) { if (state().visualMode) send(['<Esc>']); place(found.line, found.ch) }
+    arriving = false
+    if (found) { if (state().visualMode) send(['<Esc>']); place(found.line, found.ch); sit() }
   }
   // Native fields keep the keyboard until they lose focus.
   let focused = () => setTimeout(() => {
@@ -552,6 +670,7 @@ export let createPageMode = (options: Options) => {
 
   let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', released], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused]]
   let enter = () => {
+    clearTimeout(restartTimer)
     if (on) return
     model = page()
     if (!model.lines.length) { host.remove(); return }
@@ -572,7 +691,7 @@ export let createPageMode = (options: Options) => {
       findPosV: (start: { line: number; ch: number }, amount: number) => ({ line: Math.max(bounds().from, Math.min(bounds().to, start.line + amount)), ch: start.ch }),
       charCoords: () => ({ left: 0, top: 0, bottom: 0 }),
     })
-    on = true; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''
+    on = true; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false
     measure()
     options.changed(true)
     let selection = getSelection(), chosen = selection?.focusNode ? model.find(selection.focusNode, selection.focusOffset) : undefined
@@ -583,13 +702,23 @@ export let createPageMode = (options: Options) => {
     let start = same ? resumed ?? inView(chosen) : inView(chosen) ?? resumed
     place(start?.line ?? startOf(lines)?.index ?? 0, start?.ch ?? 0)
     for (let [type, listener] of listeners) window.addEventListener(type, listener as EventListener, true)
-    release(); watch(); reveal(); draw()
+    rings.replaceSync(areaRings + controlRings)
+    release(); watch(); reveal('nearest', true); sit(); draw()
+  }
+  // Goes on after a link led to a new page, once there is text to stand on.
+  let restart = (until = performance.now() + 15000) => {
+    clearTimeout(restartTimer)
+    if (on || performance.now() > until) return
+    if (document.readyState !== 'loading') enter()
+    if (on) { arriving = true; arrival = performance.now() + 4000 } else restartTimer = setTimeout(() => restart(until), 150)
   }
   let exit = () => {
+    clearTimeout(restartTimer)
     if (!on) return
-    let spot = placeAt(head()), selection = getSelection()
+    let spot = placeAt(head()), selection = getSelection(), active = deepActive()
     if (spot) left.set(address(), { place: spot, selection: [selection?.focusNode ?? null, selection?.focusOffset ?? 0] })
-    on = false; asked = undefined; delete host.dataset.link
+    on = false; asked = undefined; delete host.dataset.link; rings.replaceSync(areaRings)
+    if (active instanceof HTMLElement && active !== document.body && !typing()) active.blur()
     for (let [type, listener] of listeners) window.removeEventListener(type, listener as EventListener, true)
     observer.disconnect(); clearCopy()
     clearTimeout(settleTimer); clearTimeout(rebuildTimer); clearTimeout(queueTimer); rebuildTimer = undefined; trail = []
@@ -619,6 +748,7 @@ export let createPageMode = (options: Options) => {
     get on() { return on },
     toggle: () => { if (on) exit(); else enter() },
     exit,
+    restart: () => restart(),
     resume,
     leave,
     copy: (linewise: boolean) => {

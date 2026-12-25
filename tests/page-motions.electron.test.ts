@@ -27,13 +27,24 @@ let sections = `<!doctype html><title>Page sections fixture</title><link rel="st
 let sectionStyles = `body { font: 14px/24px monospace; margin: 24px; width: 460px; } header { display: flex; justify-content: space-between; } h1, p, ul { margin: 0; padding: 0; font-size: 14px; } h2 { position: absolute; clip-path: circle(0); } div { display: flex; } nav { width: 130px; } article { width: 300px; } li { list-style: none; }`
 let sectionScript = `let dialog = document.querySelector('dialog'); document.querySelector('#open').addEventListener('click', () => setTimeout(() => { dialog.showModal(); document.querySelector('#query').focus() }, 150))`
 
+// Like X and Facebook: posts leave the document once they scroll away, tabs stick to the top, one bar is made
+// of several fixed boxes, and an unpainted fixed wrapper covers the window around a single button.
+let feed = `<!doctype html><title>Page feed fixture</title><link rel="stylesheet" href="/feed.css">
+<div id="bar"><a href="/next">Home</a></div><div id="logo"><a href="/next">Logo</a></div><div id="wrapper"><button type="button">Chat</button></div>
+<div id="page"><aside>${files}</aside><main><div id="tabs">For you</div><section></section></main></div><script src="/feed.js"></script>`
+let feedStyles = `body { font: 14px/20px monospace; margin: 0; } p { margin: 0; } #bar, #logo { position: fixed; top: 0; left: 0; height: 40px; background: #ddd; } #bar { width: 100%; padding-left: 200px; box-sizing: border-box; } #logo { width: 80px; }
+#wrapper { position: fixed; inset: 20px; pointer-events: none; display: flex; align-items: end; justify-content: end; } #wrapper button { background: #ccc; width: 60px; height: 40px; }
+#page { display: flex; padding-top: 40px; } aside { width: 120px; position: sticky; top: 40px; align-self: flex-start; } main { flex: 1; margin-left: 40px; } #tabs { position: sticky; top: 40px; height: 30px; background: #eee; } section { position: relative; height: 40000px; } article { position: absolute; }`
+let feedScript = `let list = document.querySelector('section'), timer, show = () => { let first = Math.max(0, Math.floor((scrollY - 200) / 100)); list.replaceChildren(...Array.from({ length: 14 }, (_, index) => { let post = document.createElement('article'), at = first + index; post.style.top = at * 100 + 'px'; post.innerHTML = '<p>post ' + at + '</p><p>text of post ' + at + '</p>'; return post })) }
+show(); addEventListener('scroll', () => { list.replaceChildren(); clearTimeout(timer); timer = setTimeout(show, 300) })`
+
 let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready = '#comment') => {
   let directory = desktop.directory
   config = path.join(directory, 'config.yaml')
-  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\n    Cmd+E: vim-editor\n    Ctrl+E: vim-editor\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
+  await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\n    Ctrl+O: { action: back, when: pane-not-editing }\n    Cmd+E: vim-editor\n    Ctrl+E: vim-editor\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
-    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
+    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/feed': feed, '/feed.css': feedStyles, '/feed.js': feedScript, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
     response.writeHead(200, { 'Content-Type': url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
     setTimeout(() => response.end(bodies[url] ?? fixture), url === '/next' ? 400 : 0)
   })
@@ -156,18 +167,31 @@ test('page motions own keys while active and give them back on exit', async ({ d
   await expect(page.locator('#tree')).toHaveText('opened')
 })
 
-test('Enter on a link asks how to open it, and fields lead back to the page', async ({ desktop }, info) => {
+let focus = () => application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
+let press = (...keys: string[]) => sendNativeKeys(application, keys.map(key => key.startsWith('Ctrl+') ? { keyCode: key.slice(5), modifiers: ['control'] } : { keyCode: key }))
+let menu = () => page.locator('[data-bmux-click-mode]')
+// The menu is in a closed shadow root, out of the page's reach.
+let menuBox = () => application.evaluate(async ({ webContents }, url) => {
+  let contents = webContents.getAllWebContents().find(contents => contents.getURL() === url)!, { frameTree } = await contents.debugger.sendCommand('Page.getFrameTree')
+  let { executionContextId } = await contents.debugger.sendCommand('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'bmux:click-mode' })
+  let { result } = await contents.debugger.sendCommand('Runtime.evaluate', { contextId: executionContextId, returnByValue: true, expression: `(() => { let menu = globalThis.__bmuxClickMode?.shadow.querySelector('div'), box = menu?.getBoundingClientRect(); return box && { x: box.x, y: box.y, text: menu.innerText } })()` })
+  return result.value as { x: number; y: number; text: string } | undefined
+}, page.url())
+
+test('Shift+Enter on a link asks beside it how to open it, and fields lead back to the page', async ({ desktop }, info) => {
   await launch(desktop, true)
-  let focus = () => application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
-  let press = (...keys: string[]) => sendNativeKeys(application, keys.map(keyCode => ({ keyCode })))
-  let actions = chrome.getByRole('group', { name: 'Click mode actions' })
-  let ask = async () => { await focus(); await press('Enter'); await expect(actions).toHaveCount(1); await expect(page.locator('[data-bmux-click-mode]')).toHaveCount(1) }
+  let ask = async () => { await focus(); await page.keyboard.press('Shift+Enter'); await expect(menu()).toHaveAttribute('data-action', 'command') }
   await start(); await find('journal link')
-  await ask(); await page.screenshot({ path: info.outputPath('page-link.png') })
-  await press('Escape'); await expect(actions).toHaveCount(0); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  await ask()
+  let link = (await page.locator('#target a').boundingBox())!, box = (await menuBox())!
+  expect(Math.abs(box.x - link.x)).toBeLessThan(8); expect(box.y - link.y - link.height).toBeGreaterThan(0); expect(box.y - link.y - link.height).toBeLessThan(12)
+  expect(box.text.split('\n').slice(0, 4).map(row => row.slice(1).trim())).toEqual(['Cmd click', 'Right pane', 'Left pane', 'Floating pane'])
+  await page.screenshot({ path: info.outputPath('page-link.png') })
+  await press('j'); await expect(menu()).toHaveAttribute('data-action', 'split-right')
+  await press('Escape'); await expect(menu()).toHaveCount(0); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
   let panes = () => chrome.evaluate(async () => (await (window as any).bmux.state()).model.sessions.flatMap((session: any) => session.windows).flatMap((window: any) => window.panes).length)
   expect(await panes()).toBe(1)
-  await ask(); await press('l'); await expect.poll(panes).toBe(2)
+  await ask(); await press('j', 'Enter'); await expect.poll(panes).toBe(2)
   await expect.poll(() => application.context().pages().filter(page => page.url() === `${origin}/next`).length).toBe(1)
   await expect(page).toHaveURL(`${origin}/review`)
   // A field the mouse opened returns to the page like one opened with i.
@@ -186,12 +210,12 @@ test('Enter on a link asks how to open it, and fields lead back to the page', as
 })
 
 // Quartz events follow the first responder, like a real keyboard. Input sent to a page skips that.
-let quartz = async (events: ({ key: number; command?: boolean } | { x: number; y: number })[]) => {
+let quartz = async (events: ({ key: number; command?: boolean; shift?: boolean } | { x: number; y: number })[]) => {
   let script = `ObjC.import('CoreGraphics'); let post = event => { $.CGEventPost(0, event); delay(0.05) }
     for (let item of ${JSON.stringify(events)}) {
       if (item.key === undefined) { for (let type of [5, 1, 2]) post($.CGEventCreateMouseEvent(null, type, $.CGPointMake(item.x, item.y), 0)); continue }
       if (item.command) post($.CGEventCreateKeyboardEvent(null, 55, true))
-      for (let down of [true, false]) { let event = $.CGEventCreateKeyboardEvent(null, item.key, down); $.CGEventSetFlags(event, item.command ? 0x100000 : 0); post(event) }
+      for (let down of [true, false]) { let event = $.CGEventCreateKeyboardEvent(null, item.key, down); $.CGEventSetFlags(event, item.command ? 0x100000 : item.shift ? 0x20000 : 0); post(event) }
       if (item.command) { let event = $.CGEventCreateKeyboardEvent(null, 55, false); $.CGEventSetFlags(event, 0); post(event) }
     }`
   await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
@@ -208,8 +232,8 @@ for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) 
   await quartz([{ x: view.x + heading.x + 5, y: view.y + heading.y + heading.height / 2 }, { key: codes.e, command: true }])
   await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
   await find('journal link'); await line(4)
-  await quartz([{ key: codes.enter }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1)
-  await quartz([{ key: codes[key] }]); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(0)
+  await quartz([{ key: codes.enter, shift: true }]); await expect(menu()).toHaveAttribute('data-action', 'command')
+  await quartz([{ key: codes[key] }]); await expect(menu()).toHaveCount(0)
   let found = () => application.context().pages().find(page => page.url() === `${origin}/next`)
   await expect.poll(() => !!found()).toBe(true)
   let opened = found()!, motions = opened.locator('[data-bmux-vim-page]')
@@ -218,6 +242,53 @@ for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) 
   await quartz([{ key: codes.e, command: true }]); await expect(motions).toHaveAttribute('data-line', '0')
   await quartz([{ key: codes.j }]); await expect(motions).toHaveAttribute('data-line', '1')
   await line(4)
+})
+
+test('Enter follows a link, and the mode stays on from page to page', async ({ desktop }) => {
+  await launch(desktop, true); await start(); await find('journal link')
+  await page.keyboard.press('Enter'); await expect(page).toHaveURL(`${origin}/next`); await expect(menu()).toHaveCount(0)
+  await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL'); await line(0)
+  await page.keyboard.press('j'); await line(1)
+  await focus(); await press('Ctrl+O'); await expect(page).toHaveURL(`${origin}/review`)
+  await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await page.reload(); await expect(page.locator('#comment')).toBeVisible()
+  await page.waitForTimeout(1000); await expect(overlay()).toHaveCount(0)
+})
+
+test('the cursor stays in a feed while it scrolls, and the next key does not jump', async ({ desktop }, info) => {
+  await launch(desktop, true, '/feed', '#tabs')
+  await page.locator('article p').first().click(); await page.keyboard.press('Control+e'); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  // The bar is one section and the wrapper is only its button, next to the files and the feed.
+  let frames = () => overlay().locator('.frame').evaluateAll(paths => paths.map(path => { let box = (path as SVGPathElement).getBBox(); return [box.x, box.y, box.width, box.height].map(Math.round) }))
+  await expect.poll(async () => (await frames()).length).toBe(4)
+  let { width, height } = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: innerHeight })), boxes = await frames()
+  expect(boxes.filter(box => box[2] > width - 10 && box[3] < 50)).toHaveLength(1)
+  expect(boxes.some(box => box[0] > 10 && box[2] > width - 100 && box[3] > height - 100)).toBe(false)
+  let column = await overlay().getAttribute('data-section'), cursor = () => overlay().locator('.cursor').boundingBox(), top = () => page.evaluate(() => scrollY)
+  let settled = async () => { await expect.poll(async () => { let box = await cursor(); return !!box && box.y >= 0 && box.y < height }).toBe(true); await expect(overlay()).toHaveAttribute('data-section', column!); expect(await overlay().locator('.number').count()).toBeGreaterThan(4) }
+  let place = (await page.locator('main').boundingBox())!
+  await page.mouse.move(place.x + 200, 300)
+  for (let distance of [900, 1700, 1300]) {
+    await page.mouse.wheel(0, distance); await expect(page.locator('article')).toHaveCount(0); await expect(page.locator('article')).toHaveCount(14); await settled()
+    let before = await top()
+    await page.keyboard.press('h'); await settled(); expect(await top()).toBe(before)
+    await page.keyboard.press('j'); await settled(); expect(Math.abs(await top() - before)).toBeLessThan(120)
+  }
+  // The tabs stick to the top; the line below them is the one next to them on screen.
+  await page.locator('#tabs').click(); let before = await top()
+  await page.keyboard.press('j'); await settled(); expect(Math.abs(await top() - before)).toBeLessThan(120)
+  before = await top(); await page.keyboard.press('Control+y'); await expect.poll(top).toBe(before - 40)
+  await page.screenshot({ path: info.outputPath('page-feed.png') })
+})
+
+test('a page that focuses its content or a link leaves no ring around it', async ({ desktop }) => {
+  await launch(desktop, true); await start()
+  let ring = (selector: string) => page.evaluate(selector => { let element = document.querySelector<HTMLElement>(selector)!; element.focus(); return getComputedStyle(element).outlineStyle }, selector)
+  await page.evaluate(() => { document.querySelector('main')!.tabIndex = -1 })
+  expect(await ring('#target a')).toBe('none'); expect(await ring('main')).toBe('none')
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  expect(await ring('main')).toBe('none'); expect(await ring('#target a')).not.toBe('none')
 })
 
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))

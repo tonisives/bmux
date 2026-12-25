@@ -2,6 +2,8 @@ export type Shortcut = string | { action: string; when?: 'always' | 'pane-not-ed
 export let shortcutAction = (binding: Shortcut) => typeof binding === 'string' ? binding : binding.action
 export let shortcutWhen = (binding: Shortcut) => typeof binding === 'string' ? 'always' : binding.when ?? 'always'
 export let shortcutMatchesContext = (binding: Shortcut, paneFocused: boolean, editing: boolean | undefined) => shortcutWhen(binding) === 'always' || (paneFocused && editing === false)
+// Vim motions on a page take plain keys and these; other shortcuts keep working there as they do outside text fields.
+export let pageMotionsKeep = (input: { key: string; control: boolean; meta: boolean; alt: boolean }) => !input.meta && !input.alt && (!input.control || 'dufbeyhjkl'.includes(input.key.toLowerCase()))
 export let shortcutLabel = (key: string, binding: Shortcut) => shortcutWhen(binding) === 'always' ? key : `${key} (pane, outside text fields)`
 export type KeyboardConfig = { prefix: string; prefixTimeoutMs: number; shortcuts: Record<string, Shortcut>; sequences: Record<string, Shortcut>; prefixBindings: Record<string, string>; keyTables?: Record<string, Record<string, string>> }
 export let DEFAULT_KEYBOARD: KeyboardConfig = {

@@ -3,7 +3,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 
 // Runs in an isolated world. Reports only focus state, never field contents.
 export let observeKeyboardFocus = (marker: string) => {
-  let scope = globalThis as typeof globalThis & { bmuxKeyboardFocus?: boolean; bmuxVimEditing?: boolean; bmuxVimSections?: string[]; bmuxKeyboardFocusReport?: () => void; bmuxKeyboardFocusResolve?: (host: Element, root: ShadowRoot | null) => void }
+  let scope = globalThis as typeof globalThis & { bmuxKeyboardFocus?: boolean; bmuxVimEditing?: boolean; bmuxVimPage?: boolean; bmuxVimSections?: string[]; bmuxKeyboardFocusReport?: () => void; bmuxKeyboardFocusResolve?: (host: Element, root: ShadowRoot | null) => void }
   if (scope.bmuxKeyboardFocus) return
   scope.bmuxKeyboardFocus = true
   let identity = '', previous = ''
@@ -32,13 +32,14 @@ export let observeKeyboardFocus = (marker: string) => {
       active = root.activeElement
     }
     let input = active instanceof HTMLInputElement && !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(active.type)
-    let editing = scope.bmuxVimEditing === true || document.designMode.toLowerCase() === 'on' || input || active instanceof HTMLTextAreaElement || active instanceof HTMLElement && active.isContentEditable
+    let typing = document.designMode.toLowerCase() === 'on' || input || active instanceof HTMLTextAreaElement || active instanceof HTMLElement && active.isContentEditable
+    let editing = scope.bmuxVimEditing === true || typing
     // A closed shadow host conceals its focused child. Inspect only that host;
     // an old selection elsewhere in the document must not count as text focus.
     let inspect = !editing && active && !active.matches('input, textarea, select, button, a[href], area[href], summary') && !active.shadowRoot && !shadows.has(active)
     if (inspect) editing = true
     let value = editing ? 'editing' : 'pane'
-    if (force || value !== previous) report(marker + JSON.stringify({ identity, editing, sections: scope.bmuxVimSections ?? [] }))
+    if (force || value !== previous) report(marker + JSON.stringify({ identity, editing, typing, motions: scope.bmuxVimPage, sections: scope.bmuxVimSections ?? [] }))
     if (inspect && !pending.has(active!)) {
       pending.add(active!)
       report(marker, active)
@@ -64,7 +65,9 @@ export let observeKeyboardFocus = (marker: string) => {
 
 export let createKeyboardFocus = (contents: WebContents, send: (method: string, params: Record<string, unknown>, sessionId?: string) => Promise<any>) => {
   let marker = `bmux-focus:${randomUUID()}`
-  let frames = new Map<WebFrameMain, { identity: string; editing?: boolean; sections?: string[] }>()
+  let frames = new Map<WebFrameMain, { identity: string; editing?: boolean; moving?: boolean; sections?: string[] }>()
+  // Vim motions stay on in a pane while it moves from page to page.
+  let motions = false
   let navigating = new WeakSet<WebFrameMain>()
   let identify = () => {
     if (contents.isDestroyed()) return
@@ -87,7 +90,10 @@ export let createKeyboardFocus = (contents: WebContents, send: (method: string, 
     try {
       let report = JSON.parse(details.message.slice(marker.length))
       if (typeof report.editing !== 'boolean') return
-      for (let [frame, state] of frames) if (state.identity === report.identity && !frame.isDestroyed() && !navigating.has(frame)) { state.editing = report.editing; state.sections = Array.isArray(report.sections) ? report.sections : [] }
+      for (let [frame, state] of frames) if (state.identity === report.identity && !frame.isDestroyed() && !navigating.has(frame)) {
+        state.editing = report.editing; state.moving = report.motions === true && report.typing === false; state.sections = Array.isArray(report.sections) ? report.sections : []
+        if (!frame.parent && typeof report.motions === 'boolean') motions = report.motions
+      }
     } catch { /* Unrecognized page messages are not focus reports. */ }
   })
   contents.debugger.on('message', (_event, method, params, sessionId) => {
@@ -121,6 +127,9 @@ export let createKeyboardFocus = (contents: WebContents, send: (method: string, 
     source: `(${observeKeyboardFocus.toString()})(${JSON.stringify(marker)})`,
     identify,
     editing: () => focused()?.editing,
+    // Vim motions have the keys, and no text field does.
+    moving: () => focused()?.moving === true,
+    motions: () => motions,
     // Directions in which Vim motions can reach another section of the page.
     sections: () => focused()?.sections ?? [],
   }
