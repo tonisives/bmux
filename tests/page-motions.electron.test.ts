@@ -3,7 +3,7 @@ import { test, type Desktop } from './desktop-fixture'
 import type { ElectronApplication, Page } from '@playwright/test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { sendNativeKeys } from './native-focus'
+import { observeNativeFocus, sendNativeKeys } from './native-focus'
 
 let application: ElectronApplication, chrome: Page, page: Page, config: string, origin: string
 let code = Array.from({ length: 60 }, (_, index) => `<tr><td class="number">${index + 1}</td><td class="code">  let value${index} = journal(${index})</td></tr>`).join('')
@@ -31,9 +31,9 @@ let launch = async (desktop: Desktop, enabled: boolean, route = '/review', ready
   await fs.writeFile(config, 'keyboard:\n  shortcuts:\n    j: { action: scroll-down, when: pane-not-editing }\n    Ctrl+H: pane-left\n    Ctrl+L: pane-right\nbrowser:\n  adblock: false\n  autoUpdateFilters: false\n')
   if (enabled) await fs.appendFile(config, 'labs:\n  pageMotions: true\n')
   origin = await desktop.serve((request, response) => {
-    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p>' }
+    let url = request.url ?? '', bodies: Record<string, string> = { '/fixture.js': script, '/fixture.css': styles, '/sections': sections, '/sections.js': sectionScript, '/sections.css': sectionStyles, '/next': '<!doctype html><title>Next</title><p>next page</p><p>second line</p>' }
     response.writeHead(200, { 'Content-Type': url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html', 'Content-Security-Policy': "default-src 'self'" })
-    response.end(bodies[url] ?? fixture)
+    setTimeout(() => response.end(bodies[url] ?? fixture), url === '/next' ? 400 : 0)
   })
   application = await desktop.launch()
   await expect.poll(() => application.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
@@ -180,6 +180,27 @@ test('Enter on a link asks how to open it, and fields lead back to the page', as
   await secret.click(); await page.keyboard.press('Escape'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
   await secret.click(); await page.keyboard.press('Control+e'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
+})
+
+for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']]) test(`a link opened in ${place} takes the keyboard`, async ({ desktop }) => {
+  await launch(desktop, true)
+  await observeNativeFocus(application)
+  let focused = () => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())
+  let press = (keyCode: string, ...modifiers: 'control'[]) => sendNativeKeys(application, [{ keyCode, modifiers }])
+  await start(); await find('journal link')
+  await application.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.focus(), page.url())
+  let before = await overlay().getAttribute('data-line')
+  await press('Enter'); await expect(chrome.getByRole('group', { name: 'Click mode actions' })).toHaveCount(1); await press(key)
+  await expect.poll(() => application.context().pages().filter(page => page.url() === `${origin}/next`).length).toBe(1)
+  let opened = application.context().pages().find(page => page.url() === `${origin}/next`)!
+  await expect(opened.locator('p').first()).toBeVisible()
+  await opened.waitForTimeout(1500)
+  console.log('FOCUS', key, await focused(), JSON.stringify(await application.evaluate(({ webContents }) => ({ events: (globalThis as any).bmuxTestFocusEvents, all: webContents.getAllWebContents().map(contents => [contents.id, contents.getURL().slice(-60), contents.isFocused()]) }))))
+  await expect.poll(focused).toBe(`${origin}/next`)
+  await press('e', 'control'); await expect(opened.locator('[data-bmux-vim-page]')).toHaveAttribute('data-line', '0')
+  await press('j'); await expect(opened.locator('[data-bmux-vim-page]')).toHaveAttribute('data-line', '1')
+  console.log('AFTER', key, await focused())
+  await expect(overlay()).toHaveAttribute('data-line', before!)
 })
 
 let section = (index: number) => expect(overlay()).toHaveAttribute('data-section', String(index))
