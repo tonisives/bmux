@@ -11,6 +11,7 @@ type Options = {
   focusSource?: string
   clipboard?: (text?: string) => Promise<string>
   openLink?: () => Promise<boolean>
+  motions?: () => boolean
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<any>
   enabled: () => boolean
   styles: (url: string, ids: string[], classes: string[]) => string
@@ -78,7 +79,10 @@ export let createFrameCosmetics = (options: Options) => {
         // The editor bundle only needs evaluation once per context/configuration.
         if (previous?.contextId !== executionContextId || previous.source !== focusSource) {
           let result = await options.send('Runtime.evaluate', { contextId: executionContextId, expression: focusSource, timeout: 1000 }, session.id)
-          if (!result.exceptionDetails && current(session)) keyboard.set(id, { contextId: executionContextId, source: focusSource })
+          if (!result.exceptionDetails && current(session)) {
+            keyboard.set(id, { contextId: executionContextId, source: focusSource })
+            if (main && options.motions?.()) await options.send('Runtime.evaluate', { contextId: executionContextId, expression: 'globalThis.bmuxPageVim?.restart()', timeout: 1000 }, session.id)
+          }
         }
       } catch { /* Unknown focus never enables a conditional shortcut. */ }
     }

@@ -4,6 +4,7 @@ import type { Fragment } from '../src/page-vim/page-model'
 import { bandsOf, beside, neighbor } from '../src/page-vim/page-sections'
 import type { Region } from '../src/page-vim/page-sections'
 import { pageKey } from '../src/page-vim/page-keys'
+import { pageMotionsKeep } from '../src/shared/keyboard'
 
 let block = {} as Element
 let fragment = (text: string, left: number, top: number, extra: Partial<Fragment> = {}): Fragment => ({ text, box: { left, right: left + text.length * 10, top, bottom: top + 20 }, block, element: { closest: () => null, getRootNode: () => ({}) } as unknown as Element, space: false, hard: false, ...extra })
@@ -102,7 +103,14 @@ test('page keys allow motions and copying but never edits', () => {
   expect(pageKey(key('i'), normal)).toBe('field')
   expect(pageKey(key('Enter'), normal)).toBe('open')
   expect(pageKey(key('d', { ctrlKey: true }), normal)).toBe('scroll')
+  for (let name of ['e', 'y']) expect(pageKey(key(name, { ctrlKey: true }), normal), name).toBe('nudge')
   for (let name of ['h', 'j', 'k', 'l']) expect(pageKey(key(name, { ctrlKey: true }), normal), name).toBe('section')
   expect(pageKey(key('c', { metaKey: true }), normal)).toBe('pass')
   expect(pageKey(key('Tab'), normal)).toBe('pass')
+  // A shortcut set for outside text fields works beside the motions, except on their own keys.
+  let kept = (name: string, modifiers = {}) => pageMotionsKeep({ key: name, control: false, meta: false, alt: false, ...modifiers })
+  for (let name of ['j', 'H', '/']) expect(kept(name), name).toBe(true)
+  for (let name of ['d', 'e', 'h']) expect(kept(name, { control: true }), name).toBe(true)
+  for (let name of ['o', 'i']) expect(kept(name, { control: true }), name).toBe(false)
+  expect(kept('z', { meta: true })).toBe(false)
 })

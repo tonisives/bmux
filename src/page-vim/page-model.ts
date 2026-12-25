@@ -6,12 +6,13 @@ export type Box = { left: number; right: number; top: number; bottom: number }
 // Offsets map each character to its source.
 export type Run = { ch: number; text: string; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean }
 // `wrap` is the text a soft line break replaced; it is undefined where a line really ends.
-export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; wrap?: string }
+// A `sticky` line can stay in place while the text around it scrolls.
+export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; sticky?: boolean; wrap?: string }
 // A run of lines the cursor moves through on its own, such as a sidebar.
 export type Section = { from: number; to: number; fixed: boolean }
 export type PageModel = { root: Element; lines: PageLine[]; sections: Section[]; text: string; truncated: boolean; roots: ShadowRoot[]; find: (node: Node, offset: number) => { line: number; ch: number } | undefined }
 // `layer` scrolls or sticks apart from the text around it. `across` is the width its scrollable ancestors show.
-export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; across?: Box; rtl?: boolean }
+export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; sticky?: boolean; across?: Box; rtl?: boolean }
 
 let nodeLimit = 12000
 let skipped = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SELECT', 'IFRAME', 'OBJECT', 'VIDEO', 'AUDIO', 'CANVAS', 'IMG', 'METER', 'PROGRESS'])
@@ -56,6 +57,15 @@ let nowhere: Box = { left: 0, right: 0, top: 0, bottom: 0 }
 let concealed = (style: CSSStyleDeclaration) => /^(circle|ellipse)\(0|^inset\((50|100)%/.test(style.clipPath) || /^(absolute|fixed)$/.test(style.position) && /^rect\((\S+), \1, \1, \1\)$/.test(style.clip)
 export let overlap = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) })
 // The area ancestors leave visible. Scrollable ancestors only count when asked: their text can be reached.
+// Buttons and icons are at most this large. Larger controls are whole cards or pictures.
+let large = (box: Box) => box.right - box.left > 400 || box.bottom - box.top > 64
+let pictureIn = (element: Element) => element instanceof HTMLAnchorElement && !element.textContent.trim() ? element.querySelector('img,video') : null
+// A link can span its whole column around a smaller picture.
+let controlBox = (element: Element) => {
+  let box = element.getBoundingClientRect()
+  return large(box) && pictureIn(element)?.getBoundingClientRect() || box
+}
+
 export let createClips = (scrollable: boolean) => {
   let known = new Map<Element, Box>()
   let clip = (element: Element | null): Box => {
@@ -91,7 +101,7 @@ export let joinLines = (fragments: Fragment[]): PageLine[] => {
     for (let layer of layers.values()) layer.sort((a, b) => a.parts[0].box.top - b.parts[0].box.top)
     let ordered = rows.map(row => layers.get(row.parts[0].layer)!.shift()!)
     for (let [index, row] of ordered.entries()) {
-      let { block, rtl, fixed, section = 0 } = row.parts[0], line: PageLine = { runs: [], text: '', box: row.parts[0].box, block, section, fixed: !!fixed }, before: Fragment | undefined
+      let { block, rtl, fixed, sticky, section = 0 } = row.parts[0], line: PageLine = { runs: [], text: '', box: row.parts[0].box, block, section, fixed: !!fixed, sticky }, before: Fragment | undefined
       if (row.mixed) row.parts.sort((a, b) => rtl ? b.box.right - a.box.right : a.box.left - b.box.left)
       for (let part of row.parts) {
         if (before && (part.space || part.control || before.control || gapBetween(before.box, part.box) > (before.box.bottom - before.box.top) / 8)) line.text += ' '
@@ -175,6 +185,27 @@ let withoutCovers = (fragments: Fragment[]) => {
   })
 }
 
+// A bar is often built from several fixed boxes laid over one strip. It still reads as one row.
+let joinBars = (fragments: Fragment[]) => {
+  let boxes = new Map([...new Set(fragments.map(fragment => fragment.fixed))].filter(fixed => !!fixed).map(fixed => [fixed, fixed.getBoundingClientRect()]))
+  let strips = [...boxes].filter(([, box]) => box.width && box.height && Math.min(box.width, box.height) <= 120)
+  let inside = (a: Box, b: Box) => a.left >= b.left - 2 && a.right <= b.right + 2 && a.top >= b.top - 2 && a.bottom <= b.bottom + 2
+  let bars = new Map<Element, Element>()
+  for (let [part, box] of strips) {
+    let around = strips.filter(([other, area]) => other !== part && inside(box, area)).sort(([, a], [, b]) => b.width * b.height - a.width * a.height)[0]
+    if (around && bars.get(around[0]) !== part) bars.set(part, around[0])
+  }
+  if (!bars.size) return
+  let sections = new Map<Element, number>()
+  for (let fragment of fragments) {
+    if (!fragment.fixed) continue
+    let bar = bars.get(fragment.fixed) ?? fragment.fixed
+    if (bar === fragment.fixed && ![...bars.values()].includes(bar)) continue
+    if (!sections.has(bar)) sections.set(bar, fragment.section!)
+    fragment.section = sections.get(bar); fragment.layer = bar
+  }
+}
+
 export let buildPage = (root: Element, keep?: Node): PageModel => {
   type Item = { node?: Text; field?: HTMLElement; control?: boolean; icon?: boolean; element: Element; broken: boolean }
   let items: Item[] = [], roots: ShadowRoot[] = [], broken = false
@@ -219,15 +250,16 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     items = items.slice(start, start + nodeLimit)
   }
 
-  type Style = { visible: boolean; mode: string; block: Element; rtl: boolean; layer?: Element; fixed?: Element }
+  type Style = { visible: boolean; mode: string; block: Element; rtl: boolean; layer?: Element; fixed?: Element; sticky?: boolean }
   let styles = new Map<Element, Style>()
   let blockOf = (element: Element): Element => {
     let current: Element | null = element
     while (current && current !== root && /^(inline|contents|ruby)/.test(getComputedStyle(current).display) && getComputedStyle(current).display !== 'inline-block') current = parentOf(current)
     return current ?? root
   }
-  let layers = new Map<Element, { layer?: Element; fixed?: Element }>()
-  let layerOf = (element: Element | null): { layer?: Element; fixed?: Element } => {
+  type Layer = { layer?: Element; fixed?: Element; sticky?: boolean }
+  let layers = new Map<Element, Layer>()
+  let layerOf = (element: Element | null): Layer => {
     if (!element || element === root) return {}
     let known = layers.get(element)
     if (!known) {
@@ -235,7 +267,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       if (position === 'fixed') known = { layer: element, fixed: element }
       else {
         known = layerOf(parentOf(element))
-        if (position === 'sticky' || /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight + 1) known = { ...known, layer: element }
+        if (position === 'sticky' || /auto|scroll/.test(overflowY) && element.scrollHeight > element.clientHeight + 1) known = { ...known, layer: element, sticky: position === 'sticky' || known.sticky }
       }
       layers.set(element, known)
     }
@@ -263,12 +295,13 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     // Collapsed text is laid out but can never be seen, so the cursor must skip it.
     let box = overlap(fragment.box, clip(fragment.element))
     if (box.right - box.left < 2 || box.bottom - box.top < (fragment.box.bottom - fragment.box.top) / 2) return
-    let { layer, fixed, rtl } = styleOf(fragment.element), last = fragments.at(-1)
+    let { layer, fixed, sticky, rtl } = styleOf(fragment.element), last = fragments.at(-1)
     // A control with text of its own needs no stand-in.
     for (; last?.control && holds(last.element, fragment.element); last = fragments.at(-1)) { fragments.pop(); space ||= last.space; hard ||= last.hard }
-    fragments.push({ ...fragment, box, space, hard, layer, fixed, rtl, across: panes(fragment.element) }); space = false; hard = false
+    fragments.push({ ...fragment, box, space, hard, layer, fixed, sticky, rtl, across: panes(fragment.element) }); space = false; hard = false
   }
   let icons: { element: Element; box: Box; block: Element; at: number }[] = []
+  let addresses: Set<string> | undefined, worded = () => addresses ??= new Set([...root.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(link => link.textContent.trim()).map(link => link.href))
   for (let item of items) {
     if (item.broken) { hard = true; space = false }
     let style = styleOf(item.element)
@@ -279,9 +312,10 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       continue
     }
     if (item.control) {
-      let box = item.element.getBoundingClientRect(), parent = parentOf(item.element)
-      // Larger ones are pictures and whole cards.
-      if (box.width <= 8 || box.height <= 8 || box.width > 400 || box.height > 64) continue
+      let box = controlBox(item.element), parent = parentOf(item.element)
+      if (box.width <= 8 || box.height <= 8) continue
+      // The text of a card leads to it. A picture is a stop when it links somewhere no text does.
+      if (large(item.element.getBoundingClientRect()) && (item.icon || !pictureIn(item.element) || box.width > 1000 || box.height > 1000 || worded().has((item.element as HTMLAnchorElement).href))) continue
       let block = parent ? blockOf(parent) : style.block
       if (item.icon) icons.push({ element: item.element, box, block, at: fragments.length })
       else push({ text: controlText, box, block, element: item.element, control: true })
@@ -330,17 +364,18 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (!button || button === root) continue
     let texts = fragments.slice(Math.max(0, at - 2), at + 3).filter(fragment => fragment.node && holds(button, fragment.element) && sameRow(fragment.box, box))
     if (!texts.length || texts.some(text => gapBetween(text.box, box) < 24)) continue
-    let { layer, fixed, rtl, across } = texts[0]
-    fragments.splice(at, 0, { text: controlText, box, block, element, control: true, space: false, hard: false, layer, fixed, rtl, across })
+    let { layer, fixed, sticky, rtl, across } = texts[0]
+    fragments.splice(at, 0, { text: controlText, box, block, element, control: true, space: false, hard: false, layer, fixed, sticky, rtl, across })
   }
   fragments = withoutCovers(fragments)
   for (let [index, section] of findSections(fragments, root).entries()) fragments[index].section = section
+  joinBars(fragments)
   fragments.sort((a, b) => a.section! - b.section!)
-  let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>()
+  let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>(), group: number | undefined
   for (let [index, line] of lines.entries()) {
     let section = sections.at(-1)
-    if (section && lines[section.from].section === line.section) section.to = index
-    else sections.push({ from: index, to: index, fixed: line.fixed })
+    if (section && line.section === group) section.to = index
+    else { group = line.section; sections.push({ from: index, to: index, fixed: line.fixed }) }
     line.section = sections.length - 1
     // Boxes use document coordinates so page scrolling does not invalidate them.
     line.box = { left: line.box.left + scrollX, right: line.box.right + scrollX, top: line.box.top + scrollY, bottom: line.box.bottom + scrollY }
@@ -370,7 +405,7 @@ export let boxesFor = (line: PageLine, from: number, to: number): Box[] => {
   for (let run of line.runs) {
     let start = Math.max(0, from - run.ch), end = Math.min(run.text.length, to - run.ch)
     if (start >= end) continue
-    if (!run.node) { boxes.push(run.element.getBoundingClientRect()); continue }
+    if (!run.node) { boxes.push(controlBox(run.element)); continue }
     let node = run.node, offsets = run.offsets!
     if (!node.isConnected || offsets[end - 1] >= node.length) continue
     range.setStart(node, offsets[start]); range.setEnd(node, offsets[end - 1] + 1)

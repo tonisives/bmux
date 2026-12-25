@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron'
 import type { FrameContext } from './frame-cosmetics'
-import { generateHints, usableHintCharacters } from '../shared/click-mode'
+import { generateHints, linkChoices, usableHintCharacters } from '../shared/click-mode'
 import type { ClickAction, ClickModeSettings, DoubleTapInput } from '../shared/click-mode'
 
 type ScanResult = { index: number; x: number; y: number; width: number; height: number; role: string; title: string; url: string | null; point?: { x: number; y: number } }
@@ -16,15 +16,15 @@ type Options = {
 
 let linkAction = (action: ClickAction): action is Extract<ClickAction, 'float' | 'split-left' | 'split-right'> => action === 'float' || action === 'split-left' || action === 'split-right'
 
-let installClickMode = (token: string, link: boolean) => {
+let installClickMode = (token: string, choices?: { key: string; action: string; label: string }[]) => {
   type Hint = { index: number; hint: string; x: number; y: number; width: number; height: number }
   type Style = { fontSize: number; opacity: number; backgroundColor: string; textColor: string }
   let scope = globalThis as typeof globalThis & { __bmuxClickMode?: { token: string; elements: Element[]; host: HTMLElement; shadow: ShadowRoot; render: (hints: Hint[], input: string, action: string, style: Style, shake: boolean) => void; remove: () => void } }
   scope.__bmuxClickMode?.remove()
   let selector = 'a[href],button,input:not([type="hidden"]),textarea,select,label,summary,details,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="radio"],[role="textbox"],[role="combobox"],[role="option"],[role="switch"],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"])'
   // Vim motions name the one link under their cursor.
-  let named = link ? document.querySelector<HTMLElement>('[data-bmux-vim-page]')?.dataset.link : undefined
-  let roots: (Document | ShadowRoot)[] = link ? [] : [document]
+  let named = choices ? document.querySelector<HTMLElement>('[data-bmux-vim-page]')?.dataset.link : undefined
+  let roots: (Document | ShadowRoot)[] = choices ? [] : [document]
   for (let cursor = 0; cursor < roots.length; cursor++) for (let element of roots[cursor].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
   let seen = new Set<Element>(), positions = new Set<string>(), elements: Element[] = [], results: ScanResult[] = named ? [{ ...JSON.parse(named), index: 0, role: 'link' }] : []
   for (let root of roots) for (let element of root.querySelectorAll(selector)) {
@@ -66,7 +66,20 @@ let installClickMode = (token: string, link: boolean) => {
       if (!item.hint) {
         let outline = document.createElement('span')
         outline.style.cssText = `all:initial;position:fixed;box-sizing:border-box;left:${item.x - 3}px;top:${item.y - 3}px;width:${item.width + 6}px;height:${item.height + 6}px;border:2px solid ${settings.backgroundColor};border-radius:3px;`
-        shadow.append(outline); continue
+        let menu = document.createElement('div')
+        menu.style.cssText = `all:initial;position:fixed;visibility:hidden;box-sizing:border-box;padding:4px;background:#1b1f24;border:1px solid #3b4653;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.5);font:${settings.fontSize}px/1.7 system-ui,sans-serif;white-space:nowrap;`
+        for (let choice of choices ?? []) {
+          let row = document.createElement('div'), key = document.createElement('span'), chosen = choice.action === action
+          row.style.cssText = `all:initial;display:block;font:inherit;padding:0 10px 0 6px;border-radius:3px;color:${chosen ? settings.textColor : '#d7dde5'};background:${chosen ? settings.backgroundColor : 'transparent'};`
+          key.style.cssText = `all:initial;display:inline-block;width:20px;font:700 ${settings.fontSize}px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;color:${chosen ? settings.textColor : settings.backgroundColor};`
+          key.textContent = choice.key; row.append(key, choice.label); menu.append(row)
+        }
+        shadow.append(outline, menu); host.dataset.action = action
+        // Below the link, or above it at the bottom of the window.
+        let { width, height } = menu.getBoundingClientRect(), below = item.y + item.height + 7
+        menu.style.left = `${Math.max(4, Math.min(innerWidth - width - 4, item.x - 3))}px`
+        menu.style.top = `${below + height <= innerHeight - 4 ? below : Math.max(4, item.y - height - 7)}px`
+        menu.style.visibility = 'visible'; continue
       }
       let label = document.createElement('span'), matched = item.hint.slice(0, input.length), remaining = item.hint.slice(input.length)
       label.style.cssText = `all:initial;position:fixed;left:${item.x + 2}px;top:${item.y + 2}px;background:${settings.backgroundColor};color:${settings.textColor};font:700 ${settings.fontSize}px/1.25 ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 4px;border:1px solid rgba(0,0,0,.2);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,.4);opacity:${settings.opacity};letter-spacing:.5px;white-space:nowrap;${shake ? 'animation:bmux-click-shake .25s linear;' : ''}`
@@ -98,11 +111,11 @@ export let createClickMode = (options: Options) => {
     cancel()
     if (!settings.enabled && !link || contents.isDestroyed()) return false
     let activation = version, token = `${Date.now()}-${activation}`
-    active = { clientId, tabId, contents, contexts: [], candidates: [], input: '', action: 'normal', wrongSecondKey: false, settings, version: activation, link }
+    active = { clientId, tabId, contents, contexts: [], candidates: [], input: '', action: link ? linkChoices[0].action : 'normal', wrongSecondKey: false, settings, version: activation, link }
     // Keys typed before the page answers already belong to the prompt.
     if (link) options.changed()
     try {
-      let contexts = await options.frames(tabId, `(${installClickMode.toString()})(${JSON.stringify(token)}, ${link})`)
+      let contexts = await options.frames(tabId, `(${installClickMode.toString()})(${JSON.stringify(token)}, ${JSON.stringify(link ? linkChoices : undefined)})`)
       if (!active || active.version !== activation || !options.valid(clientId, tabId, contents)) { for (let context of contexts) void context.evaluate(clickModeCall('remove')).catch(() => undefined); return false }
       let scanned = contexts.flatMap(frame => Array.isArray(frame.value) ? (frame.value as ScanResult[]).map(result => ({ ...result, frame })) : []).slice(0, link ? 1 : 500)
       let hints = link ? [''] : generateHints(scanned.length, usableHintCharacters(settings.hintCharacters))
@@ -140,10 +153,17 @@ export let createClickMode = (options: Options) => {
     if (input.key === 'Backspace') { mode.input = mode.input.slice(0, -1); mode.wrongSecondKey = false; options.changed(); render(mode); return true }
     let key = input.key.toLowerCase()
     let actions: Record<string, ClickAction> = { r: 'right', c: 'command', d: 'double', n: 'normal', f: 'float', h: 'split-left', l: 'split-right' }
-    let action = !input.alt && !input.control && !input.meta && !input.shift ? actions[key] : undefined
+    let action = !input.alt && !input.control && !input.meta && (mode.link || !input.shift) ? actions[key] : undefined
     if (mode.link) {
       if (input.isAutoRepeat) return true
-      if (key === 'enter') action = 'normal'
+      // Shift is still down from the Shift+Enter that opened the menu.
+      let step = ({ j: 1, arrowdown: 1, tab: input.shift ? -1 : 1, k: -1, arrowup: -1 } as Record<string, number>)[key]
+      if (step && !input.alt && !input.control && !input.meta) {
+        let { action } = mode, at = linkChoices.findIndex(choice => choice.action === action)
+        mode.action = linkChoices[(at + step + linkChoices.length) % linkChoices.length].action
+        options.changed(); render(mode); return true
+      }
+      if (key === 'enter') action = mode.action
       if (!action) { if (key.length === 1) cancel(); return true }
       mode.action = action; mode.chosen = true
       if (mode.candidates[0]) void sendClick(mode, mode.candidates[0]).catch(options.error)

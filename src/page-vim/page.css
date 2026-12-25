@@ -6,6 +6,7 @@
 .layer svg { width: 100%; height: 100%; }
 .frame { fill: none; stroke: #80808080; }
 .frame.current { stroke: #5a96ff; }
+.glow { fill: none; stroke: #5a96ff; stroke-width: 10px; opacity: .45; filter: blur(4px); }
 .cursor { opacity: .45; border-radius: 1px; }
 .field { background: none !important; border: 2px solid; opacity: .8; border-radius: 3px; }
 .selection { background: #5a96ff59; }

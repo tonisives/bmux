@@ -13,8 +13,8 @@ import { createPageMode } from './page-mode'
 import { typingField } from './page-model'
 import css from './editor.css?inline'
 
-type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform, pageMotions: boolean) => void }
-let scope = globalThis as typeof globalThis & { bmuxPageVim?: PageVim; bmuxVimEditing?: boolean; bmuxVimSections?: string[]; bmuxKeyboardFocusReport?: () => void }
+type PageVim = { configure: (enabled: boolean, shortcuts: string[], platform: NodeJS.Platform, pageMotions: boolean) => void; restart: () => void }
+let scope = globalThis as typeof globalThis & { bmuxPageVim?: PageVim; bmuxVimEditing?: boolean; bmuxVimPage?: boolean; bmuxVimSections?: string[]; bmuxKeyboardFocusReport?: () => void }
 
 let relativeLineNumber = (line: number, state: EditorState) => {
   let current = state.doc.lineAt(state.selection.main.head).number
@@ -257,7 +257,7 @@ let install = (): PageVim => {
   let hints = createFieldHints(field => open(field))
   let motions = createPageMode({
     authorize, editing: () => !!active,
-    changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxKeyboardFocusReport?.() },
+    changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxVimPage = on; scope.bmuxKeyboardFocusReport?.() },
     link: async () => await clipboard('link') === 'shown',
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     edit: (field, key) => {
@@ -294,7 +294,7 @@ let install = (): PageVim => {
     if (!pageMotions) motions.exit()
     if (!enabled) active?.close(true)
     hints.configure(enabled && !active, shortcuts.join(' / '))
-  } }
+  }, restart: () => { if (pageMotions) motions.restart() } }
 }
 
 if (!scope.bmuxPageVim) scope.bmuxPageVim = install()
