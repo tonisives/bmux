@@ -276,7 +276,7 @@ test('the cursor stays in a feed while it scrolls, and the next key does not jum
     await page.keyboard.press('j'); await settled(); expect(Math.abs(await top() - before)).toBeLessThan(120)
   }
   // The tabs stick to the top; the line below them is the one next to them on screen.
-  await page.locator('#tabs').click(); let before = await top()
+  await page.mouse.click(place.x + 10, 55); let before = await top(); expect(before).toBeGreaterThan(1000)
   await page.keyboard.press('j'); await settled(); expect(Math.abs(await top() - before)).toBeLessThan(120)
   before = await top(); await page.keyboard.press('Control+y'); await expect.poll(top).toBe(before - 40)
   await page.screenshot({ path: info.outputPath('page-feed.png') })
@@ -338,6 +338,8 @@ test('sections share edges, one section has no border, and buttons without text 
     // The gear of a heading that is one wide button, with the icon first in the source.
     document.querySelector('nav p')!.innerHTML = `<button id="gear" type="button">${icon}<span>Labels</span></button>`
     document.querySelector<HTMLElement>('#gear')!.style.cssText = 'width:130px;display:flex;flex-direction:row-reverse;justify-content:space-between;border:0;padding:0;font:inherit'
+    let picture = '<img alt="" style="display:block;width:200px;height:120px">'
+    document.querySelector('article')!.insertAdjacentHTML('beforeend', `<a href="/picture">${picture}</a><a href="/twin">${picture}</a><p><a href="/twin">twin</a></p>`)
     for (let button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.title = button.id })
   })
   await startSections()
@@ -352,6 +354,9 @@ test('sections share edges, one section has no border, and buttons without text 
   await page.keyboard.type('gg'); await find('Issue'); await page.keyboard.type('$'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('link')
   await page.keyboard.type('b'); await page.keyboard.press('Enter'); await expect.poll(title).toBe('bold')
   await page.keyboard.type('yy'); await expect.poll(copied).toBe('Issue\n')
+  // A picture that links somewhere is a stop, unless text links there too.
+  await find('article 20'); await page.keyboard.type('j'); await expect(overlay().locator('.cursor.field')).toHaveCount(1)
+  await page.keyboard.type('jyy'); await expect.poll(copied).toBe('twin\n')
   await page.keyboard.press('Control+h'); await section(1)
   await page.keyboard.type('gg$'); await expect(overlay().locator('.cursor.field')).toHaveCount(1); await page.keyboard.press('Enter'); await expect.poll(title).toBe('gear')
   await page.evaluate(() => document.querySelector('nav')!.remove())

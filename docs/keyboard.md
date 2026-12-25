@@ -329,7 +329,7 @@ editor to the page. The mode stays on when a link leads to another page.
 Sidebars, columns and floating bars are separate sections; the rest of the page is
 one section. When a page has more than one, borders split the window between them
 like panes, and the current one has a soft edge. Click a section to go there. Buttons without text, such as icons and
-checkboxes, are one stop on their line, and `Enter` presses them. Relative line numbers
+checkboxes, and linked pictures are one stop on their line, and `Enter` presses them. Relative line numbers
 show in the current section, and each section keeps its own cursor. Counts, `gg`
 and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
 `Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at

@@ -292,6 +292,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     fragments.push({ ...fragment, box, space, hard, layer, fixed, sticky, rtl, across: panes(fragment.element) }); space = false; hard = false
   }
   let icons: { element: Element; box: Box; block: Element; at: number }[] = []
+  let addresses: Set<string> | undefined, worded = () => addresses ??= new Set([...root.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(link => link.textContent.trim()).map(link => link.href))
   for (let item of items) {
     if (item.broken) { hard = true; space = false }
     let style = styleOf(item.element)
@@ -303,8 +304,11 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     }
     if (item.control) {
       let box = item.element.getBoundingClientRect(), parent = parentOf(item.element)
-      // Larger ones are pictures and whole cards.
-      if (box.width <= 8 || box.height <= 8 || box.width > 400 || box.height > 64) continue
+      if (box.width <= 8 || box.height <= 8) continue
+      // Larger ones are whole cards, which their text leads to, or pictures that link somewhere no text does.
+      if (box.width > 400 || box.height > 64) {
+        if (item.icon || !(item.element instanceof HTMLAnchorElement) || box.width > 1000 || box.height > 1000 || !item.element.querySelector('img,picture,video') || item.element.textContent.trim() || worded().has(item.element.href)) continue
+      }
       let block = parent ? blockOf(parent) : style.block
       if (item.icon) icons.push({ element: item.element, box, block, at: fragments.length })
       else push({ text: controlText, box, block, element: item.element, control: true })

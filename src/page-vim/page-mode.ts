@@ -350,7 +350,7 @@ export let createPageMode = (options: Options) => {
   let reveal = (block: Block = 'nearest', still = false) => {
     let { line: index, ch } = head(), line = model.lines[index]
     if (!line) return
-    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && start.top >= 0 && start.bottom <= innerHeight && line.runs.slice(0, 8).some(run => { let box = boxesFor(line, run.ch, run.ch + 1)[0]; return box && shown(run, box) })
+    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && (line.runs.slice(0, 8).some(run => { let box = boxesFor(line, run.ch, run.ch + 1)[0]; return box && shown(run, box) }) || !visible().length)
     let shift = (start: number, end: number, low: number, high: number, margin: number, mode: Block) => {
       if (mode === 'start') return start - low - margin
       if (mode === 'end') return end - high + margin
@@ -621,6 +621,11 @@ export let createPageMode = (options: Options) => {
       if (!key) return
       if ('*#/?nN'.includes(key) && !waiting) matches = true
       let vertical = !waiting && !state().visualMode ? ({ j: 'down', '<Down>': 'down', k: 'up', '<Up>': 'up' } as Record<string, Direction>)[key] : undefined
+      if (vertical && !visible().length) {
+        // Between pictures there may be no text in view. Go on from here, not from the text left behind.
+        let limit = bounds(), lines = model.lines.slice(limit.from, limit.to + 1), next = vertical === 'down' ? lines.findLastIndex(line => line.box.bottom <= scrollY) : lines.findIndex(line => line.box.top >= scrollY + innerHeight)
+        if (next >= 0) place(limit.from + next, 0)
+      }
       let { from, to } = bounds(), edge = vertical && head().line === (vertical === 'down' ? to : from)
       // Below a sticky header comes the text next to it on screen, not the text it left behind.
       let here = model.lines[head().line], under = vertical === 'down' && here.sticky && model.lines[head().line + 1]?.box.bottom < here.box.top ? visible().find(({ line, box }) => line.section === here.section && !line.sticky && box.top > viewportBox(here).top) : undefined
