@@ -120,6 +120,12 @@ export let createPageMode = (options: Options) => {
     }
     return false
   }
+  // Whether a fixed or sticky bar hides this spot, rather than a fade or a picture that scrolls along.
+  let underBar = (box: Box) => {
+    let over = deepestAt(Math.max(1, Math.min(innerWidth - 1, box.left + 2)), Math.max(1, (box.top + box.bottom) / 2)).find(covers)
+    for (let element = over ?? null; element; element = parentOf(element)) if (/fixed|sticky/.test(getComputedStyle(element).position)) return true
+    return false
+  }
   // Keep numbers off diff markers and icons that sit before the text.
   let edge = (line: PageLine, box: Box) => {
     let { element } = line.runs[0], row = closestAcross(element, 'tr,[role="row"],[role="treeitem"]'), control = closestAcross(element, 'a,button,label,summary,[role="tab"]')
@@ -317,7 +323,9 @@ export let createPageMode = (options: Options) => {
     drifting = false
     if (typing() || prompt() || state().visualMode || pending()) return
     let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
-    if (!line || line.fixed) return
+    if (!line || line.fixed && here) return
+    // Some headers are fixed and still slide away with the page.
+    if (line.fixed) { let first = startOf(lines.filter(item => !item.line.fixed)); if (first) { place(first.index, 0); sit() } return }
     let box = cursorBox(line, ch) ?? viewportBox(line), { low, high } = room(line.runs[0].element)
     // Text on a sticky header stays put while the page moves under it.
     let stuck = here && line.sticky && Math.abs(drift) > 8 && Math.abs(box.top - seat.top) < 2
@@ -342,7 +350,7 @@ export let createPageMode = (options: Options) => {
   let reveal = (block: Block = 'nearest', still = false) => {
     let { line: index, ch } = head(), line = model.lines[index]
     if (!line) return
-    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && shown(runAt(line, ch), start)
+    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && start.top >= 0 && start.bottom <= innerHeight && line.runs.slice(0, 8).some(run => { let box = boxesFor(line, run.ch, run.ch + 1)[0]; return box && shown(run, box) })
     let shift = (start: number, end: number, low: number, high: number, margin: number, mode: Block) => {
       if (mode === 'start') return start - low - margin
       if (mode === 'end') return end - high + margin
@@ -360,7 +368,7 @@ export let createPageMode = (options: Options) => {
     // Step out from under sticky headers, whose height the page does not declare.
     for (let step = 0; step < 4; step++) {
       let now = cursorBox(line, ch)
-      if (!now || now.top > innerHeight / 2 || shown(runAt(line, ch), now)) break
+      if (fixed || !now || now.top > innerHeight / 2 || shown(runAt(line, ch), now) || !underBar(now)) break
       scrollBy({ top: -60, behavior: 'instant' })
     }
   }
@@ -475,7 +483,7 @@ export let createPageMode = (options: Options) => {
   }
   // Start in the section that shows the most text.
   let startOf = (lines: Shown[]) => {
-    let main = lines.filter(({ line }) => closestAcross(line.runs[0].element, 'main,article,[role="main"]')), found = main.length ? main : lines, sizes = new Map<number, number>()
+    let flow = lines.filter(({ line }) => !line.fixed), main = lines.filter(({ line }) => closestAcross(line.runs[0].element, 'main,article,[role="main"]')), found = main.length ? main : flow.length ? flow : lines, sizes = new Map<number, number>()
     for (let { line } of found) sizes.set(line.section, (sizes.get(line.section) ?? 0) + line.text.length)
     let section = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0]
     return found.find(({ line }) => line.section === section)

@@ -360,11 +360,11 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
   for (let [index, section] of findSections(fragments, root).entries()) fragments[index].section = section
   joinBars(fragments)
   fragments.sort((a, b) => a.section! - b.section!)
-  let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>()
+  let lines = joinLines(fragments), sections: Section[] = [], places = new Map<Node, { line: number; run: Run }[]>(), group: number | undefined
   for (let [index, line] of lines.entries()) {
     let section = sections.at(-1)
-    if (section && lines[section.from].section === line.section) section.to = index
-    else sections.push({ from: index, to: index, fixed: line.fixed })
+    if (section && line.section === group) section.to = index
+    else { group = line.section; sections.push({ from: index, to: index, fixed: line.fixed }) }
     line.section = sections.length - 1
     // Boxes use document coordinates so page scrolling does not invalidate them.
     line.box = { left: line.box.left + scrollX, right: line.box.right + scrollX, top: line.box.top + scrollY, bottom: line.box.bottom + scrollY }
