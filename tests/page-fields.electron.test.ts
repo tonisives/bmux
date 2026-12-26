@@ -78,6 +78,8 @@ test('Vim moves, copies and edits inside a field like in the rest of the page', 
   await keys('u'); await value(notes.replace('first', 'one')); await keys('u'); await value(notes); await keys('Control+r'); await value(notes.replace('first', 'one')); await keys('u'); await value(notes)
   await keys('G', 'dd'); await value(notes.replace('\nlast', '')); await keys('gg', 'P'); await value(`last\n${notes.replace('\nlast', '')}`); await keys('u', 'u'); await value(notes)
   await keys('ggVjc', 'top'); await value(notes.replace('first line\n', 'top')); await keys('Escape', 'u'); await value(notes)
+  // A selection that starts in a field stays in it.
+  await keys('GVjjd'); await value(notes.replace('\nlast', '')); await keys('u'); await value(notes)
   // Edit keys do nothing outside fields, and j leads out of them.
   await keys('G', 'j'); await expect(overlay().locator('.editable')).toHaveCount(0); await keys('dd', 'x'); await value(notes)
   await keys('k', 'Control+e'); await expect(overlay()).toHaveCount(0); await expect(field).toBeFocused()

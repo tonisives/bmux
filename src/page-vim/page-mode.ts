@@ -107,10 +107,10 @@ export let createPageMode = (options: Options) => {
   // Vim moves its selection step by step, so the section is fixed before each key.
   let bounds = () => inField ?? (!everywhere && model.sections[home] || { from: 0, to: model.lines.length - 1 })
   // The lines of the field around a line, when it has several.
-  let fieldLines = (line: number) => {
+  let fieldLines = (line: number, one = false) => {
     let from = line, to = line, field = model.lines[line]?.runs[0].field, same = (index: number) => model.lines[index]?.runs[0].field === field
     if (field) { while (same(from - 1)) from--; while (same(to + 1)) to++ }
-    return to > from ? { from, to } : undefined
+    return to > from || one && field && textField(field) ? { from, to } : undefined
   }
   // Goes to the end of an editor that renders only the lines near the window.
   let travel = (field: TextField, end: boolean) => {
@@ -668,7 +668,7 @@ export let createPageMode = (options: Options) => {
     let index = current
     while (down ? index < limit.to && model.lines[index].box.top < from + distance : index > limit.from && model.lines[index].box.top > from - distance) index += down ? 1 : -1
     if (index !== current) send([...String(Math.abs(index - current)), down ? 'j' : 'k'])
-    else visit(down ? 'down' : 'up', true)
+    else if (!inField) visit(down ? 'down' : 'up', true)
   }
   let paragraphObject = (key: string) => {
     let input = state().inputState, visual = state().visualMode
@@ -732,11 +732,11 @@ export let createPageMode = (options: Options) => {
     home = model.lines[head().line]?.section ?? 0
     let typed = state().inputState.keyBuffer.join('')
     everywhere = typed ? /^['`]/.test(typed) : '*#/?nN'.includes(event.key)
-    // In a field with several lines, gg and G stay inside.
+    // In a field with several lines, gg and G stay inside. So does a selection that began in one.
     let toEnd = event.key === 'G', ends = toEnd || event.key === 'g' && /g$/.test(typed)
-    inField = ends ? fieldLines(started) : undefined
+    inField = state().visualMode ? fieldLines(state().sel.anchor.line, true) : ends ? fieldLines(started) : undefined
     clearCopy()
-    let block: Block = 'nearest', whose = inField && prefix() === (toEnd ? '' : 'g') && !/\d/.test(typed) ? spotAt(head())?.field : undefined
+    let block: Block = 'nearest', whose = ends && inField && prefix() === (toEnd ? '' : 'g') && !/\d/.test(typed) ? spotAt(head())?.field : undefined
     if (whose && missing(whose)[toEnd ? 'below' : 'above']) { if (waiting) state().inputState.keyBuffer.length = 0; inField = undefined; travel(whose, toEnd); return }
     if (screenKey) {
       screenKey = false
