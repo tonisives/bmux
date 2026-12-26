@@ -270,10 +270,15 @@ export let createPageMode = (options: Options) => {
     }
     return false
   }
-  // Whether a fixed or sticky bar hides this spot, rather than a fade or a picture that scrolls along.
+  // Whether a fixed or sticky bar hides this spot, rather than a menu, a fade or a picture that scrolls along.
   let underBar = (box: Box) => {
-    let over = deepestAt(Math.max(1, Math.min(innerWidth - 1, box.left + 2)), Math.max(1, (box.top + box.bottom) / 2)).find(covers)
-    for (let element = over ?? null; element; element = parentOf(element)) if (/fixed|sticky/.test(getComputedStyle(element).position)) return true
+    let over = deepestAt(Math.max(1, Math.min(innerWidth - 1, box.left + 2)), Math.max(1, (box.top + box.bottom) / 2)).find(covers), painted = over
+    for (let element = over ?? null; element; element = parentOf(element)) {
+      let { position } = getComputedStyle(element)
+      if (position === 'sticky') return true
+      if (covers(element)) painted = element
+      if (position === 'fixed') { let { top, width } = painted!.getBoundingClientRect(); return top < 8 || width > innerWidth * .6 }
+    }
     return false
   }
   // Keep numbers off diff markers and icons that sit before the text.
@@ -553,9 +558,15 @@ export let createPageMode = (options: Options) => {
     if (settling || rendered || typing() || prompt() || state().visualMode || pending()) return
     let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
     if (!line || line.fixed && here) return
+    let box = cursorBox(line, ch) ?? viewportBox(line)
+    if (!here && Math.abs(box.top - seat.top) < 2) {
+      // The text did not move, so a tooltip or menu lies over it.
+      let area = overlap(overlap(box, createClips(true)(runAt(line, ch).element)), { left: 0, right: innerWidth, top: 0, bottom: innerHeight })
+      if (area.right > area.left && area.bottom - area.top > (box.bottom - box.top) / 2) return
+    }
     // Some headers are fixed and still slide away with the page.
     if (line.fixed) { let first = startOf(lines.filter(item => !item.line.fixed)); if (first) { place(first.index, 0); sit() } return }
-    let box = cursorBox(line, ch) ?? viewportBox(line), { low, high } = room(line.runs[0].element)
+    let { low, high } = room(line.runs[0].element)
     // Text on a sticky header stays put while the page moves under it.
     let stuck = here && line.sticky && Math.abs(drift) > 8 && Math.abs(box.top - seat.top) < 2
     if (here && !stuck && box.top >= low && box.bottom <= high) return

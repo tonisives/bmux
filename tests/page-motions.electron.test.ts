@@ -393,7 +393,7 @@ test('the cursor hovers links and rows like a mouse, and numbers stay beside a c
     let card = document.querySelector<HTMLElement>('#card')!, tip = document.createElement('div')
     tip.setAttribute('role', 'tooltip'); tip.textContent = 'About the card'; tip.style.cssText = 'position:absolute;width:400px;height:70px;background:navy'
     card.addEventListener('mouseenter', () => { tip.style.left = `${card.offsetLeft}px`; tip.style.top = `${card.offsetTop + 24}px`; document.body.append(tip) })
-    card.addEventListener('mouseleave', () => setTimeout(() => tip.remove(), 200))
+    card.addEventListener('mouseleave', () => setTimeout(() => tip.remove(), 600))
   })
   let hovers = (selector: string) => expect.poll(() => page.evaluate(selector => !!document.querySelector(`${selector}:hover`), selector))
   await start()
@@ -411,6 +411,7 @@ test('the cursor hovers links and rows like a mouse, and numbers stay beside a c
   await page.keyboard.press('Enter'); await expect.poll(() => page.title()).toBe('archived')
   await find('card link'); await expect(page.getByRole('tooltip')).toBeVisible()
   await page.keyboard.type('jyy'); await expect.poll(copied).toBe('under the card\n')
+  // The page is read again while the tooltip covers the cursor, which must not send it back to the link.
   await expect(page.getByRole('tooltip')).toHaveCount(0); await hovers('#under').toBe(true)
   // The picture is wider than its frame, which starts where the text does.
   let left = await page.locator('#under').evaluate(element => element.getBoundingClientRect().left)
