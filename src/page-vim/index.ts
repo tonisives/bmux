@@ -36,6 +36,7 @@ let install = (): PageVim => {
     // Whatever was copied before a deletion must not come back on the next p.
     if (!active && motions.on && args[0] !== '_') replaced = args[1] === 'yank' ? undefined : clipboard('read')
     if (copy) args[2] = copy.text
+    if (args[1] === 'delete' && args[3] && !active && motions.on && motions.lastLine()) args[2] = args[2].replace(/^\n/, '')
     pushText(...args)
     if (clipboardAuthorized && args[0] !== '_' && args[1] === 'yank') {
       let confirm = copy?.confirm ?? active?.captureCopy()

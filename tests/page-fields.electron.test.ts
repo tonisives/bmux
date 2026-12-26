@@ -105,6 +105,8 @@ test('Vim covers a long code editor that renders only the lines in view', async 
   // The editor's own line numbers are not text.
   await keys('yy'); await expect.poll(copied).toBe('line 1 of code\n')
   await keys('G', 'kyy'); await expect.poll(copied).toBe('line 299 of code\n')
+  // Fast keys wait for the lines the editor still has to render.
+  await keys('gg', 'j'.repeat(60), 'yy'); await expect.poll(copied).toBe('line 61 of code\n')
   await keys('ggVG'); await keys('y'); await expect.poll(copied).toBe(original)
   await keys('jjdG'); await expect.poll(text).toBe('line 1 of code\nline 2 of code\n'); await keys('u'); await expect.poll(text).toBe(original)
   await keys('gg', 'jj', 'cw', 'row', 'Escape'); await expect.poll(text).toBe(original.replace('line 3 ', 'row 3 ')); await keys('u'); await expect.poll(text).toBe(original)

@@ -4,7 +4,7 @@ import { getCM, vim, Vim } from '@replit/codemirror-vim'
 import { boxesFor, buildPage, closestAcross, copyLines, createClips, gutters as lineNumbers, overlap, parentOf, runAt, typingField } from './page-model'
 import type { Box, PageLine, PageModel } from './page-model'
 import { editsField, pageKey, sectionKeys } from './page-keys'
-import { fieldCaret, holdLine, missing, partlyRendered, plainField, readField, readRange, richOffset, richPoint, setCaret, textField, trackSpot } from './field'
+import { cutOff, fieldCaret, holdLine, missing, partlyRendered, plainField, readField, readRange, richOffset, richPoint, setCaret, textField, trackSpot } from './field'
 import type { TextField } from './field'
 import { createFieldEditor } from './field-editor'
 import type { FieldSelected } from './field-editor'
@@ -61,6 +61,12 @@ let fieldButton = (element: Element) => {
 let areaRings = ':is(main,article,section,h1,h2,h3,h4,h5,h6,div:not([role]),[role="main"],[role="region"],[role="document"])[tabindex="-1"]:focus{outline:none!important}'
 let controlRings = ':is(a,button,summary,[role],[tabindex]):focus:not(input,textarea,select,[contenteditable]){outline:none!important}'
 
+// Keys wait for these steps, and a window in the background can go without frames for long.
+let soon = (step: () => void) => {
+  let done = false, once = () => { if (done) return; done = true; cancelAnimationFrame(frame); clearTimeout(timer); step() }
+  let frame = requestAnimationFrame(once), timer = setTimeout(once, 100)
+}
+
 // Vim's normal and visual modes over rendered page text. CodeMirror Vim runs on a
 // hidden read-only copy; its cursor and selection are drawn over the live page.
 export let createPageMode = (options: Options) => {
@@ -79,7 +85,7 @@ export let createPageMode = (options: Options) => {
   let settling = false
   // Where the last edit left the cursor in one.
   let landed: { field: TextField; where: () => number | undefined; line: number; ch: number } | undefined
-  // Keys typed on the way to the end of a long field.
+  // Keys typed while a long field renders the lines around the cursor.
   let arrivals: KeyboardEvent[] | undefined
   let keys: string[] = [], inField: { from: number; to: number } | undefined, matches = false, screenKey = false, everywhere = false, trail: Place[] = [], left = new Map<string, { place: Place; selection: [Node | null, number] }>()
   let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, pageBox: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
@@ -90,7 +96,13 @@ export let createPageMode = (options: Options) => {
   // Until a key is pressed on a page that just opened, the cursor waits for its content.
   let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
   let rings = new CSSStyleSheet()
-  let observer = new MutationObserver(records => { if (records.some(record => record.target !== host)) scheduleRebuild() })
+  // Whether an editor has rendered other lines since the page was read, so that known positions are wrong.
+  let rendered = false
+  let observer = new MutationObserver(records => {
+    if (!records.some(record => record.target !== host)) return
+    rendered ||= records.some(({ target }) => !!(target instanceof Element ? target : target.parentElement)?.closest('.cm-content'))
+    scheduleRebuild()
+  })
   let state = () => Vim.maybeInitVimState_(cm)
   let prompt = () => root.querySelector<HTMLInputElement>('.cm-panels input')
   let typing = () => { let active = deepActive(); return !fields.busy() && ( options.editing() || !!active && !root.contains(active) && !!typingField(active)) }
@@ -119,17 +131,26 @@ export let createPageMode = (options: Options) => {
     let step = () => {
       if (!on || typing()) { arrivals = undefined; return }
       panel?.scrollTo({ top: end ? panel.scrollHeight : 0, behavior: 'instant' })
-      if (missing(field)[end ? 'below' : 'above'] && performance.now() < until) { requestAnimationFrame(step); return }
+      if (missing(field)[end ? 'below' : 'above'] && performance.now() < until) { soon(step); return }
       rebuild()
       inField = fieldLines(model.lines.findIndex(line => line.runs[0].field === field))
       send(end ? ['G'] : ['g', 'g'])
       inField = undefined
-      reveal(); sit(); schedule()
-      let typed = arrivals ?? []
-      arrivals = undefined
-      for (let event of typed) handle(event)
+      reveal(); sit(); schedule(); steady()
     }
     step()
+  }
+  // An editor renders other lines a moment after it scrolls. Until the ones next to the cursor are there, keys wait.
+  let steady = (until = performance.now() + 300) => {
+    let spot = on && !typing() ? spotAt(head()) : undefined
+    if (spot && cutOff(spot.field, spot.at) && performance.now() < until) {
+      arrivals ??= []
+      soon(() => { if (on && !typing()) { rebuild(); reveal(); sit(); schedule() } steady(until) })
+      return
+    }
+    let typed = arrivals ?? []
+    arrivals = undefined
+    if (on && !typing()) for (let event of typed) handle(event)
   }
   let address = () => location.href.replace(/#.*/, '')
   let placeAt = ({ line, ch }: { line: number; ch: number }): Place | undefined => {
@@ -160,7 +181,7 @@ export let createPageMode = (options: Options) => {
       landed = found && partlyRendered(field) ? { ...found, field, where: trackSpot(field, at) } : undefined
       reveal(); sit(); schedule()
       // Scrolling there renders other lines, which moves the cursor's line. The cursor waits for it.
-      let settle = (frames: number) => requestAnimationFrame(() => {
+      let settle = (frames: number) => soon(() => {
         let current = on && !typing() && !fields.busy() ? head() : undefined
         if (!landed || landed.line !== current?.line || landed.ch !== current.ch) { settling = false; return }
         if (frames % 2) { rebuild(); reveal(); sit(); schedule() }
@@ -168,6 +189,7 @@ export let createPageMode = (options: Options) => {
       })
       settling = !!landed
       if (landed) settle(6)
+      steady()
     },
   })
   // What Vim waits on before the next key: nothing, a count or register, the g of gu, or something else.
@@ -452,7 +474,7 @@ export let createPageMode = (options: Options) => {
   // While the page scrolls the cursor stays on its text, and moves along once that text leaves the room.
   let follow = (lines: Shown[]) => {
     drifting = false
-    if (settling || typing() || prompt() || state().visualMode || pending()) return
+    if (settling || rendered || typing() || prompt() || state().visualMode || pending()) return
     let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
     if (!line || line.fixed && here) return
     // Some headers are fixed and still slide away with the page.
@@ -508,6 +530,7 @@ export let createPageMode = (options: Options) => {
     clearTimeout(rebuildTimer); rebuildTimer = undefined
     if (!on || typing()) return
     if (prompt()) { scheduleRebuild(); return }
+    rendered = false
     let started = performance.now(), selection = view.state.selection.main
     let anchorOf = (offset: number) => { let { line, ch } = position(offset), run = model.lines[line] && runAt(model.lines[line], ch); return { line, ch, run, box: model.lines[line]?.box } }
     let anchor = anchorOf(selection.anchor), cursor = anchorOf(selection.head)
@@ -712,6 +735,7 @@ export let createPageMode = (options: Options) => {
       return
     }
     if (prompt() && root.activeElement === prompt()) { if (event.key === 'Escape') matches = false; return }
+    if (rendered) rebuild()
     let waiting = pending(), action = pageKey(event, { visual: state().visualMode, pending: waiting })
     if (!waiting) keys = []
     if (queued === undefined && !event.isComposing && edit(event)) return
@@ -816,7 +840,7 @@ export let createPageMode = (options: Options) => {
     inField = undefined
     if (!on) return
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
-    reveal(block, head().line === started); sit(); schedule()
+    reveal(block, head().line === started); sit(); schedule(); steady()
   }
   let released = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && asked === model.root) return
@@ -940,6 +964,7 @@ export let createPageMode = (options: Options) => {
 
   return {
     get on() { return on },
+    lastLine: fields.lastLine,
     // Leaving from a field goes on typing there.
     toggle: () => {
       if (!on) { enter(); return }

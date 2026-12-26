@@ -108,6 +108,13 @@ export let missing = (field: TextField) => {
   return { above: field.firstElementChild?.classList.contains('cm-gap') === true, below: field.lastElementChild?.classList.contains('cm-gap') === true, inside: gaps.filter(gap => gap > 0 && gap < text.length) }
 }
 export let partlyRendered = (field: TextField) => { let { above, below, inside } = missing(field); return above || below || inside.length > 0 }
+let lineStart = (text: string, at: number) => at > 0 ? text.lastIndexOf('\n', at - 1) + 1 : 0
+// Whether a line next to the one around an offset is still to be rendered.
+export let cutOff = (field: TextField, at: number) => {
+  if (!field.classList.contains('cm-content')) return false
+  let { text, gaps } = richText(field), start = lineStart(text, at), end = text.indexOf('\n', at)
+  return gaps.some(gap => gap === start - 1 || gap === (end < 0 ? text.length : end) || !gap && !start)
+}
 // Where an offset of an earlier text is now. The lines a field renders can change with every edit and scroll.
 export let relocate = (field: TextField, value: string, at: number, gaps: number[] = []) => {
   let now = readField(field)
@@ -119,7 +126,7 @@ export let relocate = (field: TextField, value: string, at: number, gaps: number
     if (found >= 0) return found + at - from
   }
   // Sometimes only the line itself is still rendered.
-  let start = value.lastIndexOf('\n', at - 1) + 1, line = value.slice(start).split('\n')[0], found = line.trim() ? `\n${now}\n`.indexOf(`\n${line}\n`) : -1
+  let start = lineStart(value, at), line = value.slice(start).split('\n')[0], found = line.trim() ? `\n${now}\n`.indexOf(`\n${line}\n`) : -1
   if (found >= 0) return found + at - start
 }
 // Text between two offsets, with the lines in between that are not rendered.
@@ -136,7 +143,7 @@ export let readRange = (field: TextField, from: number, to: number, edge?: 'star
 }
 // Finds a position again after the lines around it were rendered anew.
 export let trackSpot = (field: TextField, at: number) => {
-  let text = readField(field), gaps = missing(field).inside, column = at - text.lastIndexOf('\n', at - 1) - 1
+  let text = readField(field), gaps = missing(field).inside, column = at - lineStart(text, at)
   return () => {
     let known = relocate(field, text, at, gaps), lines = [...field.children], gap = (line?: Element) => !line || line.classList.contains('cm-gap')
     if (known !== undefined) return known

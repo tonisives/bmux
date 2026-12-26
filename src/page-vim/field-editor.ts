@@ -23,7 +23,7 @@ export let createFieldEditor = (options: Options) => {
   let phase: 'idle' | 'command' | 'insert' = 'idle', locked = false, waiting: KeyboardEvent[] = []
   // The field's text when the command began, and when typing began.
   let before: Spot = { text: '', at: 0 }, start: Spot & { from: number; same: boolean } = { text: '', at: 0, from: 0, same: true }
-  let command = '', visual = false
+  let command = '', visual = false, lastLine = false
   let text = () => engine.view.state.doc.toString()
   let cursor = () => engine.view.state.selection.main.head
   let press = (key: string) => Vim.handleKey(engine.cm, key, 'user')
@@ -120,6 +120,8 @@ export let createFieldEditor = (options: Options) => {
       }))
       return
     }
+    let { doc, selection } = engine.view.state
+    lastLine = doc.lineAt(selection.main.from).number === doc.lines
     // Searches would open a prompt for the hidden text.
     press('/?:'.includes(key) && input.operator ? '<Esc>' : key); settle()
   }
@@ -137,6 +139,8 @@ export let createFieldEditor = (options: Options) => {
     }
   }
   return {
+    // Whether the running command began on the last line. The library's dd then takes the line end before it.
+    lastLine: () => phase === 'command' && lastLine,
     busy: () => phase === 'command' || locked,
     key,
     run: (target: TextField, from: number | FieldSelected, keys: string[]) => {
