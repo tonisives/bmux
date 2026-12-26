@@ -13,6 +13,7 @@
 .editable div { position: absolute; right: -1px; bottom: 100%; padding: 2px 4px; font: 10px/1 ui-monospace, monospace; color: #000; background: #5a96ff; }
 .editable .inside { bottom: auto; top: 0; }
 .mirrors { position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.tip { max-width: 320px; padding: 3px 6px; font: 12px/16px system-ui, sans-serif; color: #eee; background: #222; border: 1px solid #555; border-radius: 3px; white-space: pre-line; overflow-wrap: anywhere; }
 .selection { background: #5a96ff59; }
 .match { background: #ffc8005e; }
 .copy { background: #84b56a73; }

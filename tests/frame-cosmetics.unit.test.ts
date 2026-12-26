@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { createFrameCosmetics } from '../src/main/frame-cosmetics'
 
-let fixture = (keyboard?: { source: string }, clipboard?: (text?: string) => Promise<string>) => {
+let fixture = (keyboard?: { source: string }, clipboard?: (text?: string) => Promise<string>, hover?: (point: { x: number; y: number }) => void) => {
   let events = Object.assign(new EventEmitter(), { isAttached: () => true, detach: vi.fn() }), enabled = true, sheets = new Map<string, string>(), sequence = 0
   let frame = { id: 'child', parentId: 'main', loaderId: 'first', url: 'https://frame.example.test/' }
   let contents = Object.assign(new EventEmitter(), { debugger: events, isDestroyed: vi.fn(() => false), getURL: () => 'https://page.example.test/' }) as unknown as WebContents
@@ -17,7 +17,7 @@ let fixture = (keyboard?: { source: string }, clipboard?: (text?: string) => Pro
     if (method === 'CSS.setStyleSheetText') sheets.set(params.styleSheetId, params.text)
     return {}
   })
-  let tools = createFrameCosmetics({ contents, clipboard, get focusSource() { return keyboard?.source }, send, enabled: () => enabled, styles: url => `${url.includes('frame.') ? '.frame-ad' : '.parent-ad'}{display:none!important}` })
+  let tools = createFrameCosmetics({ contents, clipboard, hover, get focusSource() { return keyboard?.source }, send, enabled: () => enabled, styles: url => `${url.includes('frame.') ? '.frame-ad' : '.parent-ad'}{display:none!important}` })
   return { contents, events, sheets, send, tools, frame, disable: () => { enabled = false } }
 }
 
@@ -116,6 +116,17 @@ test('disposal skips protocol cleanup after web contents destruction', () => {
   expect(events.detach).not.toHaveBeenCalled()
 })
 
+
+test('page motions hover a point of their own frame, or nothing', async () => {
+  let hover = vi.fn(), { tools, events } = fixture({ source: 'editor' }, async () => '', hover)
+  await tools.refresh()
+  let request = (executionContextId: number, point?: unknown) => events.emit('message', {}, 'Runtime.bindingCalled', { name: 'bmuxVimClipboard', executionContextId, payload: JSON.stringify({ id: 1, operation: 'hover', point }) })
+  request(999, { x: 5, y: 6 }); request(1, { x: 'left', y: 6 })
+  request(1, { x: 20, y: 30 }); await vi.waitFor(() => expect(hover).toHaveBeenCalledWith({ x: 20, y: 30 }))
+  request(1); await vi.waitFor(() => expect(hover).toHaveBeenLastCalledWith({ x: -1, y: -1 }))
+  expect(hover).toHaveBeenCalledTimes(2)
+  tools.close()
+})
 
 test('clipboard bindings accept only known isolated editor contexts and valid operations', async () => {
   let clipboard = vi.fn(async () => 'shared text'), { tools, events, send } = fixture({ source: 'editor' }, clipboard)

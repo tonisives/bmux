@@ -338,6 +338,9 @@ and `G` stay inside it; `j` and `k` continue into the next one at its edge. With
 `Ctrl+H/J/K/L` bound to pane selection, sections come first and panes follow at
 the edge of the page.
 
+The cursor hovers what it rests on, so link effects, tooltips and buttons that show on
+hover appear as with a mouse. Moving the mouse takes over until the next key.
+
 While the page scrolls, the cursor stays on its text, then moves along at the edge
 of the window.
 

@@ -261,6 +261,7 @@ let install = (): PageVim => {
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxVimPage = on; scope.bmuxKeyboardFocusReport?.() },
     link: async () => await clipboard('link') === 'shown',
+    hover: point => clipboardScope.bmuxVimClipboard(JSON.stringify({ id: ++sequence, operation: 'hover', point })),
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     vim: () => enabled,
     paste: async () => { let text = await clipboard('read'); return replaced && await replaced === text ? undefined : text },
