@@ -400,7 +400,10 @@ test('the cursor hovers links and rows like a mouse, and numbers stay beside a c
   await find('journal link'); await hovers('#target a').toBe(true)
   await expect(overlay().locator('.tip')).toHaveText('Opens the journal')
   await page.screenshot({ path: info.outputPath('page-hover.png') })
+  // The system would show the title a second time, beside the real mouse.
+  await expect(page.locator('#target a')).toHaveAttribute('title', '')
   await page.keyboard.type('0'); await hovers('#target a').toBe(false); await hovers('#target').toBe(true)
+  await expect(page.locator('#target a')).toHaveAttribute('title', 'Opens the journal')
   await expect(overlay().locator('.tip')).toHaveCount(0)
   // A button that shows only on hover is a place to go.
   await find('row words'); await expect(page.locator('#row button')).toBeVisible()

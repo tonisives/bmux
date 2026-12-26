@@ -35,11 +35,11 @@ let deepestAt = (x: number, y: number) => {
   }
   return stack
 }
-// The tooltip a mouse would show here.
+// Holds the tooltip a mouse would show here.
 let titleAt = ({ x, y }: Point) => {
   for (let element: Element | null = deepestAt(x, y)[0] ?? null; element; element = parentOf(element)) {
-    let title = element instanceof SVGElement ? element.querySelector(':scope > title')?.textContent : element.getAttribute('title')
-    if (title !== null && title !== undefined) return title.trim()
+    let title: Node | null | undefined = element instanceof SVGElement ? element.querySelector(':scope > title')?.firstChild : element.getAttributeNode('title')
+    if (title) return title
   }
 }
 // The row or card around a point, where hovering can show more buttons.
@@ -113,6 +113,9 @@ export let createPageMode = (options: Options) => {
   let rings = new CSSStyleSheet()
   // Where the mouse goes to hover what the cursor is on, until the real mouse moves.
   let pointing = false, aim: Point | undefined, sent: Point[] = [], aimTimer: ReturnType<typeof setTimeout> | undefined, tip = '', hoveredArea: Element | undefined
+  // A title is empty while the cursor hovers it: macOS would show it beside the real mouse.
+  let title: { node: Node; text: string } | undefined
+  let restoreTitle = () => { if (title && !title.node.nodeValue) title.node.nodeValue = title.text; title = undefined }
   // The controls that were visible when the page was read.
   let listed = new Set<Element>()
   // Whether an editor has rendered other lines since the page was read, so that known positions are wrong.
@@ -491,29 +494,33 @@ export let createPageMode = (options: Options) => {
     let { line, ch } = head(), run = model.lines[line] && runAt(model.lines[line], ch)
     // The tooltip or menu of the last link can lie over this text. It closes once the mouse is away.
     if (!to || !run || !shown(run, { left: to.x - 2, right: to.x + 2, top: to.y, bottom: to.y })) {
+      restoreTitle()
       if (tries === 15) options.hover()
       if (to && tries) aimTimer = setTimeout(() => hoverAt(to, tries - 1), 100)
       return
     }
     let areas = [hoveredArea, hoveredArea = surroundings(to)]
     sent = [to, ...sent].slice(0, 4)
+    restoreTitle()
+    let node = titleAt(to), text = node?.nodeValue
+    if (node && text?.trim()) { title = { node, text }; node.nodeValue = '' }
     options.hover(to)
     aimTimer = setTimeout(() => {
       // Buttons that show only on hover become places to go.
       if (areas.some(area => { let now = new Set(area && visibleControls(area)); return !!area && [...area.querySelectorAll(controls)].some(control => now.has(control) !== listed.has(control)) })) scheduleRebuild()
-      tip = titleAt(to) ?? ''
+      tip = title?.text.trim() ?? ''
       if (tip) schedule()
     }, 300)
   }
   let unhover = () => {
     clearTimeout(aimTimer)
     if (pointing && aim) options.hover()
-    aim = undefined; tip = ''
+    aim = undefined; tip = ''; restoreTitle()
   }
   let moused = (event: MouseEvent) => {
     // Pages that change or scroll under a mouse at rest get events for it too.
     if (!event.isTrusted || !pointing || !event.movementX && !event.movementY || sent.some(({ x, y }) => Math.abs(event.clientX - x) < 3 && Math.abs(event.clientY - y) < 3)) return
-    clearTimeout(aimTimer); pointing = false; aim = undefined; tip = ''; schedule()
+    clearTimeout(aimTimer); pointing = false; aim = undefined; tip = ''; restoreTitle(); schedule()
   }
   let blurred = (event: Event) => { if (event.target === window) unhover() }
   let schedule = () => { if (on && !frame) frame = requestAnimationFrame(draw) }
