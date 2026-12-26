@@ -20,7 +20,7 @@ type Options = {
 // and the field gets the same change through its own editing. Text is typed in the field itself.
 export let createFieldEditor = (options: Options) => {
   let engines = new WeakMap<TextField, Engine>(), field: TextField, engine: Engine, holding = false
-  let phase: 'idle' | 'command' | 'insert' = 'idle', locked = false, waiting: KeyboardEvent[] = []
+  let phase: 'idle' | 'command' | 'insert' = 'idle', locked = 0, waiting: KeyboardEvent[] = []
   // The field's text when the command began, and when typing began.
   let before: Spot = { text: '', at: 0 }, start: Spot & { from: number; same: boolean } = { text: '', at: 0, from: 0, same: true }
   // Where typing goes on. Pages can move the native caret once more after a change or after they get focus.
@@ -110,8 +110,8 @@ export let createFieldEditor = (options: Options) => {
     if (written instanceof Promise) hang(written.catch(() => false).then(result => finish(result, at)))
     else finish(written, at)
   }
-  // Keys typed meanwhile wait for their turn.
-  let hang = (work: Promise<unknown>) => { locked = true; void work.finally(() => { locked = false; drain() }) }
+  // Keys typed meanwhile wait for their turn. One step can start the next, as p reads the clipboard and then writes.
+  let hang = (work: Promise<unknown>) => { locked++; void work.finally(() => { if (!--locked) drain() }) }
   let feed = (key: string) => {
     command += key
     let input = engine.cm.state.vim!.inputState
@@ -162,7 +162,7 @@ export let createFieldEditor = (options: Options) => {
   return {
     // Whether the running command began on the last line. The library's dd then takes the line end before it.
     lastLine: () => phase === 'command' && lastLine,
-    busy: () => phase === 'command' || locked,
+    busy: () => phase === 'command' || locked > 0,
     key,
     run: (target: TextField, from: number | FieldSelected, keys: string[]) => {
       let selected = typeof from === 'number' ? undefined : from
