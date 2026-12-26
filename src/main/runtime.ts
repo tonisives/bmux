@@ -314,6 +314,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let tabs = new Map<string, LiveTab>()
   let deferredTabs = new Set<string>()
   let deferredLinkLoads = new Map<string, Electron.LoadURLOptions>()
+  let motionPanes = new Set<string>()
   let idleUnloaded = new Set<string>()
   let idleHistory = new Map<string, { entries: Electron.NavigationEntry[]; index: number }>()
   let idleClosing = new Set<string>()
@@ -532,6 +533,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let pageTools: ReturnType<typeof createPageTools> | undefined
   let doubleTap = createDoubleTapTracker()
   let publishClickMode = () => {}
+  // Vim motions go on in a pane opened from a link on their page.
+  let keepMotions = (from: string, opened: string) => { if (pageTools?.motions(from)) motionPanes.add(opened) }
   let clickMode = createClickMode({
     frames: (tabId, expression) => pageTools?.frameContexts(tabId, expression) ?? Promise.resolve([]),
     valid: (clientId, tabId, contents) => {
@@ -542,8 +545,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     },
     openLink: async (clientId, tabId, url, action) => {
       let pane = tabById(model, tabId).pane
-      if (action === 'float') await execute({ method: 'new-pane', args: { pane: pane.id, client: clientId, url } }, clientId)
-      else await execute({ method: 'split-window', args: { pane: pane.id, client: clientId, url, axis: 'horizontal', before: action === 'split-left' } }, clientId)
+      if (action === 'float') await execute({ method: 'new-pane', args: { pane: pane.id, client: clientId, url, link: true } }, clientId)
+      else await execute({ method: 'split-window', args: { pane: pane.id, client: clientId, url, link: true, axis: 'horizontal', before: action === 'split-left' } }, clientId)
     },
     error: error => reportError(error),
     changed: () => publishClickMode(),
@@ -1783,7 +1786,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
           await contents.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: seal.userAgent, acceptLanguage: seal.locale, platform: seal.platform, ...(seal.userAgentMetadata ? { userAgentMetadata: seal.userAgentMetadata } : {}) })
         }
-      }).then(() => { if (isLiveTabOpen(live)) return pageTools?.attach(tabId, pane.profileId, contents, !popupOptions?.webContents && !restoringHistory) }),
+      }).then(() => { if (isLiveTabOpen(live)) return pageTools?.attach(tabId, pane.profileId, contents, !popupOptions?.webContents && !restoringHistory, motionPanes.delete(tabId)) }),
     ]).then(async () => { if (isLiveTabOpen(live)) { await installSwipe?.(); return startSecurity() } }).finally(() => { bootstrapping = false })
     void live.ready.catch(error => { if (!live.disposed) { setNavigationError(tabId, `Device identity failed: ${errorText(error)}`); publish(); void scheduleVisuals() } })
     let internalBootstrap = () => bootstrapping && initialUrl !== 'about:blank' && contents.getURL() === 'about:blank'
@@ -2015,6 +2018,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       added.device = session.device
       initializeFingerprint(created,added)
       added.openerPaneId = tabId
+      keepMotions(tabId, added.id)
       added.backToOpener = backToOpener
       if (!options?.webContents) { added.url = url; added.title = url }
       session.windows.push(created)
@@ -2090,7 +2094,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (linkUrl) {
           let openLinkPane = (axis?: 'horizontal' | 'vertical') => {
             if (!isLiveTabOpen(live)) return
-            void execute({ method: axis ? 'split-window' : 'new-pane', args: { client: clientId, pane: pane.id, profile: pane.profileId, url: linkUrl, axis } }, clientId).catch(reportError)
+            void execute({ method: axis ? 'split-window' : 'new-pane', args: { client: clientId, pane: pane.id, profile: pane.profileId, url: linkUrl, link: true, axis } }, clientId).catch(reportError)
           }
           template.push(
             { label: 'Open link', click: () => { if (isLiveTabOpen(live)) void guardedLoad(live, linkUrl).catch(reportError) } },
@@ -2598,6 +2602,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     for (let tabId of Object.keys(favicons)) if (!liveIds.has(tabId)) delete favicons[tabId]
     for (let tabId of deferredTabs) if (!liveIds.has(tabId)) deferredTabs.delete(tabId)
     for (let tabId of deferredLinkLoads.keys()) if (!liveIds.has(tabId)) deferredLinkLoads.delete(tabId)
+    for (let tabId of motionPanes) if (!liveIds.has(tabId)) motionPanes.delete(tabId)
     for (let tabId of idleUnloaded) if (!liveIds.has(tabId)) { idleUnloaded.delete(tabId); idleHistory.delete(tabId) }
     for (let tabId of lastPaneVisit.keys()) if (!liveIds.has(tabId)) lastPaneVisit.delete(tabId)
     let selected = new Set(model.clients.filter(client => clients.has(client.id)).flatMap(client => visiblePaneIds(client).map(paneId => paneById(model, paneId).pane.id)))
@@ -4475,6 +4480,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (method === 'new-pane' && !sourceClientId && args.url) automatedNavigations.set(pane.id, { paneId: pane.id, ...agentInfo(pane) })
       if (method === 'new-pane' && session.device) pane.device = session.device
       if (method === 'new-pane') { initializeFingerprint(window,pane); window.panes.push(pane) }
+      if (args.link === true && parent) keepMotions(parent.pane.id, pane.id)
       liftPane(window, pane.id, client?.width ?? 1280, (client?.height ?? 850) - 28)
       if (args.client && args.background !== true) {
         let selected = resolve(model.clients, args.client, 'Client')
@@ -4498,6 +4504,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (!sourceClientId && args.url) automatedNavigations.set(pane.id, { paneId: pane.id, ...agentInfo(pane) })
       if (session.device) pane.device = session.device
       initializeFingerprint(window,pane)
+      if (args.link === true && parent) keepMotions(parent.pane.id, pane.id)
       let placement = parent && window.floating?.find(item => item.paneId === parent.pane.id)
       if (placement) { forgetPlacement(window, parent!.pane.id); dockPane(window, parent!.pane.id, placement) }
       window.layout = splitLayout(window.layout, parent?.pane.id ?? layoutPaneIds(window.layout)[0], pane.id, args.axis === 'vertical' ? 'vertical' : 'horizontal', args.before === true)

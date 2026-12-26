@@ -221,7 +221,7 @@ let quartz = async (events: ({ key: number; command?: boolean; shift?: boolean }
   await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
 }
 let codes = { e: 14, f: 3, j: 38, l: 37, enter: 36 }
-for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) test(`a link opened in ${place} takes the keyboard`, async ({ desktop }) => {
+for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) test(`a link opened in ${place} takes the keyboard and keeps the mode`, async ({ desktop }) => {
   await launch(desktop, true)
   let heading = (await page.locator('h1').boundingBox())!
   let view = await application.evaluate(({ BaseWindow }, url) => {
@@ -239,7 +239,7 @@ for (let [key, place] of [['f', 'a floating pane'], ['l', 'a split']] as const) 
   let opened = found()!, motions = opened.locator('[data-bmux-vim-page]')
   await expect(opened.locator('p').first()).toBeVisible()
   await expect.poll(() => application.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL())).toBe(`${origin}/next`)
-  await quartz([{ key: codes.e, command: true }]); await expect(motions).toHaveAttribute('data-line', '0')
+  await expect(motions).toHaveAttribute('data-mode', 'NORMAL'); await expect(motions).toHaveAttribute('data-line', '0')
   await quartz([{ key: codes.j }]); await expect(motions).toHaveAttribute('data-line', '1')
   await line(4)
 })
@@ -254,6 +254,23 @@ test('Enter follows a link, and the mode stays on from page to page', async ({ d
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
   await page.reload(); await expect(page.locator('#comment')).toBeVisible()
   await page.waitForTimeout(1000); await expect(overlay()).toHaveCount(0)
+})
+
+test('a window opened from a link starts in the mode of its page', async ({ desktop }) => {
+  await launch(desktop, true); await start(); await find('journal link')
+  let rpc = (method: string, args: Record<string, unknown> = {}) => chrome.evaluate(({ method, args }) => (window as any).bmux.command({ method, args }), { method, args })
+  let state = () => chrome.evaluate(() => (window as any).bmux.state()), windows = async () => (await state()).model.sessions.flatMap((session: any) => session.windows)
+  let select = async (index: number) => rpc('select-window', { window: (await windows())[index].id, client: (await state()).clientId })
+  let opened = () => application.context().pages().filter(page => page.url() === `${origin}/next`)
+  await focus(); await page.keyboard.press('Shift+Enter'); await expect(menu()).toHaveAttribute('data-action', 'command')
+  await press('Enter'); await expect.poll(async () => (await windows()).length).toBe(2)
+  await select(1); await expect.poll(() => opened().length).toBe(1)
+  await expect(opened()[0].locator('[data-bmux-vim-page]')).toHaveAttribute('data-mode', 'NORMAL')
+  await select(0); await focus(); await press('Escape', 'Escape'); await expect(overlay()).toHaveCount(0)
+  await page.locator('#target a').click({ modifiers: ['Meta'] }); await expect.poll(async () => (await windows()).length).toBe(3)
+  await select(2); await expect.poll(() => opened().length).toBe(2)
+  let plain = opened()[1]; await expect(plain.locator('p').first()).toBeVisible()
+  await plain.waitForTimeout(1000); await expect(plain.locator('[data-bmux-vim-page]')).toHaveCount(0)
 })
 
 test('the cursor stays in a feed while it scrolls, and the next key does not jump', async ({ desktop }, info) => {

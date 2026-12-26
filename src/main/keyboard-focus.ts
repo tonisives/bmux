@@ -63,11 +63,9 @@ export let observeKeyboardFocus = (marker: string) => {
   observer.observe(document, mutations)
 }
 
-export let createKeyboardFocus = (contents: WebContents, send: (method: string, params: Record<string, unknown>, sessionId?: string) => Promise<any>) => {
+export let createKeyboardFocus = (contents: WebContents, send: (method: string, params: Record<string, unknown>, sessionId?: string) => Promise<any>, motions = false) => {
   let marker = `bmux-focus:${randomUUID()}`
   let frames = new Map<WebFrameMain, { identity: string; editing?: boolean; moving?: boolean; sections?: string[] }>()
-  // Vim motions stay on in a pane while it moves from page to page.
-  let motions = false
   let navigating = new WeakSet<WebFrameMain>()
   let identify = () => {
     if (contents.isDestroyed()) return
@@ -129,6 +127,7 @@ export let createKeyboardFocus = (contents: WebContents, send: (method: string, 
     editing: () => focused()?.editing,
     // Vim motions have the keys, and no text field does.
     moving: () => focused()?.moving === true,
+    // Vim motions stay on in a pane while it moves from page to page.
     motions: () => motions,
     // Directions in which Vim motions can reach another section of the page.
     sections: () => focused()?.sections ?? [],
