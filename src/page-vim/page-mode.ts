@@ -55,7 +55,7 @@ let covers = (element: Element) => {
 }
 
 let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[role="treeitem"],[onclick]'
-let countControls = (element: Element) => [...element.querySelectorAll(controls)].filter(control => control.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length
+let visibleControls = (element: Element) => [...element.querySelectorAll(controls)].filter(control => control.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
 let items = 'li,[role="listitem"]'
 // The checkbox a list item is about, unless the text has its own action.
 let checkboxFor = (element: Element) => {
@@ -112,7 +112,9 @@ export let createPageMode = (options: Options) => {
   let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
   let rings = new CSSStyleSheet()
   // Where the mouse goes to hover what the cursor is on, until the real mouse moves.
-  let pointing = false, aim: Point | undefined, sent: Point[] = [], aimTimer: ReturnType<typeof setTimeout> | undefined, tip = '', revealed = false
+  let pointing = false, aim: Point | undefined, sent: Point[] = [], aimTimer: ReturnType<typeof setTimeout> | undefined, tip = '', hoveredArea: Element | undefined
+  // The controls that were visible when the page was read.
+  let listed = new Set<Element>()
   // Whether an editor has rendered other lines since the page was read, so that known positions are wrong.
   let rendered = false
   let observer = new MutationObserver(records => {
@@ -493,14 +495,13 @@ export let createPageMode = (options: Options) => {
       if (to && tries) aimTimer = setTimeout(() => hoverAt(to, tries - 1), 100)
       return
     }
-    let near = surroundings(to), before = near && countControls(near)
+    let areas = [hoveredArea, hoveredArea = surroundings(to)]
     sent = [to, ...sent].slice(0, 4)
     options.hover(to)
     aimTimer = setTimeout(() => {
       // Buttons that show only on hover become places to go.
-      let shows = !!near && countControls(near) !== before
-      if (shows || revealed) scheduleRebuild()
-      revealed = shows; tip = titleAt(to) ?? ''
+      if (areas.some(area => { let now = new Set(area && visibleControls(area)); return !!area && [...area.querySelectorAll(controls)].some(control => now.has(control) !== listed.has(control)) })) scheduleRebuild()
+      tip = titleAt(to) ?? ''
       if (tip) schedule()
     }, 300)
   }
@@ -677,6 +678,7 @@ export let createPageMode = (options: Options) => {
     let modal = [...document.querySelectorAll('dialog:modal,[aria-modal="true"]')].findLast(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0)
     let parent = modal?.matches(':modal') ? modal : document.documentElement
     if (!typing() && host.parentElement !== parent) parent.append(host)
+    listed = new Set(visibleControls(document.body))
     return buildPage(modal ?? document.body, keep)
   }
   let watch = () => {
