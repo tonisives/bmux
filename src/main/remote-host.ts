@@ -427,9 +427,16 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
   }, 5000)
   let close = () => { fingerprintSync?.close(); runtime.remote.fingerprints.disconnect(); accountRelay?.close(); opening.clear(); usage(); stopped = true; clearInterval(timer); clearTimeout(retry); for (let id of streams.keys()) disconnect(id); socket?.close() }
   let unsubscribeActivity = runtime.activity.subscribe(reportActivity)
+  // A command's reply precedes its navigation. Send the new address when it lands.
+  let unsubscribeNavigation = runtime.remote.onNavigate(() => {
+    for (let [id, stream] of streams) {
+      if (!allowed(stream.owner)) continue
+      try { state(id) } catch { disconnect(id) }
+    }
+  })
   connect()
   return {
-    close: () => { unsubscribeActivity(); close() },
+    close: () => { unsubscribeActivity(); unsubscribeNavigation(); close() },
     status: () => ({ hostId, generation, service: initial.service, publicKey: identity.publicKey, fingerprint: identity.id, connected: socket?.readyState === WebSocket.OPEN }),
     job: (id: string, attempt: string, result?: 'succeeded' | 'failed') => {
       if (!id || id.length > 256 || !attempt || attempt.length > 256) throw new Error('Invalid job identity')

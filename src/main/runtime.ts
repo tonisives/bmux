@@ -221,6 +221,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (!current || current.width !== bounds.width || current.height !== bounds.height) { current = { width: bounds.width, height: bounds.height, generation: ++viewportSequence }; remoteViewports.set(pane, current) }
     return current
   }
+  let remoteNavigationListeners = new Set<() => void>()
+  let remotePageNavigated = () => { for (let listener of remoteNavigationListeners) listener() }
   let clearRemoteSizes = () => {
     let changed = false
     for (let [pane, size] of remoteSizes) {
@@ -1994,9 +1996,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         profile.history = recordHistory(profile.history ?? [], requestedHistoryUrl, requestedHistoryUrl, Date.now())
       }
       requestedHistoryUrl = undefined
-      live.unloadGuard?.cancel(); live.pendingUrl = undefined; update()
+      live.unloadGuard?.cancel(); live.pendingUrl = undefined; update(); remotePageNavigated()
     })
-    contents.on('did-navigate-in-page', () => { update(); queueWarningRecheck() })
+    contents.on('did-navigate-in-page', () => { update(); queueWarningRecheck(); remotePageNavigated() })
     let refreshViewportEmulation = () => {
       if (live.disposed || !lockedViewport(tabId)) return
       live.viewportEmulation = undefined
@@ -5271,6 +5273,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     panes:window.panes.map(({ fingerprint: _fingerprint,...pane }) => pane),
   })) })
   let remote = {
+    onNavigate: (listener: () => void) => { remoteNavigationListeners.add(listener); return () => { remoteNavigationListeners.delete(listener) } },
     accountConfiguration: (platform: string, profileId: string, operation?: Parameters<NonNullable<typeof plugins>['accountConfiguration']>[2]) => {
       if (!model.profiles.some(profile => profile.id === profileId) || !plugins) throw new Error('Browsing profile unavailable')
       return plugins.accountConfiguration(platform, profileId, operation)

@@ -943,3 +943,11 @@ The December 26 full Check ran this fixture's first CLI command after the
 renderer opened but before its control socket was listening, so the CLI looked
 for an installed app. The fixture now waits for control status first. Repeat the
 case in focused CI; its icon, cursor and panel assertions are unchanged.
+
+# Remote viewer address after navigation
+
+A viewer command's state reply is sent before its navigation commits. The next
+update came from the five-second host timer, the same length as the viewer
+assertion after Back, so Portable hosts failed intermittently on both
+architectures. The host now sends state when a page navigates. The assertion
+keeps its deadline; repeat the remote host case in Portable hosts.
