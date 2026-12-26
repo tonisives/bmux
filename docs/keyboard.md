@@ -281,7 +281,8 @@ under `keyboard.shortcuts`, for example `Cmd+E: vim-editor` and `Ctrl+E: null`. 
 with text inputs, textareas, and contenteditable composers, including frames and
 open shadow roots. Password, disabled, and read-only fields keep their native editing.
 
-The editor replaces the field in the page layout; it does not open a popup.
+With [Vim motions on pages](#vim-motions-on-pages-labs) on, fields are edited in
+place instead. Otherwise the editor replaces the field in the page layout; it does not open a popup.
 It uses the field's width and colors, and taller editors move the surrounding
 content down. The editor starts in Normal mode. Use `i` to type, Vim motions and operators to
 edit, and Escape to return from Insert or Visual mode. Escape in Normal mode or
@@ -310,10 +311,10 @@ scrolling and text-input demonstration.
 Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
 Press the `vim-editor` shortcut to start and Escape to exit; after a search, the
 first Escape clears the highlights. Starting again resumes where you left off.
-From a text field, Escape goes to the page unless the website uses it, and the
-shortcut opens the Vim editor first. Escape or the shortcut then leads from the
-editor to the page. The mode stays on when a link leads to another page, and a
-pane or window opened from a link starts with it.
+While you type in a text field, the shortcut or Escape starts Normal mode at the
+caret, unless the website uses Escape itself. The shortcut again goes back to typing.
+The mode stays on when a link leads to another page, and a pane or window opened
+from a link starts with it.
 
 | Keys | Action |
 | --- | --- |
@@ -323,7 +324,8 @@ pane or window opened from a link starts with it.
 | `*`, `#`, `/`, `?`, `n`, `N` | Search the whole page and highlight matches |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+K`, `Ctrl+L` | Move to the section on that side |
 | `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `Ctrl+E`, `Ctrl+Y`, `zz`, `zt`, `zb` | Scroll. `Ctrl+E` starts and leaves the mode by default; bind `vim-editor` to another key to scroll with it |
-| `i`, `a`, `I`, `A` | Edit the field under the cursor, or open the search a button leads to. Escape in Normal mode returns to the page |
+| `i`, `a`, `I`, `A`, `o`, `O` | Type in the field under the cursor, or open the search a button leads to. Escape returns to Normal mode |
+| `x`, `d`, `c`, `s`, `r`, `J`, `p`, `>`, `<`, `~`, `u`, `Ctrl+R`, `.` | Edit the field under the cursor, with counts, registers and selections |
 | Enter | Follow the link or press the button under the cursor, or toggle the checkbox of a list item |
 | Shift+Enter | On a link, open a menu beside it: Cmd click, right pane, left pane, floating pane and other clicks. Choose with its key, or with `j`, `k` and Enter |
 
@@ -338,6 +340,12 @@ the edge of the page.
 
 While the page scrolls, the cursor stays on its text, then moves along at the edge
 of the window.
+
+The text of a field is part of the page. A border with an `editable` label marks the
+field the cursor is in, and you type in the website's own editor. `gg` and `G` stay
+inside a field with several lines. Password fields are one stop. Code editors such
+as GitHub's render only the lines in view: `gg`, `G`, `VG` and `dG` cover the whole
+file, while `/` and `*` search the rendered lines.
 
 Copied paragraphs drop soft wraps. The mode covers one frame. Text drawn on a canvas and closed shadow roots are not reachable.
 

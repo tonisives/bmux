@@ -3,7 +3,8 @@ import { controlText, copyLines, joinLines, renderedText } from '../src/page-vim
 import type { Fragment } from '../src/page-vim/page-model'
 import { bandsOf, beside, neighbor } from '../src/page-vim/page-sections'
 import type { Region } from '../src/page-vim/page-sections'
-import { pageKey } from '../src/page-vim/page-keys'
+import { editsField, pageKey } from '../src/page-vim/page-keys'
+import { difference } from '../src/page-vim/field'
 import { pageMotionsKeep } from '../src/shared/keyboard'
 
 let block = {} as Element
@@ -90,6 +91,27 @@ test('only tall columns become sections', () => {
   // Line numbers and short rows belong to the text beside them.
   expect(beside({ ...column, numeric: true }, { ...area(220, 800, 0, 600), rows: 20, numeric: false })).toBe(false)
   expect(beside(column, { ...area(220, 800, 0, 24), rows: 1, numeric: false })).toBe(false)
+})
+
+test('fields take edit commands, with their counts and registers', () => {
+  let field = { visual: false, prefix: '' as const, line: false, vim: true }
+  for (let name of ['i', 'A', 'o', 'x', 'd', 'c', 'p', 'u', '.', '>']) expect(editsField(key(name), field), name).toBe(true)
+  for (let name of ['w', 'y', 'v', '/', 'G', 'q', ':', 'Escape']) expect(editsField(key(name), field), name).toBe(false)
+  expect(editsField(key('d'), { ...field, prefix: 'count' })).toBe(true)
+  // The next key belongs to what came before it, as in yiw, fx and gu.
+  expect(editsField(key('x'), { ...field, prefix: 'other' })).toBe(false)
+  expect(editsField(key('u'), { ...field, prefix: 'g' })).toBe(true); expect(editsField(key('d'), { ...field, prefix: 'g' })).toBe(false)
+  expect(editsField(key('i'), { ...field, visual: true })).toBe(false); expect(editsField(key('U'), { ...field, visual: true })).toBe(true)
+  expect(editsField(key('r', { ctrlKey: true }), field)).toBe(true); expect(editsField(key('d', { ctrlKey: true }), field)).toBe(false); expect(editsField(key('x', { metaKey: true }), field)).toBe(false)
+  expect(editsField(key('o'), { ...field, line: true })).toBe(false)
+  // Without Vim editing only the keys that start typing work.
+  expect(editsField(key('a'), { ...field, vim: false })).toBe(true); expect(editsField(key('x'), { ...field, vim: false })).toBe(false)
+})
+
+test('a field gets only the part of its text that changed', () => {
+  expect(difference('one two three', 'one three')).toEqual({ from: 5, to: 9, insert: '' })
+  expect(difference('one two', 'one 2 two')).toEqual({ from: 4, to: 4, insert: '2 ' })
+  expect(difference('same', 'same')).toEqual({ from: 4, to: 4, insert: '' })
 })
 
 test('page keys allow motions and copying but never edits', () => {
