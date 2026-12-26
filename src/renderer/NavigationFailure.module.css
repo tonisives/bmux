@@ -2,5 +2,4 @@
 .failure p { margin: 0; overflow-wrap: anywhere; }
 .hint { max-width: 48ch; line-height: 1.5; }
 .hint p + p { margin-top: 12px; }
-.failure button { flex-shrink: 0; padding: 6px 12px; border: 1px solid #3b4653; background: #262c35; color: #e7ecf2; cursor: pointer; }
-.failure button:hover { background: #3b4653; }
+.failure button { flex-shrink: 0; color: #e7ecf2; }

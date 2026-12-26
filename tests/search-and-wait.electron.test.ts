@@ -2133,7 +2133,7 @@ test('bookmark folders keep selection styling while sessions highlight only the 
   expect(await window.evaluate(element => {
     let style = getComputedStyle(element)
     return { background: style.backgroundColor, shadow: style.boxShadow, weight: style.fontWeight }
-  })).toEqual({ background: 'rgb(37, 45, 52)', shadow: 'none', weight: '400' })
+  })).toEqual({ background: 'rgb(48, 57, 68)', shadow: 'none', weight: '400' })
 })
 
 test('find reports counts, moves in both directions, and stays responsive during an agent wait', async () => {

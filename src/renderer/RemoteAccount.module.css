@@ -4,14 +4,14 @@
 .section { display: flex; flex-direction: column; gap: 12px; padding-block: 16px; border-top: 1px solid #8884; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.account button, .account input, .account select, .account textarea { color: inherit; font: inherit; border: 1px solid #8886; border-radius: 4px; background: transparent; padding: 7px 10px; }
+.account button, .account input, .account select, .account textarea { color: inherit; font: inherit; border: 1px solid #8886; border-radius: var(--radius-control, 4px); background: transparent; padding: 7px 10px; }
 .account button { cursor: pointer; width: fit-content; }
 .account button:hover { background: #8882; }
 .account button:disabled { opacity: .5; cursor: default; }
 .account input, .account select, .account textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .account a { color: inherit; text-decoration: underline; }
 .account code { overflow-wrap: anywhere; }
-.form { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid #8885; border-radius: 4px; }
+.form { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid #8885; border-radius: var(--radius-card, 4px); }
 .form label { display: flex; flex-direction: column; gap: 6px; }
 .form .checkbox { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; line-height: 1.5; }
 .checkbox input { width: auto; flex: 0 0 auto; margin-top: 4px; }
@@ -22,7 +22,7 @@
 .connectionForm label { display: flex; flex-direction: column; gap: 6px; }
 .computer [data-connected="true"] { color: #a7c88d; }
 .quoteGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
-.form .quote { position: relative; padding: 12px; border: 1px solid #505a66; cursor: pointer; }
+.form .quote { position: relative; padding: 12px; border: 1px solid #505a66; border-radius: var(--radius-row, 0); cursor: pointer; }
 .form .quote[data-selected="true"] { border-color: #a7b69c; background: #a7b69c0d; }
 .quote input { width: auto; align-self: flex-start; }
 .quote span { color: #8995a3; }
@@ -32,11 +32,11 @@
 .customize { display: flex; flex-direction: column; gap: 14px; }
 .boxKinds { display: flex; gap: 8px; flex-wrap: wrap; border: 0; padding: 0; margin: 0; }
 .boxKinds legend { margin-bottom: 8px; }
-.boxKinds label { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #8886; border-radius: 8px; cursor: pointer; }
+.boxKinds label { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #8886; border-radius: var(--radius-row, 8px); cursor: pointer; }
 .boxKinds input { width: auto; margin: 0; accent-color: #bdbdbd; }
 .boxKinds label:has(:checked) { background: #8882; border-color: #888b; }
 .selfHostForm { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 .selfHostForm label { width: 100%; }
-.account .download { align-self: flex-start; border: 1px solid #8886; border-radius: 8px; padding: 8px 12px; text-decoration: none; }
+.account .download { align-self: flex-start; border: 1px solid #8886; border-radius: var(--radius-control, 8px); padding: 8px 12px; text-decoration: none; }
 .setup p { margin-block: 12px; }
-.setup pre { max-width: 100%; overflow: auto; padding: 12px; border: 1px solid #8885; border-radius: 8px; font-size: 12px; line-height: 1.6; white-space: pre; }
+.setup pre { max-width: 100%; overflow: auto; padding: 12px; border: 1px solid #8885; border-radius: var(--radius-row, 8px); font-size: 12px; line-height: 1.6; white-space: pre; }

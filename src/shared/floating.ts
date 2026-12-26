@@ -4,7 +4,12 @@ export let FLOAT_BORDER = 2.25
 export let FLOAT_CONTENT_INSET = 6
 export let FLOAT_CONTENT_VERTICAL_INSET = 8
 export let FLOAT_HEADER = 30
-export let FLOAT_RADIUS = 10
+// Native views cannot be clipped by CSS. These follow the radii in renderer/global.css.
+export let FLOAT_RADIUS = 16
+export let FLOAT_PAGE_RADIUS = 8
+export let SPLIT_PAGE_RADIUS = 11
+export let POPUP_RADIUS = 8
+export let OVERLAY_RADIUS = 12
 export let splitEdges = ['left', 'right', 'top', 'bottom'] as const
 export type SplitEdge = typeof splitEdges[number]
 

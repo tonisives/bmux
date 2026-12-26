@@ -2,19 +2,19 @@
 .panel h3, .panel p { margin: 0; }
 .panel p { line-height: 1.5; text-wrap: pretty; }
 .panel a { color: inherit; text-decoration: underline; }
-.panel button, .panel input, .panel select { font: inherit; color: inherit; background: transparent; border: 1px solid #8886; border-radius: 4px; padding: 8px 12px; }
+.panel button, .panel input, .panel select { font: inherit; color: inherit; background: var(--surface-control); border: 1px solid transparent; border-radius: var(--radius-control); padding: 6px 12px; }
 .panel button { cursor: pointer; }
-.panel button:hover { background: #8882; }
+.panel button:hover { background: #303944; }
 .panel button:active { transform: translateY(1px); }
 .panel :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .panel button:disabled { opacity: .5; cursor: default; }
 .panel [role=alert] { color: #e87474; }
-.item, .form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #8885; border-radius: 4px; min-width: 0; }
+.item, .form { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: var(--radius-card); background: #1f252d; min-width: 0; --surface-control: #2b323c; }
 .item code { overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .panel > button { align-self: flex-start; }
 .form label { display: flex; flex-direction: column; gap: 4px; }
-.form fieldset { display: flex; flex-direction: column; gap: 8px; border: 1px solid #8885; padding: 12px; }
+.form fieldset { display: flex; flex-direction: column; gap: 8px; border: 1px solid #2b323c; border-radius: var(--radius-row); padding: 12px; }
 .form .checkbox { flex-direction: row; align-items: center; gap: 8px; }
 
 .actions label { display: flex; flex-direction: column; gap: 4px; }

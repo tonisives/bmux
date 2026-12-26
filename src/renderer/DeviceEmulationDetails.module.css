@@ -1,4 +1,4 @@
-.details { margin-top: 16px; border-top: 1px solid #363c45; padding-top: 12px; }
+.details { margin-top: 16px; }
 .details > summary { cursor: pointer; color: #d6dcd2; }
 .details dl { font-size: 12px; }
 .details dl > div { flex-wrap: wrap; padding: 6px 0; }

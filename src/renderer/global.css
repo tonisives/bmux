@@ -1,15 +1,18 @@
+/* Corners step down as things nest: panel, card, row, control, then pieces inside a control. */
+:root { --radius-panel: 20px; --radius-card: 16px; --radius-row: 12px; --radius-control: 8px; --radius-inner: 6px; --radius-pill: 9999px; --surface-control: #23282f; }
 * { box-sizing: border-box; }
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: #111318; color: #e4e8f0; font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 button, input, select { font: inherit; color: inherit; }
-button { background: #242a35; border: 1px solid #343d4c; border-radius: 5px; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
-button:hover { background: #333d4d; }
+button { background: var(--surface-control); border: 1px solid transparent; border-radius: var(--radius-control); padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+button:hover { background: #303944; }
 :where(button:focus-visible, input:focus-visible, select:focus-visible) { outline: 1px solid #627766; outline-offset: -1px; }
 button:disabled { opacity: .45; cursor: default; }
-input, select { background: #151a22; border: 1px solid #343d4c; border-radius: 5px; padding: 7px 9px; min-width: 0; }
+input, select { background: var(--surface-control); border: 1px solid transparent; border-radius: var(--radius-control); padding: 7px 9px; min-width: 0; }
 input { width: 100%; }
+input:is([type="checkbox"], [type="radio"]) { accent-color: #a7b69c; color-scheme: dark; }
 select { cursor: pointer; }
 label { color: #b5c0d3; }
 form { margin: 0; }
 ::-webkit-scrollbar { width: 7px; height: 5px; }
-::-webkit-scrollbar-thumb { background: #3d485b; border-radius: 5px; }
+::-webkit-scrollbar-thumb { background: #3d485b; border-radius: var(--radius-pill); }
