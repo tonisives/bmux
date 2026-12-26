@@ -1232,6 +1232,7 @@ for (let warning of [false, true]) test(`closed browser panes retain agent detai
       { paneId: '%9000', hosts: ['one.example.com'], agentId: 'saved-codex', agentName: 'Saved research', agentType: 'terminal', agentData: { paneId: '%145' }, agentOrigin: { type: 'tmux', paneId: '%145', panePid: '12345', threadId } },
       { paneId: '%9001', hosts: ['one.example.com'], agentId: 'bookmarks', agentType: 'clawtab', agentData: { jobId: 'research-screenshots' } },
       { paneId: '%9002', hosts: ['one.example.com'], agentId: 'bookmarks', agentType: 'clawtab', agentData: { jobId: 'research-screenshots' } },
+      { paneId: '%9003', hosts: ['one.example.com'] },
     ]
     await fs.writeFile(path.join(directory, 'automation-safety.json'), JSON.stringify({ fixture: { profileId: 'profile_default', siteHost: 'one.example.com', startedAt, lastUsed: startedAt + 1000, activeMs: 600_000, limitReachedAt: startedAt + 600_000, actors, ...(warning ? { warning: 'account-warning', warningHost: 'one.example.com', warningAt: startedAt } : {}) } }))
     await fs.writeFile(path.join(directory, 'config.yaml'), stringify({ keyboard: {}, browser: { adblock: false, autoUpdateFilters: false }, automation: { agents: { definitions: { terminal: { fields: { paneId: { label: 'Terminal pane', type: 'pane' } }, focusCommand: `node -e 'require("node:fs").writeFileSync(process.argv[1], process.env.BMUX_AGENT_ID)' "${marker}"` } } } } }))
@@ -1242,10 +1243,10 @@ for (let warning of [false, true]) test(`closed browser panes retain agent detai
     let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
     await address.pressSequentially(url); await address.press('Enter')
     let alert = chrome.getByLabel('Notifications').getByRole('status').filter({ hasText: warning ? 'default · Account warning' : 'default · Session limit' })
-    await expect(alert.locator('summary')).toHaveText('2 bots')
+    await expect(alert.locator('summary')).toHaveText('3 bots')
     await alert.locator('summary').click()
-    await expect(alert.getByRole('list', { name: 'Website bots' }).getByRole('listitem')).toHaveCount(2)
-    for (let id of ['%9000', '%9001', '%9002']) {
+    await expect(alert.getByRole('list', { name: 'Website bots' }).getByRole('listitem')).toHaveCount(3)
+    for (let id of ['%9000', '%9001', '%9002', '%9003']) {
       let closed = alert.getByRole('button', { name: `Browser pane ${id} closed`, exact: true })
       await expect(closed).toBeDisabled()
       await expect(closed).toHaveText(`${id} · closed`)
@@ -1269,6 +1270,13 @@ for (let warning of [false, true]) test(`closed browser panes retain agent detai
     await expect(info).toContainText('%9001 · closed')
     await expect(info).toContainText('%9002 · closed')
     await expect(info.getByRole('button', { name: 'Copy resume command', exact: true })).toHaveCount(0)
+    await info.press('Escape')
+    let unidentified = alert.getByRole('group', { name: 'Agent', exact: true })
+    await expect(unidentified.locator('svg')).toBeVisible()
+    await expect(unidentified).toHaveText('')
+    await unidentified.getByRole('button', { name: 'Agent information', exact: true }).click()
+    await expect(info).toContainText('No ID or pane provided')
+    await expect(info).toContainText('%9003 · closed')
     await info.press('Escape')
     await fs.mkdir(path.resolve('artifacts'), { recursive: true })
     await chrome.screenshot({ path: path.resolve(`artifacts/closed-agent-alert-${warning ? 'warning' : 'session'}.png`) })
