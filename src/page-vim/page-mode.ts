@@ -14,10 +14,11 @@ import type { Band, Direction, Region } from './page-sections'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './page.css?inline'
 
-type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean> }
+type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean>; hover: (point?: Point) => void }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 type Place = { node: Node; offset: number; text: string; line: number; ch: number }
 type Shown = { index: number; line: PageLine; box: Box }
+type Point = { x: number; y: number }
 let rebuilt = Annotation.define<boolean>()
 
 let deepActive = () => {
@@ -34,6 +35,19 @@ let deepestAt = (x: number, y: number) => {
   }
   return stack
 }
+// Holds the tooltip a mouse would show here.
+let titleAt = ({ x, y }: Point) => {
+  for (let element: Element | null = deepestAt(x, y)[0] ?? null; element; element = parentOf(element)) {
+    let title: Node | null | undefined = element instanceof SVGElement ? element.querySelector(':scope > title')?.firstChild : element.getAttributeNode('title')
+    if (title) return title
+  }
+}
+// The row or card around a point, where hovering can show more buttons.
+let surroundings = ({ x, y }: Point) => {
+  let element = deepestAt(x, y)[0]
+  for (let parent = element && parentOf(element); parent && parent !== document.body && parent.getElementsByTagName('*').length <= 200; parent = parentOf(parent)) element = parent
+  return element
+}
 let covers = (element: Element) => {
   if (['IMG', 'VIDEO', 'CANVAS', 'IFRAME'].includes(element.tagName)) return true
   let style = getComputedStyle(element)
@@ -41,6 +55,7 @@ let covers = (element: Element) => {
 }
 
 let controls = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[role="treeitem"],[onclick]'
+let visibleControls = (element: Element) => [...element.querySelectorAll(controls)].filter(control => control.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
 let items = 'li,[role="listitem"]'
 // The checkbox a list item is about, unless the text has its own action.
 let checkboxFor = (element: Element) => {
@@ -96,6 +111,13 @@ export let createPageMode = (options: Options) => {
   // Until a key is pressed on a page that just opened, the cursor waits for its content.
   let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
   let rings = new CSSStyleSheet()
+  // Where the mouse goes to hover what the cursor is on, until the real mouse moves.
+  let pointing = false, aim: Point | undefined, sent: Point[] = [], aimTimer: ReturnType<typeof setTimeout> | undefined, tip = '', hoveredArea: Element | undefined
+  // A title is empty while the cursor hovers it: macOS would show it beside the real mouse.
+  let title: { node: Node; text: string } | undefined
+  let restoreTitle = () => { if (title && !title.node.nodeValue) title.node.nodeValue = title.text; title = undefined }
+  // The controls that were visible when the page was read.
+  let listed = new Set<Element>()
   // Whether an editor has rendered other lines since the page was read, so that known positions are wrong.
   let rendered = false
   let observer = new MutationObserver(records => {
@@ -248,10 +270,15 @@ export let createPageMode = (options: Options) => {
     }
     return false
   }
-  // Whether a fixed or sticky bar hides this spot, rather than a fade or a picture that scrolls along.
+  // Whether a fixed or sticky bar hides this spot, rather than a menu, a fade or a picture that scrolls along.
   let underBar = (box: Box) => {
-    let over = deepestAt(Math.max(1, Math.min(innerWidth - 1, box.left + 2)), Math.max(1, (box.top + box.bottom) / 2)).find(covers)
-    for (let element = over ?? null; element; element = parentOf(element)) if (/fixed|sticky/.test(getComputedStyle(element).position)) return true
+    let over = deepestAt(Math.max(1, Math.min(innerWidth - 1, box.left + 2)), Math.max(1, (box.top + box.bottom) / 2)).find(covers), painted = over
+    for (let element = over ?? null; element; element = parentOf(element)) {
+      let { position } = getComputedStyle(element)
+      if (position === 'sticky') return true
+      if (covers(element)) painted = element
+      if (position === 'fixed') { let { top, width } = painted!.getBoundingClientRect(); return top < 8 || width > innerWidth * .6 }
+    }
     return false
   }
   // Keep numbers off diff markers and icons that sit before the text.
@@ -262,10 +289,11 @@ export let createPageMode = (options: Options) => {
     let left = Math.min(row?.getBoundingClientRect().left ?? box.left, control?.getBoundingClientRect().left ?? box.left, box.left)
     return row || box.left - left < 60 ? left : box.left
   }
-  // The start of a run, or what shows of it when its panel is scrolled sideways.
+  // The start of a run, or what shows of it when it is cropped or its panel is scrolled sideways.
   let startBox = (line: PageLine, run: PageLine['runs'][number], clip: ReturnType<typeof createClips>): Box | undefined => {
     let box = boxesFor(line, run.ch, run.ch + 1)[0], area = clip(run.element)
-    if (!box || box.right > area.left && box.left < area.right) return box
+    if (!box) return
+    if (box.right > area.left && box.left < area.right) return { left: Math.max(box.left, area.left), right: Math.min(box.right, area.right), top: box.top, bottom: box.bottom }
     let rest = boxesFor(line, run.ch, run.ch + run.text.length)[0], part = rest && overlap(rest, area)
     return part && part.right - part.left > 2 ? part : undefined
   }
@@ -440,13 +468,66 @@ export let createPageMode = (options: Options) => {
     }
     let solid = !!run && (!!run.node || !!run.blank)
     if (cursor && run && (solid || !field)) add(solid ? 'cursor' : 'cursor field', cursor, color(run.element))
+    let target = cursor && run && overlap(overlap(cursor, createClips(true)(run.element)), full)
+    pointAt(target && target.right > target.left && target.bottom > target.top ? { x: Math.round((target.left + target.right) / 2), y: Math.round((target.top + target.bottom) / 2) } : undefined)
+    if (tip && cursor) {
+      let node = document.createElement('div')
+      node.className = 'tip'; node.textContent = tip
+      nodes.append(node)
+    }
     let directions = (['left', 'down', 'up', 'right'] as const).filter(direction => toward(direction) !== undefined)
     if (reachable !== directions.join()) { reachable = directions.join(); options.reachable(directions) }
     host.dataset.mode = vimState.visualMode ? 'VISUAL' : 'NORMAL'
     host.dataset.line = String(current.line); host.dataset.column = String(current.ch)
     host.dataset.section = String(section)
     layer.replaceChildren(nodes)
+    let shownTip = layer.querySelector<HTMLElement>('.tip')
+    if (shownTip && cursor) {
+      let { offsetWidth: width, offsetHeight: height } = shownTip, below = cursor.bottom + 6
+      shownTip.style.left = `${Math.max(4, Math.min(full.right - width - 4, cursor.left))}px`
+      shownTip.style.top = `${below + height <= full.bottom - 4 ? below : Math.max(4, cursor.top - height - 6)}px`
+    }
   }
+  // The mouse goes where the cursor rests, so links, buttons and tooltips react as they do to a mouse.
+  let pointAt = (to?: Point) => {
+    if (!pointing || !document.hasFocus() || aim?.x === to?.x && aim?.y === to?.y) return
+    aim = to; tip = ''
+    clearTimeout(aimTimer)
+    aimTimer = setTimeout(() => hoverAt(to), 60)
+  }
+  let hoverAt = (to?: Point, tries = 15) => {
+    let { line, ch } = head(), run = model.lines[line] && runAt(model.lines[line], ch)
+    // The tooltip or menu of the last link can lie over this text. It closes once the mouse is away.
+    if (!to || !run || !shown(run, { left: to.x - 2, right: to.x + 2, top: to.y, bottom: to.y })) {
+      restoreTitle()
+      if (tries === 15) options.hover()
+      if (to && tries) aimTimer = setTimeout(() => hoverAt(to, tries - 1), 100)
+      return
+    }
+    let areas = [hoveredArea, hoveredArea = surroundings(to)]
+    sent = [to, ...sent].slice(0, 4)
+    restoreTitle()
+    let node = titleAt(to), text = node?.nodeValue
+    if (node && text?.trim()) { title = { node, text }; node.nodeValue = '' }
+    options.hover(to)
+    aimTimer = setTimeout(() => {
+      // Buttons that show only on hover become places to go.
+      if (areas.some(area => { let now = new Set(area && visibleControls(area)); return !!area && [...area.querySelectorAll(controls)].some(control => now.has(control) !== listed.has(control)) })) scheduleRebuild()
+      tip = title?.text.trim() ?? ''
+      if (tip) schedule()
+    }, 300)
+  }
+  let unhover = () => {
+    clearTimeout(aimTimer)
+    if (pointing && aim) options.hover()
+    aim = undefined; tip = ''; restoreTitle()
+  }
+  let moused = (event: MouseEvent) => {
+    // Pages that change or scroll under a mouse at rest get events for it too.
+    if (!event.isTrusted || !pointing || !event.movementX && !event.movementY || sent.some(({ x, y }) => Math.abs(event.clientX - x) < 3 && Math.abs(event.clientY - y) < 3)) return
+    clearTimeout(aimTimer); pointing = false; aim = undefined; tip = ''; restoreTitle(); schedule()
+  }
+  let blurred = (event: Event) => { if (event.target === window) unhover() }
   let schedule = () => { if (on && !frame) frame = requestAnimationFrame(draw) }
 
   // The scrollable panels around an element, innermost first.
@@ -477,9 +558,15 @@ export let createPageMode = (options: Options) => {
     if (settling || rendered || typing() || prompt() || state().visualMode || pending()) return
     let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
     if (!line || line.fixed && here) return
+    let box = cursorBox(line, ch) ?? viewportBox(line)
+    if (!here && Math.abs(box.top - seat.top) < 2) {
+      // The text did not move, so a tooltip or menu lies over it.
+      let area = overlap(overlap(box, createClips(true)(runAt(line, ch).element)), { left: 0, right: innerWidth, top: 0, bottom: innerHeight })
+      if (area.right > area.left && area.bottom - area.top > (box.bottom - box.top) / 2) return
+    }
     // Some headers are fixed and still slide away with the page.
     if (line.fixed) { let first = startOf(lines.filter(item => !item.line.fixed)); if (first) { place(first.index, 0); sit() } return }
-    let box = cursorBox(line, ch) ?? viewportBox(line), { low, high } = room(line.runs[0].element)
+    let { low, high } = room(line.runs[0].element)
     // Text on a sticky header stays put while the page moves under it.
     let stuck = here && line.sticky && Math.abs(drift) > 8 && Math.abs(box.top - seat.top) < 2
     if (here && !stuck && box.top >= low && box.bottom <= high) return
@@ -609,6 +696,7 @@ export let createPageMode = (options: Options) => {
     let modal = [...document.querySelectorAll('dialog:modal,[aria-modal="true"]')].findLast(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0)
     let parent = modal?.matches(':modal') ? modal : document.documentElement
     if (!typing() && host.parentElement !== parent) parent.append(host)
+    listed = new Set(visibleControls(document.body))
     return buildPage(modal ?? document.body, keep)
   }
   let watch = () => {
@@ -750,7 +838,7 @@ export let createPageMode = (options: Options) => {
     if (queued !== undefined && event.key.length === 1 && !event.ctrlKey) { queued += event.key; return }
     if (action === 'block' || event.isComposing) return
     options.authorize()
-    arriving = false; arrival = 0
+    arriving = false; arrival = 0; pointing = true; tip = ''
     if (scrollY !== lastY) { drift += scrollY - lastY; lastY = scrollY; drifting = true }
     if (drifting) follow(visible())
     let started = head().line
@@ -877,7 +965,7 @@ export let createPageMode = (options: Options) => {
     if (!on) return
     if (typing()) {
       // Ctrl+H/J/K/L belong to the field or to bmux panes while typing.
-      host.remove(); reachable = ''; options.reachable([])
+      host.remove(); reachable = ''; options.reachable([]); unhover()
       if (queued !== undefined) opened = deepActive()
       if (queued) document.execCommand('insertText', false, queued)
       queued = undefined; clearTimeout(queueTimer)
@@ -886,7 +974,7 @@ export let createPageMode = (options: Options) => {
   })
   let clearCopy = () => { clearTimeout(copyTimer); copied = [] }
 
-  let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', released], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused]]
+  let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', released], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused], ['mousemove', moused], ['blur', blurred], ['focus', schedule]]
   let enter = () => {
     clearTimeout(restartTimer)
     if (on) return
@@ -909,7 +997,7 @@ export let createPageMode = (options: Options) => {
       findPosV: (start: { line: number; ch: number }, amount: number) => ({ line: Math.max(bounds().from, Math.min(bounds().to, start.line + amount)), ch: start.ch }),
       charCoords: () => ({ left: 0, top: 0, bottom: 0 }),
     })
-    on = true; keys = []; settling = false; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false
+    on = true; keys = []; settling = false; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false; pointing = true
     measure()
     options.changed(true)
     let selection = getSelection(), chosen = selection?.focusNode ? model.find(selection.focusNode, selection.focusOffset) : undefined
@@ -935,6 +1023,7 @@ export let createPageMode = (options: Options) => {
     if (!on) return
     let spot = placeAt(head()), selection = getSelection(), active = deepActive()
     if (spot) left.set(address(), { place: spot, selection: [selection?.focusNode ?? null, selection?.focusOffset ?? 0] })
+    unhover()
     on = false; asked = undefined; delete host.dataset.link; rings.replaceSync(areaRings)
     if (active instanceof HTMLElement && active !== document.body && !typing()) active.blur()
     for (let [type, listener] of listeners) window.removeEventListener(type, listener as EventListener, true)

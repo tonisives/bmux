@@ -61,10 +61,10 @@ export let overlap = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left),
 // Buttons and icons are at most this large. Larger controls are whole cards or pictures.
 let large = (box: Box) => box.right - box.left > 400 || box.bottom - box.top > 64
 let pictureIn = (element: Element) => element instanceof HTMLAnchorElement && !element.textContent.trim() ? element.querySelector('img,video') : null
-// A link can span its whole column around a smaller picture.
-let controlBox = (element: Element) => {
-  let box = element.getBoundingClientRect()
-  return large(box) && pictureIn(element)?.getBoundingClientRect() || box
+// A link can span its whole column around a smaller picture, or crop a larger one.
+let controlBox = (element: Element): Box => {
+  let box = element.getBoundingClientRect(), picture = large(box) && pictureIn(element)?.getBoundingClientRect(), part = picture && overlap(picture, box)
+  return part && part.right > part.left && part.bottom > part.top ? part : box
 }
 
 export let createClips = (scrollable: boolean) => {
@@ -237,7 +237,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (node instanceof SVGSVGElement) { icon(node); if (!node.querySelector('text')) return }
     if (node.tagName === 'BR') { if (inside && opensLine(node)) items.push({ blank: true, element: node, field: inside, broken }); broken = true; return }
     if (node instanceof HTMLElement) {
-      if (node.dataset.bmuxVim || node.dataset.bmuxVimHints || node.dataset.bmuxVimPage) return
+      if (node.dataset.bmuxVim || node.dataset.bmuxVimHints || node.dataset.bmuxVimPage || node.role === 'tooltip') return
       if (node.matches(gutters)) return
       if (!inside && (plainField(node) || node.isContentEditable)) {
         let field = typingField(node), text = field && textField(field)
@@ -338,9 +338,10 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     }
     if (item.control) {
       let box = controlBox(item.element), parent = parentOf(item.element)
-      if (box.width <= 8 || box.height <= 8) continue
+      let width = box.right - box.left, height = box.bottom - box.top
+      if (width <= 8 || height <= 8) continue
       // The text of a card leads to it. A picture is a stop when it links somewhere no text does.
-      if (large(item.element.getBoundingClientRect()) && (item.icon || !pictureIn(item.element) || box.width > 1000 || box.height > 1000 || worded().has((item.element as HTMLAnchorElement).href))) continue
+      if (large(item.element.getBoundingClientRect()) && (item.icon || !pictureIn(item.element) || width > 1000 || height > 1000 || worded().has((item.element as HTMLAnchorElement).href))) continue
       let block = parent ? blockOf(parent) : style.block
       if (item.icon) icons.push({ element: item.element, box, block, at: fragments.length })
       else push({ text: controlText, box, block, element: item.element, control: true })
