@@ -19,3 +19,14 @@ export let pageKey = (event: { key: string; ctrlKey: boolean; metaKey: boolean; 
   if (key === 'z' || 'HML{}'.includes(key)) return 'screen'
   return (state.visual ? visualEdits : edits).has(key) || !state.visual && 'oO'.includes(key) ? 'block' : 'motion'
 }
+
+let fieldEdits = new Set('iaIAoOxXdDcCsSrJpPu~.<>')
+let fieldVisualEdits = new Set('IAxXdDcCsSrRJpPuU~<>')
+// Keys that change the field under the cursor. `prefix` is what Vim waits on: nothing, a count or register, or the g of gu.
+export let editsField = (event: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }, { visual, prefix, line, vim }: { visual: boolean; prefix: '' | 'count' | 'g' | 'other'; line: boolean; vim: boolean }) => {
+  let { key } = event
+  if (event.metaKey || prefix === 'other' || line && 'oOJ'.includes(key)) return false
+  if (!vim) return !visual && !event.ctrlKey && !prefix && 'iaIA'.includes(key)
+  if (event.ctrlKey) return key === 'r' && !visual && prefix !== 'g'
+  return prefix === 'g' ? key.length === 1 && 'uU~J'.includes(key) : (visual ? fieldVisualEdits : fieldEdits).has(key)
+}

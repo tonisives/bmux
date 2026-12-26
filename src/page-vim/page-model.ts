@@ -1,10 +1,11 @@
-import { readField, textField } from './field'
+import { plainField, readField, textField } from './field'
+import { mirrorOf, mirrored, shiftOf } from './field-mirror'
 import { findSections } from './page-sections'
 
 export type Box = { left: number; right: number; top: number; bottom: number }
 // One rendered stretch of a text node, a form field, or a control without text such as an icon button.
-// Offsets map each character to its source.
-export type Run = { ch: number; text: string; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean }
+// Offsets map each character to its source. A `blank` run is an empty line of a field.
+export type Run = { ch: number; text: string; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; blank?: boolean }
 // `wrap` is the text a soft line break replaced; it is undefined where a line really ends.
 // A `sticky` line can stay in place while the text around it scrolls.
 export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; section: number; fixed: boolean; sticky?: boolean; wrap?: string }
@@ -12,7 +13,7 @@ export type PageLine = { runs: Run[]; text: string; box: Box; block: Element; se
 export type Section = { from: number; to: number; fixed: boolean }
 export type PageModel = { root: Element; lines: PageLine[]; sections: Section[]; text: string; truncated: boolean; roots: ShadowRoot[]; find: (node: Node, offset: number) => { line: number; ch: number } | undefined }
 // `layer` scrolls or sticks apart from the text around it. `across` is the width its scrollable ancestors show.
-export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; sticky?: boolean; across?: Box; rtl?: boolean }
+export type Fragment = { text: string; box: Box; block: Element; element: Element; node?: Text; offsets?: number[]; field?: HTMLElement; control?: boolean; blank?: boolean; space: boolean; hard: boolean; section?: number; layer?: Element; fixed?: Element; sticky?: boolean; across?: Box; rtl?: boolean }
 
 let nodeLimit = 12000
 let skipped = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SELECT', 'IFRAME', 'OBJECT', 'VIDEO', 'AUDIO', 'CANVAS', 'IMG', 'METER', 'PROGRESS'])
@@ -45,7 +46,7 @@ export let typingField = (element: Element): HTMLElement | undefined => {
 }
 let fieldText = (field: HTMLElement) => {
   let value = textField(field) ? readField(field) : ''
-  let label = field.getAttribute('placeholder') || field.getAttribute('aria-label') || 'Text field'
+  let label = ['placeholder', 'aria-placeholder', 'data-placeholder', 'aria-label'].map(name => field.getAttribute(name)).find(Boolean) || 'Text field'
   return (value.trim() || label).slice(0, 2000).replace(/\s+/g, ' ').trim() || 'Text field'
 }
 
@@ -105,7 +106,7 @@ export let joinLines = (fragments: Fragment[]): PageLine[] => {
       if (row.mixed) row.parts.sort((a, b) => rtl ? b.box.right - a.box.right : a.box.left - b.box.left)
       for (let part of row.parts) {
         if (before && (part.space || part.control || before.control || gapBetween(before.box, part.box) > (before.box.bottom - before.box.top) / 8)) line.text += ' '
-        line.runs.push({ ch: line.text.length, text: part.text, element: part.element, node: part.node, offsets: part.offsets, field: part.field, control: part.control })
+        line.runs.push({ ch: line.text.length, text: part.text, element: part.element, node: part.node, offsets: part.offsets, field: part.field, control: part.control, blank: part.blank })
         line.text += part.text; line.box = union(line.box, part.box); before = part
       }
       if (row.next && row.next === ordered[index + 1]) line.wrap = row.wrap
@@ -168,6 +169,19 @@ export let renderedText = (value: string, mode: string) => {
   return { parts, trailing: space }
 }
 
+// The lines of text that keeps its own line breaks. Unlike the page, a field has empty lines to stop on.
+let fieldParts = (value: string, whole: boolean): (Characters & { space: boolean; blank?: boolean })[] => {
+  let start = 0, lines = (whole ? value.slice(0, -1) : value).split('\n')
+  return lines.map((line, index) => {
+    let { text, offsets } = renderedText(line, 'preserve').parts[0], from = start
+    start += line.length + 1
+    return text ? { text, offsets: offsets.map(offset => offset + from), space: false } : { text, offsets: [from], space: false, blank: whole || index > 0 && index < lines.length - 1 }
+  })
+}
+// Line numbers that code editors draw beside their text.
+export let gutters = '.cm-gutters,.CodeMirror-gutters,.CodeMirror-gutter-wrapper,.ace_gutter,.monaco-editor .margin'
+let opensLine = (element: Element) => { let before = element.previousSibling; return !before || before instanceof HTMLBRElement || before instanceof Element && getComputedStyle(before).display === 'block' }
+
 // Drops controls that lie over text, such as a link stretched across its card. The text leads there already.
 let withoutCovers = (fragments: Fragment[]) => {
   let taken = new Map<number, Fragment[]>(), keys = ({ box }: Fragment) => Array.from({ length: Math.min(60, Math.floor(box.bottom / 32) - Math.floor(box.top / 32) + 1) }, (_, index) => Math.floor(box.top / 32) + index)
@@ -207,13 +221,13 @@ let joinBars = (fragments: Fragment[]) => {
 }
 
 export let buildPage = (root: Element, keep?: Node): PageModel => {
-  type Item = { node?: Text; field?: HTMLElement; control?: boolean; icon?: boolean; element: Element; broken: boolean }
+  type Item = { node?: Text; field?: HTMLElement; control?: boolean; icon?: boolean; blank?: boolean; element: Element; broken: boolean }
   let items: Item[] = [], roots: ShadowRoot[] = [], broken = false
   let icon = (element: Element) => { items.push({ control: true, icon: true, element, broken: false }) }
-  let visit = (node: Node, parent: Element) => {
+  let visit = (node: Node, parent: Element, inside?: HTMLElement) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (!node.nodeValue) return
-      items.push({ node: node as Text, element: parent, broken }); broken = false
+      items.push({ node: node as Text, element: parent, field: inside, broken }); broken = false
       return
     }
     if (!(node instanceof Element) || skipped.has(node.tagName.toUpperCase())) {
@@ -221,15 +235,20 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       return
     }
     if (node instanceof SVGSVGElement) { icon(node); if (!node.querySelector('text')) return }
-    if (node.tagName === 'BR') { broken = true; return }
+    if (node.tagName === 'BR') { if (inside && opensLine(node)) items.push({ blank: true, element: node, field: inside, broken }); broken = true; return }
     if (node instanceof HTMLElement) {
       if (node.dataset.bmuxVim || node.dataset.bmuxVimHints || node.dataset.bmuxVimPage) return
-      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node.isContentEditable) {
-        let field = typingField(node)
-        if (field) { items.push({ field, element: node, broken }); broken = false }
-        else if (isControl(node)) { items.push({ control: true, element: node, broken }); broken = false }
-        // Read-only editors are page text; read-only inputs hold copies of it.
-        if (field || !node.isContentEditable) return
+      if (node.matches(gutters)) return
+      if (!inside && (plainField(node) || node.isContentEditable)) {
+        let field = typingField(node), text = field && textField(field)
+        // The text of a field is part of the page. Empty fields and passwords are one stop.
+        if (text && !plainField(text) && readField(text).trim()) inside = text
+        else {
+          if (field) { items.push({ field, node: text && mirrorOf(text), element: node, broken }); broken = false }
+          else if (isControl(node)) { items.push({ control: true, element: node, broken }); broken = false }
+          // Read-only editors are page text; read-only inputs hold copies of it.
+          if (field || !node.isContentEditable) return
+        }
       }
       // Collapsed sections and screen-reader labels keep measurable text inside a clipped box.
       if ((node.offsetWidth <= 1 || node.offsetHeight <= 1) && node.offsetParent) {
@@ -240,7 +259,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     }
     if (node.shadowRoot) roots.push(node.shadowRoot)
     let children: Iterable<Node> = node.shadowRoot?.childNodes ?? (node instanceof HTMLSlotElement && node.assignedNodes().length ? node.assignedNodes() : node.childNodes)
-    for (let child of children) visit(child, node)
+    for (let child of children) visit(child, node, inside)
   }
   visit(root, root)
   let truncated = items.length > nodeLimit
@@ -287,7 +306,8 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
   let range = document.createRange(), fragments: Fragment[] = [], space = false, hard = false
   let measure = (node: Text, from: number, to: number) => {
     range.setStart(node, from); range.setEnd(node, to)
-    return [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
+    let { x, y } = shiftOf(node)
+    return [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => ({ left: rect.left + x, right: rect.right + x, top: rect.top + y, bottom: rect.bottom + y }))
   }
   let clip = createClips(false), panes = createClips(true)
   let holds = (outer: Element, inner: Element) => { for (let current: Element | null = inner; current && current !== root; current = parentOf(current)) if (current === outer) return true; return false }
@@ -306,10 +326,15 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (item.broken) { hard = true; space = false }
     let style = styleOf(item.element)
     if (!style.visible) continue
-    if (item.field) {
-      let box = item.field.getBoundingClientRect()
-      if (box.width > 8 && box.height > 8) push({ text: fieldText(item.field), box, block: style.block, element: item.field, field: item.field })
+    if (item.blank) {
+      let box = blankBox({ element: item.element })
+      if (box) push({ text: '', box, block: style.block, element: item.element, field: item.field, blank: true })
       continue
+    }
+    if (item.field === item.element) {
+      let box = item.field.getBoundingClientRect()
+      if (box.width <= 8 || box.height <= 8) continue
+      if (!item.node) { push({ text: fieldText(item.field), box, block: style.block, element: item.field, field: item.field }); continue }
     }
     if (item.control) {
       let box = controlBox(item.element), parent = parentOf(item.element)
@@ -321,16 +346,18 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
       else push({ text: controlText, box, block, element: item.element, control: true })
       continue
     }
-    let node = item.node!, { parts, trailing } = renderedText(node.nodeValue!, style.mode)
+    let node = item.node!, { field } = item, own = !!mirrored(node)
+    let { parts, trailing } = own || field && /preserve$|break-spaces/.test(style.mode) ? { parts: fieldParts(node.data, own), trailing: false } : renderedText(node.data, style.mode)
     for (let [index, part] of parts.entries()) {
       if (index) { hard = true; space = false }
       if (part.space) space = true
-      let { text, offsets } = part
-      if (!text.trim()) { if (text) space = true; continue }
+      let { text, offsets } = part, box = 'blank' in part && part.blank ? blankBox({ element: item.element, node, offsets }) : undefined
+      if (box) { push({ text, offsets, node, element: item.element, field, blank: true, block: style.block, box }); continue }
+      if (!text.trim() && !(field && text)) { if (text) space = true; continue }
       let boxes = measure(node, offsets[0], offsets.at(-1)! + 1)
       if (!boxes.length) continue
       if (boxes.every(box => sameRow(box, boxes[0]))) {
-        push({ text, offsets, node, element: item.element, block: style.block, box: boxes.reduce<Box>(union, boxes[0]) })
+        push({ text, offsets, node, element: item.element, field, block: style.block, box: boxes.reduce<Box>(union, boxes[0]) })
         continue
       }
       // A wrapped node: characters stay in row order, so search for each row's end.
@@ -348,7 +375,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
         if (content) {
           if (/\s/.test(text.slice(start, first.position))) space = true
           let ends = offsets.slice(first.position, first.position + content.length), row = measure(node, ends[0], ends.at(-1)! + 1)
-          push({ text: content, offsets: ends, node, element: item.element, block: style.block, box: row.reduce<Box>(union, first.box) })
+          push({ text: content, offsets: ends, node, element: item.element, field, block: style.block, box: row.reduce<Box>(union, first.box) })
         }
         if (raw.length > content.length) space = true
         start = low + 1
@@ -399,17 +426,26 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
 export let runAt = (line: PageLine, ch: number) => line.runs.findLast(run => run.ch <= ch) ?? line.runs[0]
 
 let boxRange: Range | undefined
+// Where the cursor stands on an empty line of a field.
+let blankBox = ({ element, node, offsets }: Pick<Run, 'element' | 'node' | 'offsets'>): Box | undefined => {
+  let range = boxRange ??= document.createRange()
+  if (node) { if (!node.isConnected || offsets![0] >= node.length) return; range.setStart(node, offsets![0]); range.setEnd(node, offsets![0] + 1) }
+  let rect = (node ? range : element).getClientRects()[0], { x, y } = shiftOf(node ?? element)
+  return rect && { left: rect.left + x, right: rect.left + x + 8, top: rect.top + y, bottom: rect.bottom + y }
+}
 // Viewport boxes for a span of characters, measured from the live document.
 export let boxesFor = (line: PageLine, from: number, to: number): Box[] => {
   let range = boxRange ??= document.createRange(), boxes: Box[] = []
   for (let run of line.runs) {
+    if (run.blank) { let box = from <= run.ch && to > run.ch ? blankBox(run) : undefined; if (box) boxes.push(box); continue }
     let start = Math.max(0, from - run.ch), end = Math.min(run.text.length, to - run.ch)
     if (start >= end) continue
     if (!run.node) { boxes.push(controlBox(run.element)); continue }
     let node = run.node, offsets = run.offsets!
     if (!node.isConnected || offsets[end - 1] >= node.length) continue
     range.setStart(node, offsets[start]); range.setEnd(node, offsets[end - 1] + 1)
-    for (let rect of range.getClientRects()) if (rect.width > 0) boxes.push(rect)
+    let { x, y } = shiftOf(node)
+    for (let rect of range.getClientRects()) if (rect.width > 0) boxes.push({ left: rect.left + x, right: rect.right + x, top: rect.top + y, bottom: rect.bottom + y })
   }
   return boxes
 }

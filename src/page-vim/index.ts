@@ -28,12 +28,15 @@ let install = (): PageVim => {
   let clipboardScope = globalThis as typeof globalThis & { bmuxVimClipboard: (payload: string) => void; bmuxVimClipboardResolve: (id: number, text: string) => void }
   clipboardScope.bmuxVimClipboardResolve = (id, text) => { requests.get(id)?.(text); requests.delete(id) }
   let clipboard = (operation: string, text?: string) => new Promise<string>(resolve => { let id = ++sequence; requests.set(id, resolve); clipboardScope.bmuxVimClipboard(JSON.stringify({ id, operation, text })) })
-  let clipboardAuthorized = false
+  let clipboardAuthorized = false, replaced: Promise<string> | undefined
   let registers = Vim.getRegisterController(), pushText = registers.pushText.bind(registers)
   let authorize = () => { clipboardAuthorized = true; setTimeout(() => { clipboardAuthorized = false }, 0) }
   registers.pushText = (...args) => {
     let copy = args[1] === 'yank' && !active && motions.on ? motions.copy(!!args[3]) : undefined
+    // Whatever was copied before a deletion must not come back on the next p.
+    if (!active && motions.on && args[0] !== '_') replaced = args[1] === 'yank' ? undefined : clipboard('read')
     if (copy) args[2] = copy.text
+    if (args[1] === 'delete' && args[3] && !active && motions.on && motions.lastLine()) args[2] = args[2].replace(/^\n/, '')
     pushText(...args)
     if (clipboardAuthorized && args[0] !== '_' && args[1] === 'yank') {
       let confirm = copy?.confirm ?? active?.captureCopy()
@@ -43,7 +46,7 @@ let install = (): PageVim => {
 
   let shortcuts: string[] = [], platform: NodeJS.Platform = 'darwin'
   let enabled = true, pageMotions = false, active: { host: HTMLElement; close: (save: boolean) => void; captureCopy: () => () => void } | undefined
-  let open = (field: TextField, key?: string) => {
+  let open = (field: TextField) => {
     if (!enabled || active) return
     hints.hide()
     let original = readField(field), synced = original, host = document.createElement('div')
@@ -251,26 +254,22 @@ let install = (): PageVim => {
       })
     })
     view.focus()
-    if (key) Vim.handleKey(cm, key, 'user')
     requestAnimationFrame(() => { if (!closing && !finishing && !nativeWrite && !root.activeElement) view.contentDOM.focus({ preventScroll: true }) })
   }
-  let hints = createFieldHints(field => open(field))
+  let hints = createFieldHints(field => { if (pageMotions) motions.resume(field, true); else open(field) })
   let motions = createPageMode({
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxVimPage = on; scope.bmuxKeyboardFocusReport?.() },
     link: async () => await clipboard('link') === 'shown',
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
-    edit: (field, key) => {
-      let editable = enabled && textField(field)
-      if (editable) open(editable, key)
-      else field.focus()
-    },
+    vim: () => enabled,
+    paste: async () => { let text = await clipboard('read'); return replaced && await replaced === text ? undefined : text },
   })
-  // The shortcut edits the focused field, or moves between Vim and the page.
+  // The shortcut opens the focused field in an editor. With page motions, fields are part of the page.
   let shortcut = (element: Element | null) => {
     let field = textField(element), native = element && typingField(element)
     if (active) { if (!pageMotions) return false; active.close(true) }
-    else if (field && enabled) open(field)
+    else if (field && enabled && !pageMotions) open(field)
     else if (!pageMotions || element?.tagName === 'IFRAME') return false
     else if (native) motions.resume(native, true)
     else motions.toggle()

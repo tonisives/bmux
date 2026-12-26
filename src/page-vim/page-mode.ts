@@ -1,15 +1,20 @@
 import { Annotation, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { getCM, vim, Vim } from '@replit/codemirror-vim'
-import { boxesFor, buildPage, closestAcross, copyLines, createClips, overlap, parentOf, runAt, typingField } from './page-model'
+import { boxesFor, buildPage, closestAcross, copyLines, createClips, gutters as lineNumbers, overlap, parentOf, runAt, typingField } from './page-model'
 import type { Box, PageLine, PageModel } from './page-model'
-import { pageKey, sectionKeys } from './page-keys'
+import { editsField, pageKey, sectionKeys } from './page-keys'
+import { cutOff, fieldCaret, holdLine, missing, partlyRendered, plainField, readField, readRange, richOffset, richPoint, setCaret, textField, trackSpot } from './field'
+import type { TextField } from './field'
+import { createFieldEditor } from './field-editor'
+import type { FieldSelected } from './field-editor'
+import { clearMirrors, mirrorArea, mirrorOf } from './field-mirror'
 import { bandsOf, neighbor } from './page-sections'
 import type { Band, Direction, Region } from './page-sections'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './page.css?inline'
 
-type Options = { edit: (field: HTMLElement, key: string) => void; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean> }
+type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean> }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 type Place = { node: Node; offset: number; text: string; line: number; ch: number }
 type Shown = { index: number; line: PageLine; box: Box }
@@ -56,6 +61,12 @@ let fieldButton = (element: Element) => {
 let areaRings = ':is(main,article,section,h1,h2,h3,h4,h5,h6,div:not([role]),[role="main"],[role="region"],[role="document"])[tabindex="-1"]:focus{outline:none!important}'
 let controlRings = ':is(a,button,summary,[role],[tabindex]):focus:not(input,textarea,select,[contenteditable]){outline:none!important}'
 
+// Keys wait for these steps, and a window in the background can go without frames for long.
+let soon = (step: () => void) => {
+  let done = false, once = () => { if (done) return; done = true; cancelAnimationFrame(frame); clearTimeout(timer); step() }
+  let frame = requestAnimationFrame(once), timer = setTimeout(once, 100)
+}
+
 // Vim's normal and visual modes over rendered page text. CodeMirror Vim runs on a
 // hidden read-only copy; its cursor and selection are drawn over the live page.
 export let createPageMode = (options: Options) => {
@@ -66,10 +77,17 @@ export let createPageMode = (options: Options) => {
   sheet.replaceSync(css); root.adoptedStyleSheets = [sheet]
   let layer = document.createElement('div'), engine = document.createElement('div')
   layer.className = 'layer'; engine.className = 'engine'
-  root.append(layer, engine)
+  root.append(layer, engine, mirrorArea())
 
   let on = false, model: PageModel, view: EditorView, cm: NonNullable<ReturnType<typeof getCM>>
-  let matches = false, screenKey = false, everywhere = false, trail: Place[] = [], left = new Map<string, { place: Place; selection: [Node | null, number] }>()
+  // Where a selection in a partly rendered field began.
+  let held: { field: TextField; where: () => number | undefined } | undefined
+  let settling = false
+  // Where the last edit left the cursor in one.
+  let landed: { field: TextField; where: () => number | undefined; line: number; ch: number } | undefined
+  // Keys typed while a long field renders the lines around the cursor.
+  let arrivals: KeyboardEvent[] | undefined
+  let keys: string[] = [], inField: { from: number; to: number } | undefined, matches = false, screenKey = false, everywhere = false, trail: Place[] = [], left = new Map<string, { place: Place; selection: [Node | null, number] }>()
   let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, pageBox: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
   let copied: { from: number; to: number }[] = [], copyTimer: ReturnType<typeof setTimeout> | undefined
   let frame = 0, settleTimer: ReturnType<typeof setTimeout> | undefined, rebuildTimer: ReturnType<typeof setTimeout> | undefined, cost = 0
@@ -78,10 +96,16 @@ export let createPageMode = (options: Options) => {
   // Until a key is pressed on a page that just opened, the cursor waits for its content.
   let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
   let rings = new CSSStyleSheet()
-  let observer = new MutationObserver(records => { if (records.some(record => record.target !== host)) scheduleRebuild() })
+  // Whether an editor has rendered other lines since the page was read, so that known positions are wrong.
+  let rendered = false
+  let observer = new MutationObserver(records => {
+    if (!records.some(record => record.target !== host)) return
+    rendered ||= records.some(({ target }) => !!(target instanceof Element ? target : target.parentElement)?.closest('.cm-content'))
+    scheduleRebuild()
+  })
   let state = () => Vim.maybeInitVimState_(cm)
   let prompt = () => root.querySelector<HTMLInputElement>('.cm-panels input')
-  let typing = () => { let active = deepActive(); return options.editing() || !!active && !root.contains(active) && !!typingField(active) }
+  let typing = () => { let active = deepActive(); return !fields.busy() && ( options.editing() || !!active && !root.contains(active) && !!typingField(active)) }
   let position = (offset: number) => { let line = view.state.doc.lineAt(offset); return { line: line.number - 1, ch: offset - line.from } }
   let offsetOf = (line: number, ch: number) => { let target = view.state.doc.line(Math.min(view.state.doc.lines, line + 1)); return target.from + Math.min(target.length, ch) }
   let head = () => {
@@ -93,11 +117,115 @@ export let createPageMode = (options: Options) => {
   let goTo = (line: number) => send([...String(line - bounds().from + 1), 'G'])
   // A section is the buffer for motions; searches and marks cover the page.
   // Vim moves its selection step by step, so the section is fixed before each key.
-  let bounds = () => !everywhere && model.sections[home] || { from: 0, to: model.lines.length - 1 }
+  let bounds = () => inField ?? (!everywhere && model.sections[home] || { from: 0, to: model.lines.length - 1 })
+  // The lines of the field around a line, when it has several.
+  let fieldLines = (line: number, one = false) => {
+    let from = line, to = line, field = model.lines[line]?.runs[0].field, same = (index: number) => model.lines[index]?.runs[0].field === field
+    if (field) { while (same(from - 1)) from--; while (same(to + 1)) to++ }
+    return to > from || one && field && textField(field) ? { from, to } : undefined
+  }
+  // Goes to the end of an editor that renders only the lines near the window.
+  let travel = (field: TextField, end: boolean) => {
+    let panel = panelsOf(field).find(panel => panel.vertical)?.element, until = performance.now() + 1000
+    remember(); arrivals = []
+    let step = () => {
+      if (!on || typing()) { arrivals = undefined; return }
+      panel?.scrollTo({ top: end ? panel.scrollHeight : 0, behavior: 'instant' })
+      if (missing(field)[end ? 'below' : 'above'] && performance.now() < until) { soon(step); return }
+      rebuild()
+      inField = fieldLines(model.lines.findIndex(line => line.runs[0].field === field))
+      send(end ? ['G'] : ['g', 'g'])
+      inField = undefined
+      reveal(); sit(); schedule(); steady()
+    }
+    step()
+  }
+  // An editor renders other lines a moment after it scrolls. Until the ones next to the cursor are there, keys wait.
+  let steady = (until = performance.now() + 300) => {
+    let spot = on && !typing() ? spotAt(head()) : undefined
+    if (spot && cutOff(spot.field, spot.at) && performance.now() < until) {
+      arrivals ??= []
+      soon(() => { if (on && !typing()) { rebuild(); reveal(); sit(); schedule() } steady(until) })
+      return
+    }
+    let typed = arrivals ?? []
+    arrivals = undefined
+    if (on && !typing()) for (let event of typed) handle(event)
+  }
   let address = () => location.href.replace(/#.*/, '')
   let placeAt = ({ line, ch }: { line: number; ch: number }): Place | undefined => {
-    let text = model.lines[line]?.text, run = text && runAt(model.lines[line], ch)
+    let text = model.lines[line]?.text, run = text !== undefined && runAt(model.lines[line], ch)
     return run ? { node: run.node ?? run.element, offset: run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0, text: text!, line, ch } : undefined
+  }
+  // The text field under a position, with the position in its text.
+  let spotAt = ({ line, ch }: { line: number; ch: number }) => {
+    let run = model.lines[line] && runAt(model.lines[line], ch), field = run?.field && textField(run.field)
+    if (!run || !field) return
+    let offset = run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0
+    // Past the last character of a stretch.
+    if (run.offsets && !run.blank && ch - run.ch >= run.offsets.length) offset++
+    return { field, at: !run.node && !run.blank ? 0 : plainField(field) ? offset : richOffset(field, run.node ?? run.element, offset) ?? 0 }
+  }
+  let findSpot = (field: TextField, at: number) => {
+    let point = plainField(field) ? { node: mirrorOf(field), offset: at } : richPoint(field, at)
+    return point?.node && model.find(point.node, point.offset) || model.find(field, 0)
+  }
+  let fields = createFieldEditor({
+    paste: options.paste, typing: () => focused(), replay: event => handle(event),
+    done: (field, at) => {
+      if (!on) return
+      if (deepActive() === field) field.blur()
+      rebuild()
+      let found = findSpot(field, at)
+      if (found) place(found.line, found.ch)
+      landed = found && partlyRendered(field) ? { ...found, field, where: trackSpot(field, at) } : undefined
+      reveal(); sit(); schedule()
+      // Scrolling there renders other lines, which moves the cursor's line. The cursor waits for it.
+      let settle = (frames: number) => soon(() => {
+        let current = on && !typing() && !fields.busy() ? head() : undefined
+        if (!landed || landed.line !== current?.line || landed.ch !== current.ch) { settling = false; return }
+        if (frames % 2) { rebuild(); reveal(); sit(); schedule() }
+        if (frames) settle(frames - 1); else settling = false
+      })
+      settling = !!landed
+      if (landed) settle(6)
+      steady()
+    },
+  })
+  // What Vim waits on before the next key: nothing, a count or register, the g of gu, or something else.
+  let prefix = (): '' | 'count' | 'g' | 'other' => {
+    let input = state().inputState, typed = input.keyBuffer.join('')
+    if (screenKey || input.operator) return 'other'
+    return /^\d*g$/.test(typed) ? 'g' : typed && !/^\d+$/.test(typed) ? 'other' : typed || input.prefixRepeat.length || input.registerName !== undefined ? 'count' : ''
+  }
+  // Runs an edit command on the field under the cursor. Returns whether it was one.
+  let edit = (event: KeyboardEvent) => {
+    let vimState = state(), visual = vimState.visualMode, current = head(), run = model.lines[current.line] && runAt(model.lines[current.line], current.ch), waits = prefix()
+    if (!run?.field || !editsField(event, { visual, prefix: waits, line: run.field instanceof HTMLInputElement, vim: options.vim() })) return false
+    let spot = spotAt(current), key = event.key, before = keys
+    if (!spot) return false
+    event.preventDefault(); event.stopImmediatePropagation()
+    let from: number | FieldSelected = spot.at
+    if (visual) {
+      let other = spotAt(vimState.sel.anchor)
+      if (other?.field !== spot.field) return true
+      from = { anchor: other.at, head: spot.at, mode: vimState.visualLine ? 'V' : vimState.visualBlock ? '<C-v>' : 'v' }
+    }
+    options.authorize(); remember(); clearCopy()
+    if (visual || waits) send(['<Esc>'])
+    keys = []
+    if (!options.vim()) { spot.field.focus({ preventScroll: true }); setCaret(spot.field, spot.at + Number('aA'.includes(key) && !!run.node && !run.blank)) }
+    else if (!visual && waits !== 'g' && (key === 'u' || event.ctrlKey)) fields.revert(spot.field, spot.at, event.ctrlKey, Number(before.join('').match(/\d+$/)?.[0] ?? 1))
+    else fields.run(spot.field, from, [...before, key])
+    return true
+  }
+  let editField = (field: HTMLElement, at?: number) => {
+    let text = textField(field)
+    if (!text) { field.focus(); return }
+    let caret = at ?? fieldCaret(text) ?? readField(text).length
+    remember()
+    if (options.vim()) fields.run(text, caret, ['i'])
+    else { text.focus({ preventScroll: true }); setCaret(text, caret) }
   }
   let remember = () => { let place = placeAt(head()); if (place) trail = [place, ...trail].slice(0, 20) }
   let recall = (section: number) => { for (let place of trail) { let found = model.find(place.node, place.offset); if (found && model.lines[found.line].section === section) return found } }
@@ -128,9 +256,18 @@ export let createPageMode = (options: Options) => {
   }
   // Keep numbers off diff markers and icons that sit before the text.
   let edge = (line: PageLine, box: Box) => {
-    let { element } = line.runs[0], row = closestAcross(element, 'tr,[role="row"],[role="treeitem"]'), control = closestAcross(element, 'a,button,label,summary,[role="tab"]')
+    let { element, field } = line.runs[0], numbers = field?.closest('.cm-scroller,.CodeMirror,.ace_editor,.monaco-editor')?.querySelector(lineNumbers)
+    if (numbers) return Math.min(box.left, numbers.getBoundingClientRect().left)
+    let row = closestAcross(element, 'tr,[role="row"],[role="treeitem"]'), control = closestAcross(element, 'a,button,label,summary,[role="tab"]')
     let left = Math.min(row?.getBoundingClientRect().left ?? box.left, control?.getBoundingClientRect().left ?? box.left, box.left)
     return row || box.left - left < 60 ? left : box.left
+  }
+  // The start of a run, or what shows of it when its panel is scrolled sideways.
+  let startBox = (line: PageLine, run: PageLine['runs'][number], clip: ReturnType<typeof createClips>): Box | undefined => {
+    let box = boxesFor(line, run.ch, run.ch + 1)[0], area = clip(run.element)
+    if (!box || box.right > area.left && box.left < area.right) return box
+    let rest = boxesFor(line, run.ch, run.ch + run.text.length)[0], part = rest && overlap(rest, area)
+    return part && part.right - part.left > 2 ? part : undefined
   }
   let visible = () => {
     let result: Shown[] = [], clip = createClips(true)
@@ -138,7 +275,7 @@ export let createPageMode = (options: Options) => {
       let cached = viewportBox(line)
       if (cached.bottom < -200 || cached.top > innerHeight + 200) continue
       for (let run of line.runs.slice(0, 8)) {
-        let box = boxesFor(line, run.ch, run.ch + 1)[0]
+        let box = startBox(line, run, clip)
         if (box && shown(run, box, clip)) { result.push({ index, line, box }); break }
       }
     }
@@ -216,6 +353,14 @@ export let createPageMode = (options: Options) => {
     place(line, found?.ch ?? 0)
   }
 
+  // Whole lines. In a field they are what the author wrote, however they wrap on the page.
+  let whole = (first: number, last: number) => {
+    let joined = (index: number) => !!model.lines[index]?.runs[0].field && model.lines[index].wrap !== undefined
+    while (joined(first - 1)) first--
+    while (joined(last)) last++
+    return { from: offsetOf(first, 0), to: offsetOf(last, Infinity) }
+  }
+
   let draw = () => {
     frame = 0
     if (!on || !host.isConnected) return
@@ -233,14 +378,14 @@ export let createPageMode = (options: Options) => {
       let boxes = boxesFor(line, from, to)
       if (boxes.length) add(name, boxes.reduce((a, b) => ({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) })))
     }
-    let ranges = [...(vimState.visualMode ? view.state.selection.ranges.map(range => ({ name: 'selection', from: range.from, to: range.to })) : []), ...copied.map(range => ({ name: 'copy', ...range }))]
+    let ranges = [...(vimState.visualMode ? (vimState.visualLine ? [whole(Math.min(vimState.sel.anchor.line, vimState.sel.head.line), Math.max(vimState.sel.anchor.line, vimState.sel.head.line))] : view.state.selection.ranges).map(range => ({ name: 'selection', from: range.from, to: range.to })) : []), ...copied.map(range => ({ name: 'copy', ...range }))]
     let query = matches ? Vim.getVimGlobalState_().query as RegExp | undefined : undefined
     let pattern = query && new RegExp(query.source, query.ignoreCase ? 'gi' : 'g')
     let section = model.lines[current.line]?.section, heights: number[] = []
-    let shapes = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), whole = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
+    let shapes = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), full = { left: 0, right: document.documentElement.clientWidth, top: 0, bottom: innerHeight }
     for (let index of [...bands.keys()].sort((a, b) => Number(a === section) - Number(b === section))) {
       let { x, y } = offsetOfSection(index), shape = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-      let { fixed } = regions[index], limit = fixed ? whole : open
+      let { fixed } = regions[index], limit = fixed ? full : open
       if (fixed && hidden(regions[index])) continue
       // A section that goes on past the window still closes at its edge.
       let low = limit.top + 1, high = limit.bottom - 1
@@ -270,12 +415,12 @@ export let createPageMode = (options: Options) => {
       nodes.append(node)
     }
     let here = numbered.find(({ index }) => index === current.line)
-    if (here) { number(String(current.line - model.sections[section].from + 1), here.box, 'number current'); heights.push((here.box.top + here.box.bottom) / 2) }
+    if (here) { number(String(current.line - (fieldLines(current.line) ?? model.sections[section]).from + 1), here.box, 'number current'); heights.push((here.box.top + here.box.bottom) / 2) }
     for (let { index, line, box } of lines) {
       let start = view.state.doc.line(index + 1).from
       for (let range of ranges) {
         let from = Math.max(0, range.from - start), to = Math.min(line.text.length, range.to - start)
-        if (from < to) span(range.name, line, from, to)
+        if (from < to || !line.text && range.from <= start && range.to >= start) span(range.name, line, from, Math.max(to, 1))
       }
       if (pattern) for (let match of line.text.matchAll(pattern)) if (match[0]) span('match', line, match.index, match.index + match[0].length)
       if (index === current.line || line.section !== section) continue
@@ -286,7 +431,15 @@ export let createPageMode = (options: Options) => {
       number(String(Math.abs(index - current.line)), box)
     }
     let line = model.lines[current.line], cursor = line && cursorBox(line, current.ch), run = line && runAt(line, current.ch)
-    if (cursor && run) add(run.node ? 'cursor' : 'cursor field', cursor, color(run.element))
+    let field = run?.field && textField(run.field)
+    if (field) {
+      let box = overlap(overlap(field.getBoundingClientRect(), createClips(true)(field)), full), label = document.createElement('div')
+      add('editable', { left: box.left - 1, right: box.right + 1, top: box.top - 1, bottom: box.bottom + 1 })
+      label.textContent = 'editable'; label.className = box.top < 16 ? 'inside' : ''
+      nodes.lastChild!.appendChild(label)
+    }
+    let solid = !!run && (!!run.node || !!run.blank)
+    if (cursor && run && (solid || !field)) add(solid ? 'cursor' : 'cursor field', cursor, color(run.element))
     let directions = (['left', 'down', 'up', 'right'] as const).filter(direction => toward(direction) !== undefined)
     if (reachable !== directions.join()) { reachable = directions.join(); options.reachable(directions) }
     host.dataset.mode = vimState.visualMode ? 'VISUAL' : 'NORMAL'
@@ -299,9 +452,9 @@ export let createPageMode = (options: Options) => {
   // The scrollable panels around an element, innermost first.
   let panelsOf = (from: Element | null | undefined) => {
     let panels: { element: Element; vertical: boolean; horizontal: boolean }[] = []
-    for (let element = from ? parentOf(from) : null; element; element = parentOf(element)) {
+    for (let element = from ?? null; element; element = parentOf(element)) {
       if (element === document.body || element === document.documentElement) continue
-      let style = getComputedStyle(element), vertical = /auto|scroll/.test(style.overflowY) && element.scrollHeight > element.clientHeight, horizontal = /auto|scroll/.test(style.overflowX) && element.scrollWidth > element.clientWidth
+      let style = getComputedStyle(element), vertical = /auto|scroll/.test(style.overflowY) && element.scrollHeight > element.clientHeight, horizontal = (element instanceof HTMLInputElement || /auto|scroll/.test(style.overflowX)) && element.scrollWidth > element.clientWidth
       if (vertical || horizontal) panels.push({ element, vertical, horizontal })
     }
     return panels
@@ -321,7 +474,7 @@ export let createPageMode = (options: Options) => {
   // While the page scrolls the cursor stays on its text, and moves along once that text leaves the room.
   let follow = (lines: Shown[]) => {
     drifting = false
-    if (typing() || prompt() || state().visualMode || pending()) return
+    if (settling || rendered || typing() || prompt() || state().visualMode || pending()) return
     let { line: index, ch } = head(), line = model.lines[index], here = lines.some(item => item.index === index)
     if (!line || line.fixed && here) return
     // Some headers are fixed and still slide away with the page.
@@ -350,7 +503,7 @@ export let createPageMode = (options: Options) => {
   let reveal = (block: Block = 'nearest', still = false) => {
     let { line: index, ch } = head(), line = model.lines[index]
     if (!line) return
-    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && (line.runs.slice(0, 8).some(run => { let box = boxesFor(line, run.ch, run.ch + 1)[0]; return box && shown(run, box) }) || !visible().length)
+    let start = cursorBox(line, ch), fixed = still && block === 'nearest' && !!start && (line.runs.slice(0, 8).some(run => { let clip = createClips(true), box = startBox(line, run, clip); return box && shown(run, box, clip) }) || !visible().length)
     let shift = (start: number, end: number, low: number, high: number, margin: number, mode: Block) => {
       if (mode === 'start') return start - low - margin
       if (mode === 'end') return end - high + margin
@@ -377,10 +530,12 @@ export let createPageMode = (options: Options) => {
     clearTimeout(rebuildTimer); rebuildTimer = undefined
     if (!on || typing()) return
     if (prompt()) { scheduleRebuild(); return }
+    rendered = false
     let started = performance.now(), selection = view.state.selection.main
     let anchorOf = (offset: number) => { let { line, ch } = position(offset), run = model.lines[line] && runAt(model.lines[line], ch); return { line, ch, run, box: model.lines[line]?.box } }
     let anchor = anchorOf(selection.anchor), cursor = anchorOf(selection.head)
     let next = page(cursor.run?.node ?? cursor.run?.element)
+    clearMirrors()
     cost = performance.now() - started
     // A route change can leave the page empty for a moment; keep the last text until it fills.
     if (!next.lines.length) return
@@ -393,10 +548,12 @@ export let createPageMode = (options: Options) => {
     measure(); watch()
     cost = performance.now() - started
     if (next.text !== previous.text) {
-      let starts: number[] = [], length = 0
+      let starts: number[] = [], length = 0, visual = state().visualMode
       for (let line of next.lines) { starts.push(length); length += line.text.length + 1 }
-      let locate = ({ line, ch, run, box }: ReturnType<typeof anchorOf>) => {
+      let locate = ({ line, ch, run, box }: ReturnType<typeof anchorOf>, start = false) => {
         let found = run && next.find(run.node ?? run.element, run.offsets?.[Math.max(0, Math.min(run.offsets.length - 1, ch - run.ch))] ?? 0)
+        let known = found ? undefined : start && visual ? held : landed?.line === line && landed.ch === ch ? landed : undefined, offset = known?.where()
+        if (known && offset !== undefined) found = findSpot(known.field, offset)
         // A closed dialog takes its text along; go back to where it was opened.
         if (!found && returned) return starts[returned.line] + returned.ch
         let index = found?.line ?? (box ? successor(previous, line, box) : Math.min(line, next.lines.length - 1))
@@ -408,7 +565,15 @@ export let createPageMode = (options: Options) => {
       let from = 0, to = previous.text.length, end = next.text.length
       while (from < Math.min(to, end) && previous.text[from] === next.text[from]) from++
       while (to > from && end > from && previous.text[to - 1] === next.text[end - 1]) { to--; end-- }
-      view.dispatch({ changes: { from, to, insert: next.text.slice(from, end) }, selection: { anchor: locate(anchor), head: locate(cursor) }, annotations: rebuilt.of(true) })
+      let { visualMode, visualLine, visualBlock } = state(), ends = { anchor: locate(anchor, true), head: locate(cursor) }
+      view.dispatch({ changes: { from, to, insert: next.text.slice(from, end) }, selection: ends, annotations: rebuilt.of(true) })
+      if (landed?.line === cursor.line && landed.ch === cursor.ch) Object.assign(landed, position(ends.head))
+      // Vim drops a selection that begins and ends on one empty line.
+      if (visualMode && !state().visualMode) {
+        let { line, ch } = position(ends.head), start = position(ends.anchor)
+        everywhere = true; place(start.line, start.ch); send([visualLine ? 'V' : visualBlock ? '<C-v>' : 'v'])
+        goTo(line); send(['0', ...(ch ? [...String(ch), 'l'] : [])])
+      }
     }
     if (lost && !returned && now < arrival) arriving = true
     if (arriving && now < arrival) { let start = startHere(); if (start) { place(start.line, start.ch); sit() } }
@@ -493,7 +658,13 @@ export let createPageMode = (options: Options) => {
 
   // Lines sharing a block are a paragraph; pages have no blank lines to separate them.
   let paragraph = (index: number) => {
-    let from = index, to = index, block = model.lines[index].block, limit = bounds()
+    let from = index, to = index, block = model.lines[index].block, limit = bounds(), { field, blank } = model.lines[index].runs[0]
+    if (field) {
+      let same = (line: number) => { let run = model.lines[line].runs[0]; return run.field === field && !run.blank === !blank }
+      while (from > limit.from && same(from - 1)) from--
+      while (to < limit.to && same(to + 1)) to++
+      return { from, to }
+    }
     while (from > limit.from && model.lines[from - 1].block === block) from--
     while (to < limit.to && model.lines[to + 1].block === block) to++
     return { from, to }
@@ -502,6 +673,11 @@ export let createPageMode = (options: Options) => {
     let current = head()
     if (key === '{' || key === '}') {
       let { from, to } = paragraph(current.line), limit = bounds()
+      // In a field both keys stop on the empty lines between paragraphs.
+      if (model.lines[current.line].runs[0].blank) {
+        if (key === '}' && to < limit.to) to = paragraph(to + 1).to
+        if (key === '{' && from > limit.from) from = Math.max(limit.from, paragraph(from - 1).from - 1)
+      } else if (key === '{' && from > limit.from && model.lines[from - 1].runs[0].blank) from--
       goTo(key === '}' ? Math.min(limit.to, to + 1) : from < current.line ? from : from > limit.from ? paragraph(from - 1).from : from)
       send(['0'])
       return
@@ -515,7 +691,7 @@ export let createPageMode = (options: Options) => {
     let index = current
     while (down ? index < limit.to && model.lines[index].box.top < from + distance : index > limit.from && model.lines[index].box.top > from - distance) index += down ? 1 : -1
     if (index !== current) send([...String(Math.abs(index - current)), down ? 'j' : 'k'])
-    else visit(down ? 'down' : 'up', true)
+    else if (!inField) visit(down ? 'down' : 'up', true)
   }
   let paragraphObject = (key: string) => {
     let input = state().inputState, visual = state().visualMode
@@ -535,18 +711,34 @@ export let createPageMode = (options: Options) => {
 
   let handle = (event: KeyboardEvent) => {
     if (!on || !event.isTrusted) return
+    if (fields.busy()) {
+      if (event.metaKey) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      options.authorize(); fields.key(event)
+      return
+    }
+    if (arrivals) {
+      if (event.metaKey) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      arrivals.push(event)
+      return
+    }
     if (typing()) {
+      fields.loose()
       // Escape leaves a native field the way it leaves insert mode.
       if (event.key !== 'Escape' || options.editing() || event.isComposing) return
       let field = deepActive() as HTMLElement
       // Search boxes and dialogs usually close on Escape by themselves; drafts must not.
       if (field === opened || field instanceof HTMLInputElement) { opened = undefined; leave(event, field); return }
       event.preventDefault(); event.stopImmediatePropagation()
-      field.blur()
+      resume(field, true)
       return
     }
     if (prompt() && root.activeElement === prompt()) { if (event.key === 'Escape') matches = false; return }
+    if (rendered) rebuild()
     let waiting = pending(), action = pageKey(event, { visual: state().visualMode, pending: waiting })
+    if (!waiting) keys = []
+    if (queued === undefined && !event.isComposing && edit(event)) return
     if (action === 'pass') return
     delete host.dataset.link
     // The first Escape in a dialog is the page's, to close it.
@@ -564,8 +756,12 @@ export let createPageMode = (options: Options) => {
     home = model.lines[head().line]?.section ?? 0
     let typed = state().inputState.keyBuffer.join('')
     everywhere = typed ? /^['`]/.test(typed) : '*#/?nN'.includes(event.key)
+    // In a field with several lines, gg and G stay inside. So does a selection that began in one.
+    let toEnd = event.key === 'G', ends = toEnd || event.key === 'g' && /g$/.test(typed)
+    inField = state().visualMode ? fieldLines(state().sel.anchor.line, true) : ends ? fieldLines(started) : undefined
     clearCopy()
-    let block: Block = 'nearest'
+    let block: Block = 'nearest', whose = ends && inField && prefix() === (toEnd ? '' : 'g') && !/\d/.test(typed) ? spotAt(head())?.field : undefined
+    if (whose && missing(whose)[toEnd ? 'below' : 'above']) { if (waiting) state().inputState.keyBuffer.length = 0; inField = undefined; travel(whose, toEnd); return }
     if (screenKey) {
       screenKey = false
       let target = ({ z: 'center', t: 'start', b: 'end' } as Record<string, Block>)[event.key]
@@ -573,10 +769,11 @@ export let createPageMode = (options: Options) => {
       block = target
     } else if (action === 'field') {
       let { line, ch } = head(), run = runAt(model.lines[line], ch), others = model.lines[line].runs
+      if (run.field) { editField(run.field); return }
       let labelled = (closestAcross(run.element, 'label') as HTMLLabelElement | undefined)?.control
-      let field = run.field ?? (labelled && typingField(labelled)), button = field ? undefined : fieldButton(run.element)
+      let field = labelled && typingField(labelled) as HTMLElement | undefined, button = field ? undefined : fieldButton(run.element)
       if (!button) field ??= others.find(run => run.field)?.field
-      if (field) { options.edit(field, event.key); return }
+      if (field) { editField(field); return }
       button ??= others.map(run => fieldButton(run.element)).find(Boolean)
       if (!button) return
       remember(); queued = ''
@@ -587,7 +784,7 @@ export let createPageMode = (options: Options) => {
       let { line, ch } = head(), run = runAt(model.lines[line], ch)
       let checkbox = run.field ? undefined : checkboxFor(run.element)
       remember()
-      if (run.field) options.edit(run.field, 'i')
+      if (run.field) editField(run.field, spotAt({ line, ch })?.at)
       else if (checkbox) checkbox.click()
       else {
         // Click what a mouse would hit: tree items and stretched card links are not text ancestors.
@@ -619,6 +816,7 @@ export let createPageMode = (options: Options) => {
     } else if (!paragraphObject(event.key)) {
       let key = Vim.vimKeyFromEvent(event, state())
       if (!key) return
+      keys.push(key)
       if ('*#/?nN'.includes(key) && !waiting) matches = true
       let vertical = !waiting && !state().visualMode ? ({ j: 'down', '<Down>': 'down', k: 'up', '<Up>': 'up' } as Record<string, Direction>)[key] : undefined
       if (vertical && !visible().length) {
@@ -632,14 +830,17 @@ export let createPageMode = (options: Options) => {
       if (under) place(under.index, 0)
       else if (edge && toward(vertical!, true) !== undefined) visit(vertical!, true)
       else {
-        let before = head(), section = model.lines[before.line].section, place = placeAt(before)
+        let before = head(), section = model.lines[before.line].section, place = placeAt(before), visual = state().visualMode
         Vim.handleKey(cm, key, 'user')
+        let spot = !visual && state().visualMode ? spotAt(before) : undefined
+        if (spot) held = partlyRendered(spot.field) ? { field: spot.field, where: holdLine(spot.field, spot.at) } : undefined
         if (place && model.lines[head().line].section !== section) trail = [place, ...trail].slice(0, 20)
       }
     }
+    inField = undefined
     if (!on) return
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
-    reveal(block, head().line === started); sit(); schedule()
+    reveal(block, head().line === started); sit(); schedule(); steady()
   }
   let released = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && asked === model.root) return
@@ -659,7 +860,9 @@ export let createPageMode = (options: Options) => {
     return { line: index, ch: line.runs.reduce((a, b) => sideways(b) < sideways(a) ? b : a).ch }
   }
   let clicked = (event: MouseEvent) => {
-    if (!event.isTrusted || typing()) return
+    if (!event.isTrusted) return
+    if (fields.busy() && fields.drop()) focused()
+    if (typing()) return
     release()
     let caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: model.roots })
     let found = caret && model.find(caret.offsetNode, caret.offset), box = found && viewportBox(model.lines[found.line])
@@ -677,7 +880,7 @@ export let createPageMode = (options: Options) => {
       if (queued) document.execCommand('insertText', false, queued)
       queued = undefined; clearTimeout(queueTimer)
     }
-    else if (!host.isConnected) rebuild()
+    else if (!host.isConnected) { fields.drop(); rebuild() }
   })
   let clearCopy = () => { clearTimeout(copyTimer); copied = [] }
 
@@ -704,7 +907,7 @@ export let createPageMode = (options: Options) => {
       findPosV: (start: { line: number; ch: number }, amount: number) => ({ line: Math.max(bounds().from, Math.min(bounds().to, start.line + amount)), ch: start.ch }),
       charCoords: () => ({ left: 0, top: 0, bottom: 0 }),
     })
-    on = true; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false
+    on = true; keys = []; settling = false; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false
     measure()
     options.changed(true)
     let selection = getSelection(), chosen = selection?.focusNode ? model.find(selection.focusNode, selection.focusOffset) : undefined
@@ -737,15 +940,17 @@ export let createPageMode = (options: Options) => {
     clearTimeout(settleTimer); clearTimeout(rebuildTimer); clearTimeout(queueTimer); rebuildTimer = undefined; trail = []
     cancelAnimationFrame(frame); frame = 0
     options.changed(false); options.reachable([])
+    fields.drop(); clearMirrors(true)
     view.destroy(); layer.replaceChildren(); host.remove()
   }
-  // Returns from a field to the page, with the cursor on that field.
+  // Returns from a field to the page, with the cursor where the caret was.
   let resume = (field: HTMLElement, start: boolean) => {
     if (!on && !start) return
+    let text = textField(field), at = text ? fields.finish(text) : 0
     field.blur()
     if (on) { options.changed(true); rebuild() } else enter()
-    let found = on && model.find(field, 0)
-    if (found) place(found.line, found.ch)
+    let found = on ? text ? findSpot(text, at) : model.find(field, 0) : undefined
+    if (found) { place(found.line, found.ch); reveal(); sit() }
     schedule()
   }
   // Escape in a native field: the page may use it first, such as to close a list.
@@ -759,18 +964,32 @@ export let createPageMode = (options: Options) => {
 
   return {
     get on() { return on },
-    toggle: () => { if (on) exit(); else enter() },
+    lastLine: fields.lastLine,
+    // Leaving from a field goes on typing there.
+    toggle: () => {
+      if (!on) { enter(); return }
+      let spot = spotAt(head())
+      exit()
+      if (spot) { spot.field.focus({ preventScroll: true }); setCaret(spot.field, spot.at) }
+    },
     exit,
     restart: () => restart(),
     resume,
     leave,
     copy: (linewise: boolean) => {
-      let ranges = view.state.selection.ranges.map(({ from, to }) => ({ from, to }))
+      let ranges = view.state.selection.ranges.map(({ from, to }) => {
+        if (!linewise) return { from, to }
+        let first = position(from).line, last = position(to)
+        return whole(first, last.line > first && !last.ch ? last.line - 1 : last.line)
+      })
       let text = ranges.map(range => {
         let from = position(range.from), to = position(range.to)
-        if (linewise) {
-          if (to.line > from.line && !to.ch) to.line--
-          from.ch = 0; to.ch = model.lines[to.line].text.length
+        let start = spotAt(from), end = spotAt(to.ch ? { line: to.line, ch: to.ch - 1 } : to)
+        // The page shows tabs and wrapped lines in its own way. The field knows its exact text.
+        if (start && end?.field === start.field) {
+          let stop = end.at + Number(!!to.ch), cut = missing(start.field), typed = keys.join('')
+          let edge = cut.below && /^\D*G$/.test(typed) && stop >= readField(start.field).length ? 'end' as const : cut.above && /^\D*gg$/.test(typed) && !start.at ? 'start' as const : undefined
+          return readRange(start.field, start.at, stop, edge)
         }
         return copyLines(model.lines, from, to)
       }).join('\n')
