@@ -23,6 +23,8 @@ export let createFieldEditor = (options: Options) => {
   let phase: 'idle' | 'command' | 'insert' = 'idle', locked = false, waiting: KeyboardEvent[] = []
   // The field's text when the command began, and when typing began.
   let before: Spot = { text: '', at: 0 }, start: Spot & { from: number; same: boolean } = { text: '', at: 0, from: 0, same: true }
+  // Where typing goes on. Pages can move the native caret once more after a change or after they get focus.
+  let caret: Spot = { text: '', at: 0 }
   let command = '', visual = false, lastLine = false
   let text = () => engine.view.state.doc.toString()
   let cursor = () => engine.view.state.selection.main.head
@@ -81,11 +83,11 @@ export let createFieldEditor = (options: Options) => {
     }
     return replaceRich(field, from, to, insert, edge)
   }
-  // Pages can move the caret once more after they get focus.
-  let hold = (at: number, until = performance.now() + 300) => {
-    if (!holding || phase !== 'insert' || performance.now() > until || readField(field) !== start.text) return
-    if (fieldCaret(field) !== at) setCaret(field, at)
-    requestAnimationFrame(() => hold(at, until))
+  let kept = () => holding && phase === 'insert' && readField(field) === caret.text
+  let hold = (until = performance.now() + 300) => {
+    if (!kept() || performance.now() > until) return
+    if (fieldCaret(field) !== caret.at) setCaret(field, caret.at)
+    requestAnimationFrame(() => hold(until))
   }
   let finish = (written: boolean, at: number) => {
     let engineAt = cursor()
@@ -93,8 +95,8 @@ export let createFieldEditor = (options: Options) => {
     else at = relocate(field, text(), at) ?? fieldCaret(field) ?? at
     if (engine.cm.state.vim?.insertMode) {
       let now = readField(field)
-      phase = 'insert'; start = { text: now, at, from: engineAt, same: now === text() }
-      field.focus({ preventScroll: true }); setCaret(field, at); holding = true; hold(at)
+      phase = 'insert'; start = { text: now, at, from: engineAt, same: now === text() }; caret = { text: now, at }
+      field.focus({ preventScroll: true }); setCaret(field, at); holding = true; hold()
       options.typing()
       return
     }
@@ -142,11 +144,12 @@ export let createFieldEditor = (options: Options) => {
       else if (insert) insert = insert.slice(0, -1)
       else back++
     }
-    let at = fieldCaret(field) ?? start.at, from = Math.max(0, at - back)
+    let at = kept() ? caret.at : fieldCaret(field) ?? caret.at, from = Math.max(0, at - back)
     if (from === at && !insert) return
     if (!plainField(field)) { await replaceRich(field, from, at, insert); setCaret(field, from + insert.length) }
     else { if (from < at) selectField(field, { anchor: from, head: at }); document.execCommand(insert ? 'insertText' : 'delete', false, insert) }
     await renderField()
+    caret = { text: readField(field), at: from + insert.length }; hold()
   }
   let drain = () => {
     while (waiting.length && !locked) {
