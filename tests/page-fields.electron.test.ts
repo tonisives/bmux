@@ -94,6 +94,8 @@ test('Vim edits reach the models of page editors', async ({ desktop }) => {
   await start(page.getByRole('textbox', { name: 'Draft composer' }))
   await keys('cw', 'big', 'Escape'); await model('draft', 'big seed\nsecond line'); await keys('u'); await model('draft', 'draft seed\nsecond line')
   await keys('jdd'); await model('draft', 'draft seed'); await keys('p'); await model('draft', 'draft seed\nsecond line')
+  // Text typed while the new line is still being written waits for it.
+  await keys('o', 'next', 'Escape'); await model('draft', 'draft seed\nsecond line\nnext')
   await start(page.getByRole('textbox', { name: 'Lexical composer' }))
   await keys('x', 'A', ' more', 'Escape', 'o', 'next', 'Escape'); await model('lexical', 'exical seed more\nnext'); await keys('kdd'); await model('lexical', 'next')
 })

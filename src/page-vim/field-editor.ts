@@ -1,7 +1,7 @@
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { getCM, vim, Vim } from '@replit/codemirror-vim'
-import { difference, fieldCaret, missing, partlyRendered, plainField, readField, relocate, replaceRich, setCaret, undoRich, writeField } from './field'
+import { difference, fieldCaret, missing, partlyRendered, plainField, readField, relocate, renderField, replaceRich, selectField, setCaret, undoRich, writeField } from './field'
 import type { TextField } from './field'
 
 type Step = { before: string; after: string }
@@ -130,11 +130,29 @@ export let createFieldEditor = (options: Options) => {
     let name = Vim.vimKeyFromEvent(event, engine.cm.state.vim!)
     if (name) feed(name)
   }
+  // Text for a key that was typed while an edit was on its way.
+  let typed = ({ key, ctrlKey }: KeyboardEvent) => key.length === 1 && !ctrlKey ? key : key === 'Enter' && !(field instanceof HTMLInputElement) ? '\n' : key === 'Backspace' ? '\b' : ''
+  // Website editors take the focus, the caret and text one step at a time.
+  let type = async () => {
+    await renderField()
+    let insert = '', back = 0
+    for (let next = typed(waiting[0]); next; next = waiting[0] ? typed(waiting[0]) : '') {
+      waiting.shift()
+      if (next !== '\b') insert += next
+      else if (insert) insert = insert.slice(0, -1)
+      else back++
+    }
+    let at = fieldCaret(field) ?? start.at, from = Math.max(0, at - back)
+    if (from === at && !insert) return
+    if (!plainField(field)) { await replaceRich(field, from, at, insert); setCaret(field, from + insert.length) }
+    else { if (from < at) selectField(field, { anchor: from, head: at }); document.execCommand(insert ? 'insertText' : 'delete', false, insert) }
+    await renderField()
+  }
   let drain = () => {
     while (waiting.length && !locked) {
+      if (phase === 'insert' && typed(waiting[0])) { hang(type()); return }
       let event = waiting.shift()!
       if (phase === 'command') key(event)
-      else if (phase === 'insert' && event.key.length === 1 && !event.ctrlKey) document.execCommand('insertText', false, event.key)
       else options.replay(event)
     }
   }

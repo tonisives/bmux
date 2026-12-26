@@ -202,7 +202,7 @@ let selectRichContents = (field: HTMLElement) => {
   selection?.removeAllRanges(); selection?.addRange(range)
 }
 
-let renderField = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+export let renderField = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
 // CodeMirror renders the lines a large change brings into view over the next frames.
 let renderLines = async (field: TextField) => {
   let text = ''
