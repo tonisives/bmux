@@ -418,7 +418,8 @@ test('the cursor hovers links and rows like a mouse, and numbers stay beside a c
   await page.keyboard.type('j'); await hovers('#photo').toBe(true)
   await expect.poll(() => overlay().locator('.cursor').evaluate(cursor => cursor.getBoundingClientRect().left)).toBeGreaterThanOrEqual(left)
   // The real mouse takes over until the next key.
-  await page.mouse.move(400, 60, { steps: 4 }); await hovers('h1').toBe(true)
+  let words = (await page.locator('#wrapped').boundingBox())!
+  await page.mouse.move(words.x + words.width / 2, words.y + words.height / 2, { steps: 4 }); await hovers('#wrapped').toBe(true)
   await page.keyboard.type('k'); await hovers('#under').toBe(true)
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0); await hovers('body').toBe(false)
 })
