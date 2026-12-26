@@ -82,7 +82,7 @@ export let createPageMode = (options: Options) => {
   let on = false, model: PageModel, view: EditorView, cm: NonNullable<ReturnType<typeof getCM>>
   // Where a selection in a partly rendered field began.
   let held: { field: TextField; where: () => number | undefined } | undefined
-  let settling = false
+  let settling = false, leaving: (() => void) | undefined
   // Where the last edit left the cursor in one.
   let landed: { field: TextField; where: () => number | undefined; line: number; ch: number } | undefined
   // Keys typed while a long field renders the lines around the cursor.
@@ -711,6 +711,8 @@ export let createPageMode = (options: Options) => {
 
   let handle = (event: KeyboardEvent) => {
     if (!on || !event.isTrusted) return
+    // A key right after Escape is for the page, not for the field.
+    leaving?.()
     if (fields.busy()) {
       if (event.metaKey) return
       event.preventDefault(); event.stopImmediatePropagation()
@@ -954,11 +956,15 @@ export let createPageMode = (options: Options) => {
     schedule()
   }
   // Escape in a native field: the page may use it first, such as to close a list.
-  let leave = (event: KeyboardEvent, field: HTMLElement) => setTimeout(() => {
-    let active = deepActive()
-    if (options.editing() || active === field && event.defaultPrevented || active !== field && active && typingField(active)) return
-    resume(field, true)
-  }, 150)
+  let leave = (event: KeyboardEvent, field: HTMLElement) => {
+    let timer = setTimeout(() => leaving?.(), 150)
+    leaving = () => {
+      clearTimeout(timer); leaving = undefined
+      let active = deepActive()
+      if (options.editing() || active === field && event.defaultPrevented || active !== field && active && typingField(active)) return
+      resume(field, true)
+    }
+  }
   for (let type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, event => { event.stopPropagation(); schedule() })
   root.addEventListener('focusout', () => queueMicrotask(() => { if (on) { reveal(); schedule() } }))
 

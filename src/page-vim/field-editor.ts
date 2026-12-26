@@ -20,9 +20,11 @@ type Options = {
 // and the field gets the same change through its own editing. Text is typed in the field itself.
 export let createFieldEditor = (options: Options) => {
   let engines = new WeakMap<TextField, Engine>(), field: TextField, engine: Engine, holding = false
-  let phase: 'idle' | 'command' | 'insert' = 'idle', locked = false, waiting: KeyboardEvent[] = []
+  let phase: 'idle' | 'command' | 'insert' = 'idle', locked = 0, waiting: KeyboardEvent[] = []
   // The field's text when the command began, and when typing began.
   let before: Spot = { text: '', at: 0 }, start: Spot & { from: number; same: boolean } = { text: '', at: 0, from: 0, same: true }
+  // Where typing goes on. Pages can move the native caret once more after a change or after they get focus.
+  let caret: Spot = { text: '', at: 0 }
   let command = '', visual = false, lastLine = false
   let text = () => engine.view.state.doc.toString()
   let cursor = () => engine.view.state.selection.main.head
@@ -81,11 +83,11 @@ export let createFieldEditor = (options: Options) => {
     }
     return replaceRich(field, from, to, insert, edge)
   }
-  // Pages can move the caret once more after they get focus.
-  let hold = (at: number, until = performance.now() + 300) => {
-    if (!holding || phase !== 'insert' || performance.now() > until || readField(field) !== start.text) return
-    if (fieldCaret(field) !== at) setCaret(field, at)
-    requestAnimationFrame(() => hold(at, until))
+  let kept = () => holding && phase === 'insert' && readField(field) === caret.text
+  let hold = (until = performance.now() + 300) => {
+    if (!kept() || performance.now() > until) return
+    if (fieldCaret(field) !== caret.at) setCaret(field, caret.at)
+    requestAnimationFrame(() => hold(until))
   }
   let finish = (written: boolean, at: number) => {
     let engineAt = cursor()
@@ -93,8 +95,8 @@ export let createFieldEditor = (options: Options) => {
     else at = relocate(field, text(), at) ?? fieldCaret(field) ?? at
     if (engine.cm.state.vim?.insertMode) {
       let now = readField(field)
-      phase = 'insert'; start = { text: now, at, from: engineAt, same: now === text() }
-      field.focus({ preventScroll: true }); setCaret(field, at); holding = true; hold(at)
+      phase = 'insert'; start = { text: now, at, from: engineAt, same: now === text() }; caret = { text: now, at }
+      field.focus({ preventScroll: true }); setCaret(field, at); holding = true; hold()
       options.typing()
       return
     }
@@ -108,8 +110,8 @@ export let createFieldEditor = (options: Options) => {
     if (written instanceof Promise) hang(written.catch(() => false).then(result => finish(result, at)))
     else finish(written, at)
   }
-  // Keys typed meanwhile wait for their turn.
-  let hang = (work: Promise<unknown>) => { locked = true; void work.finally(() => { locked = false; drain() }) }
+  // Keys typed meanwhile wait for their turn. One step can start the next, as p reads the clipboard and then writes.
+  let hang = (work: Promise<unknown>) => { locked++; void work.finally(() => { if (!--locked) drain() }) }
   let feed = (key: string) => {
     command += key
     let input = engine.cm.state.vim!.inputState
@@ -142,11 +144,12 @@ export let createFieldEditor = (options: Options) => {
       else if (insert) insert = insert.slice(0, -1)
       else back++
     }
-    let at = fieldCaret(field) ?? start.at, from = Math.max(0, at - back)
+    let at = kept() ? caret.at : fieldCaret(field) ?? caret.at, from = Math.max(0, at - back)
     if (from === at && !insert) return
     if (!plainField(field)) { await replaceRich(field, from, at, insert); setCaret(field, from + insert.length) }
     else { if (from < at) selectField(field, { anchor: from, head: at }); document.execCommand(insert ? 'insertText' : 'delete', false, insert) }
     await renderField()
+    caret = { text: readField(field), at: from + insert.length }; hold()
   }
   let drain = () => {
     while (waiting.length && !locked) {
@@ -159,7 +162,7 @@ export let createFieldEditor = (options: Options) => {
   return {
     // Whether the running command began on the last line. The library's dd then takes the line end before it.
     lastLine: () => phase === 'command' && lastLine,
-    busy: () => phase === 'command' || locked,
+    busy: () => phase === 'command' || locked > 0,
     key,
     run: (target: TextField, from: number | FieldSelected, keys: string[]) => {
       let selected = typeof from === 'number' ? undefined : from
