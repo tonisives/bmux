@@ -547,14 +547,15 @@ let NotificationAgent = ({ actors }: { actors: AutomationActor[] }) => {
   let [focusing, setFocusing] = useState(false)
   let definition = actor.agentType ? state.automationAgents?.definitions[actor.agentType] : undefined
   let identifier = agentIdentifier(actor, definition)
+  let label = identifier.value === UNIDENTIFIED_AGENT ? '' : ` ${identifier.value}`
   let focus = async () => {
     setFocusing(true)
     try { await run('agent.focus', { pane: actor.paneId, agentId: actor.agentId, agentOrigin: actor.agentOrigin }) } finally { setFocusing(false) }
   }
-  return <span className={css.notificationSegments} role="group" aria-label={`Agent ${identifier.value}`}>
+  return <span className={css.notificationSegments} role="group" aria-label={`Agent${label}`}>
     <AgentButton agents={actors} />
-    <NotificationIdentifier value={identifier.value} title={`${identifier.label}: ${identifier.value}`} />
-    {definition?.focusCommand && <button type="button" aria-label="Focus agent" title={`Focus agent ${identifier.value}`} disabled={focusing} onClick={() => { void focus() }}><FocusAgentIcon /></button>}
+    {label && <NotificationIdentifier value={identifier.value} title={`${identifier.label}: ${identifier.value}`} />}
+    {definition?.focusCommand && <button type="button" aria-label="Focus agent" title={`Focus agent${label}`} disabled={focusing} onClick={() => { void focus() }}><FocusAgentIcon /></button>}
   </span>
 }
 
