@@ -312,7 +312,8 @@ Press the `vim-editor` shortcut to start and Escape to exit; after a search, the
 first Escape clears the highlights. Starting again resumes where you left off.
 From a text field, Escape goes to the page unless the website uses it, and the
 shortcut opens the Vim editor first. Escape or the shortcut then leads from the
-editor to the page. The mode stays on when a link leads to another page.
+editor to the page. The mode stays on when a link leads to another page, and a
+pane or window opened from a link starts with it.
 
 | Keys | Action |
 | --- | --- |

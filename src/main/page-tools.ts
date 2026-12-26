@@ -38,6 +38,7 @@ ${options.mediaControl ? mediaControlSource : ''}
   if (document.documentElement) apply();
   else document.addEventListener('DOMContentLoaded', apply, { once: true });
 })();`
+  let motionsOn = (target?: Target) => options.pageMotions?.() === true && target?.focus.motions() === true
   let send = async (target: Target, method: string, params: Record<string, unknown> = {}, sessionId?: string) => {
     if (target.closed || target.contents.isDestroyed()) throw new Error('Tab closed')
     if (!target.contents.debugger.isAttached()) target.contents.debugger.attach('1.3')
@@ -234,12 +235,13 @@ ${options.mediaControl ? mediaControlSource : ''}
     list: (): BrowserToolsState['scripts'] => scripts.map(({ id, name, enabled, error }) => ({ id, name, enabled, error })),
     editing: (tabId: string) => targets.get(tabId)?.focus.editing(),
     moving: (tabId: string) => targets.get(tabId)?.focus.moving() === true,
+    motions: (tabId: string) => motionsOn(targets.get(tabId)),
     sections: (tabId: string) => targets.get(tabId)?.focus.sections() ?? [],
     frameContexts: (tabId: string, expression: string) => targets.get(tabId)?.frames?.contexts(expression) ?? Promise.resolve([]),
     error: (tabId: string) => targets.get(tabId)?.error,
-    attach: (tabId: string, profileId: string, contents: WebContents, bootstrap = true) => {
-      let target: Target = { focus: createKeyboardFocus(contents, (method, params, sessionId) => send(target, method, params, sessionId)), contents, profileId, registrations: [], ready: Promise.resolve(), closed: false, version: 0, styles: {}, styleWork: Promise.resolve(), styleDocument: styleDocument() }
-      target.frames = createFrameCosmetics({ contents, clipboard: options.clipboard, openLink: async () => await options.openLink?.(tabId) ?? false, motions: () => options.pageMotions?.() === true && target.focus.motions(), get focusSource() { return keyboardSource(target) }, send: (method, params, sessionId) => send(target, method, params, sessionId), enabled: () => !!pageOrigin(contents.getURL()) && (options.adblock?.(contents.id) ?? siteSettings(options.settings(), profileId, contents.getURL()).adblock), styles: options.styles })
+    attach: (tabId: string, profileId: string, contents: WebContents, bootstrap = true, motions = false) => {
+      let target: Target = { focus: createKeyboardFocus(contents, (method, params, sessionId) => send(target, method, params, sessionId), motions), contents, profileId, registrations: [], ready: Promise.resolve(), closed: false, version: 0, styles: {}, styleWork: Promise.resolve(), styleDocument: styleDocument() }
+      target.frames = createFrameCosmetics({ contents, clipboard: options.clipboard, openLink: async () => await options.openLink?.(tabId) ?? false, motions: () => motionsOn(target), get focusSource() { return keyboardSource(target) }, send: (method, params, sessionId) => send(target, method, params, sessionId), enabled: () => !!pageOrigin(contents.getURL()) && (options.adblock?.(contents.id) ?? siteSettings(options.settings(), profileId, contents.getURL()).adblock), styles: options.styles })
       targets.set(tabId, target)
       contents.debugger.on('detach', () => { target.registeredSources = undefined })
       contents.debugger.on('message', (_event, method, params, sessionId) => {
