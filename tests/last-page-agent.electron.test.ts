@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test'
-import { closeTestApplication } from './electron-fixture'
+import { closeTestApplication, waitForControlStatus } from './electron-fixture'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -130,8 +130,13 @@ test('unidentified page agent shows only its icon and time, with a note in Agent
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
     let current = await chrome.evaluate(() => (window as any).bmux.state())
     let paneId = current.model.clients.find((item: any) => item.id === current.clientId).paneId
-    let result = await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), 'rpc', 'navigate', JSON.stringify({ pane: paneId, url })], { env: env as NodeJS.ProcessEnv, timeout: 20000 })
-    expect(JSON.parse(result.stdout).ok).toBe(true)
+    let cli = async (...args: string[]) => {
+      let response = JSON.parse((await promisify(execFile)(process.execPath, [path.resolve('bin/bmux.mjs'), ...args], { env: env as NodeJS.ProcessEnv, timeout: 20000 })).stdout)
+      expect(response.ok).toBe(true)
+      return response.result
+    }
+    await waitForControlStatus(cli)
+    await cli('rpc', 'navigate', JSON.stringify({ pane: paneId, url }))
     let button = chrome.locator(`[data-pane-id="${paneId}"]`).getByRole('group', { name: 'Pane address', exact: true }).getByRole('button', { name: 'Active agent', exact: true })
     await expect(button.locator('svg')).toBeVisible()
     await expect(button).toHaveText('jn')

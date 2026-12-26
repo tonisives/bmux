@@ -936,3 +936,10 @@ Shared social recording settings update through IPC. Wait for both the main-proc
 The keyboard-scroll GUI case checks delivered scroll events and exact endpoints, key accumulation, wheel-handler bypass, nested scrolling and reduced motion. Chromium may coalesce a short animation into one scroll event on a busy desktop. Intermediate animation positions and pending-key accumulation are checked with a controlled frame clock in keyboard-scroll.unit.test.ts.
 
 Use a native click followed by auto-waited checkbox and saved-state assertions for IPC-controlled recording toggles. Playwright check/uncheck requires the DOM property to change immediately after the click, while React restores the controlled value until the asynchronous settings response arrives. Do not retry the click.
+
+# Unidentified agent fixture readiness
+
+The December 26 full Check ran this fixture's first CLI command after the
+renderer opened but before its control socket was listening, so the CLI looked
+for an installed app. The fixture now waits for control status first. Repeat the
+case in focused CI; its icon, cursor and panel assertions are unchanged.
