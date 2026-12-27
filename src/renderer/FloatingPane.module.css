@@ -1,11 +1,11 @@
-.frame { container-type: inline-size; position: relative; height: 100%; padding: 2.25px; border-radius: 10px; background: #343c48; display: flex; flex-direction: column; overflow: hidden; }
+.frame { --radius-frame-inner: calc(var(--radius-card) - 2.25px); container-type: inline-size; position: relative; height: 100%; padding: 2.25px; border-radius: var(--radius-card); background: #343c48; display: flex; flex-direction: column; overflow: hidden; }
 .frame[data-focused="true"] { background: #627766; }
-.frame button { border: 0; border-radius: 0; background: transparent; color: inherit; padding: 2px 6px; }
+.frame button { border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; padding: 2px 6px; }
 .frame button:hover { background: #3b4653; }
-/* Inner frame corners follow the outer 10px radius minus its 2.25px border. */
-.findBar { display: flex; align-items: center; flex: 0 0 30px; padding: 0 6px; border-radius: 7.75px 7.75px 0 0; background: #1b1f24; }
-.address { position: relative; height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; border-radius: 7.75px 7.75px 0 0; overflow: hidden; background: #1b1f24; color: #c4cdd8; }
-.urlBar { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 24px; gap: 4px; padding: 0 4px; border-radius: 4px; background: #262c35; }
+/* Inner frame corners follow the outer radius minus its 2.25px border. */
+.findBar { display: flex; align-items: center; flex: 0 0 30px; padding: 0 6px; border-radius: var(--radius-frame-inner) var(--radius-frame-inner) 0 0; background: #1b1f24; }
+.address { position: relative; height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; border-radius: var(--radius-frame-inner) var(--radius-frame-inner) 0 0; overflow: hidden; background: #1b1f24; color: #c4cdd8; }
+.urlBar { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 24px; gap: 4px; padding: 0 4px; border-radius: var(--radius-control); background: #262c35; }
 .urlBar:focus-within { background: #2d3540; outline: 1px solid #627766; outline-offset: -1px; }
 /* Keep the URL under the pointer when the mode appears in the drag space. */
 .urlBar > [data-vim-indicator] { position: absolute; left: calc(100% + 5px); pointer-events: none; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -33,13 +33,13 @@
 .splitIcon[data-side="top"]::before { bottom: 52%; }
 .splitIcon[data-side="bottom"]::before { top: 52%; }
 /* Match the native page's 6px/8px insets after the frame's 2.25px padding. */
-.content { flex: 1; min-height: 0; padding: 5.75px 3.75px; border-radius: 0 0 7.75px 7.75px; background: #111318; overflow: hidden; }
+.content { flex: 1; min-height: 0; padding: 5.75px 3.75px; border-radius: 0 0 var(--radius-frame-inner) var(--radius-frame-inner); background: #111318; overflow: hidden; }
 .viewport, .page { width: 100%; height: 100%; }
 .fixedViewport { overflow: auto; }
 .canvas { box-sizing: content-box; position: relative; overflow: hidden; width: var(--remote-width); height: var(--remote-height); padding: var(--pan-inset-y, 0px) var(--pan-inset-x, 0px); }
 .viewport[data-native-page] img { visibility: hidden; }
 .page > span, .page > p, .canvas > span, .canvas > p { display: block; padding: 20px; color: #a7b0bd; font-size: 12px; }
-.content img { display: block; width: 100%; height: 100%; object-fit: fill; }
+.content img { border-radius: var(--radius-control); display: block; width: 100%; height: 100%; object-fit: fill; }
 .edge { position: absolute; touch-action: none; }
 .edge[data-edge="n"] { top: 0; left: 6px; right: 6px; height: 2px; cursor: ns-resize; }
 .edge[data-edge="s"] { bottom: 0; left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
@@ -48,6 +48,7 @@
 .edge[data-edge="nw"], .edge[data-edge="ne"], .edge[data-edge="sw"], .edge[data-edge="se"] { width: 10px; height: 10px; }
 .edge[data-edge="nw"] { top: 0; left: 0; cursor: nwse-resize; }
 .edge[data-edge="ne"] { top: 0; right: 0; cursor: nesw-resize; }
+.edge[data-edge="sw"], .edge[data-edge="se"] { width: 14px; height: 14px; }
 .edge[data-edge="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
 .edge[data-edge="se"] { bottom: 0; right: 0; cursor: nwse-resize; }
 

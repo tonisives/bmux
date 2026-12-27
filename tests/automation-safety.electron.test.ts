@@ -365,7 +365,7 @@ test('automation and permission notices identify agent panes while personal brow
     let paneLink = alert.getByRole('button', { name: `Go to pane agents:2 · ${first.id} (%45)`, exact: true })
     expect(await paneLink.getAttribute('class')).toBe(await research.getAttribute('class'))
     let paneBounds = (await paneLink.boundingBox())!, agentBounds = (await research.boundingBox())!
-    expect(paneBounds.height).toBe(24)
+    expect(paneBounds.height).toBe(22)
     expect(agentBounds.height).toBe(paneBounds.height)
     expect(segments.every(segment => segment!.height === 22)).toBe(true)
     expect(await paneLink.locator('svg[data-bmux-icon]').evaluate(icon => [getComputedStyle(icon).fill, getComputedStyle(icon).stroke, icon.getBoundingClientRect().width])).toEqual(await infoButton.locator('svg').evaluate(icon => [getComputedStyle(icon).fill, getComputedStyle(icon).stroke, icon.getBoundingClientRect().width]))
@@ -533,7 +533,7 @@ test('a saved verification alert stays while unresolved and clears after manual 
     await expect(pause).toHaveAttribute('title', /Detected /)
     expect((await pause.boundingBox())!.x + (await pause.boundingBox())!.width).toBeLessThan((await alert.locator('label').boundingBox())!.x)
     let resume = alert.getByRole('button', { name: 'Resume automation', exact: true })
-    expect((await resume.boundingBox())!.height).toBe(24)
+    expect((await resume.boundingBox())!.height).toBe(22)
     expect((await alert.getByRole('group', { name: 'Agent historical-agent', exact: true }).boundingBox())!.height).toBe((await resume.boundingBox())!.height)
     expect((await state()).activeAgents).toEqual([])
     expect((await state()).lockedAgentPanes).toEqual([])

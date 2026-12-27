@@ -18,6 +18,6 @@ export let MessageDialog = ({ prompt, respond }: { prompt: DialogPrompt; respond
   return <dialog ref={dialog} className={css.prompt} role="alertdialog" aria-labelledby="dialog-title" aria-describedby={prompt.detail ? 'dialog-description' : undefined} onCancel={cancel} onKeyDown={keys}>
     <h2 id="dialog-title">{prompt.message}</h2>
     {prompt.detail && <p id="dialog-description">{prompt.detail}</p>}
-    <div className={css.actions}>{prompt.buttons.map((label, index) => <button key={`${index}:${label}`} data-response={index} autoFocus={index === prompt.cancelId} disabled={busy} onClick={click}>{label} {index === prompt.cancelId || index === prompt.defaultId ? <span>({[index === prompt.cancelId && 'esc', index === prompt.defaultId && 'enter'].filter(Boolean).join(' / ')})</span> : null}</button>)}</div>
+    <div className={css.actions}>{prompt.buttons.map((label, index) => <button key={`${index}:${label}`} data-response={index} data-default={index === prompt.defaultId || undefined} autoFocus={index === prompt.cancelId} disabled={busy} onClick={click}>{label} {index === prompt.cancelId || index === prompt.defaultId ? <span>({[index === prompt.cancelId && 'esc', index === prompt.defaultId && 'enter'].filter(Boolean).join(' / ')})</span> : null}</button>)}</div>
   </dialog>
 }

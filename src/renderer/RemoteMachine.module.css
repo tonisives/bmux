@@ -14,5 +14,5 @@
 .details dl dt { min-width: 100px; }
 .details dd { overflow-wrap: anywhere; min-width: 0; }
 .colors { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
-.colors > button { display: grid; place-items: center; padding: 7px; border: 1px solid #505a66; }
+.colors > button { display: grid; place-items: center; padding: 7px; border: 1px solid #505a66; border-radius: var(--radius-control, 0); }
 .colors > button[aria-checked="true"] { border-color: #a7b69c; background: #a7b69c0d; }

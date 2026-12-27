@@ -101,7 +101,7 @@ import type { PaneOverlayAgent, PluginOverlayBounds, PluginOverlayContent } from
 import { captureViewportScreenshot } from './viewport-screenshot'
 import { deviceUserAgent, deviceUserAgentMetadata, deviceViewport, fittedDeviceBounds, parseDevicePersona, deviceLabel } from './device-persona'
 import { dockAtEdge, dockPane, forgetPlacement, layoutPaneIds, liftPane, raisePane, rememberPlacement } from './floating'
-import { clampFloat, FLOAT_CONTENT_INSET, FLOAT_CONTENT_VERTICAL_INSET, FLOAT_HEADER, FLOAT_RADIUS, splitEdges } from '../shared/floating'
+import { clampFloat, FLOAT_CONTENT_INSET, FLOAT_CONTENT_VERTICAL_INSET, FLOAT_HEADER, FLOAT_PAGE_RADIUS, FLOAT_RADIUS, OVERLAY_RADIUS, POPUP_RADIUS, SPLIT_PAGE_RADIUS, splitEdges } from '../shared/floating'
 import { contextLinkExpression, resolvedContextLink } from './context-link'
 import { createClickMode } from './click-mode'
 import { createDoubleTapTracker, DEFAULT_CLICK_MODE } from '../shared/click-mode'
@@ -748,7 +748,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       }
       if (!view) {
         view = new WebContentsView({ webPreferences: { partition: `bmux-plugin-overlay:${clientId}:${paneId}`, preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } })
-        owner.pluginOverlays.set(paneId, view); view.setVisible(false)
+        owner.pluginOverlays.set(paneId, view); view.setVisible(false); view.setBorderRadius(OVERLAY_RADIUS)
         installKeys(view.webContents)
         view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
         view.webContents.on('will-navigate', event => event.preventDefault())
@@ -2514,6 +2514,12 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (fixedViewport(paneId) && reported) return { ...reported, x: rect.x + reported.x, y: rect.y + reported.y }
     return { paneId: pane.id, x: rect.x + FLOAT_CONTENT_INSET, y: rect.y + FLOAT_HEADER + FLOAT_CONTENT_VERTICAL_INSET, width: Math.max(1, rect.width - FLOAT_CONTENT_INSET * 2), height: Math.max(1, rect.height - FLOAT_HEADER - FLOAT_CONTENT_VERTICAL_INSET * 2) }
   }
+  let pageRadius = (clientId: string, paneId: string) => {
+    if (model.clients.find(client => client.id === clientId)?.zoomedPaneId) return 0
+    let { window } = paneById(model, paneId)
+    if (window.floating?.some(item => item.paneId === paneId)) return FLOAT_PAGE_RADIUS
+    return window.layout?.kind === 'split' ? SPLIT_PAGE_RADIUS : 0
+  }
   let prepareFloats = (client: Client, live: LiveClient) => {
     let window = model.sessions.flatMap(session => session.windows).find(window => window.id === client.windowId)
     let visible = client.zoomedPaneId ? [] : window?.floating ?? []
@@ -2710,7 +2716,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         let fitted = persona ? fittedDeviceBounds(bounds, persona) : { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.max(1, Math.round(bounds.width)), height: Math.max(1, Math.round(bounds.height)), scale: undefined }
         if (!fixedSize) live.view.setBounds({ x: fitted.x, y: fitted.y, width: fitted.width, height: fitted.height })
         let shape = persona ? deviceScreenShape(persona, fitted) : undefined
-        live.view.setBorderRadius(shape ? Math.round(shape.radius) : 0)
+        live.view.setBorderRadius(shape ? Math.round(shape.radius) : fixedSize ? 0 : pageRadius(viewer.id, tabId))
         if (shape) {
           if (!live.camera) {
             live.camera = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
@@ -2747,7 +2753,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
           live.remoteFrame = new View()
           // A backing layer is required for Electron to mask native child layers.
           live.remoteFrame.setBackgroundBlur(0)
-          live.remoteFrame.setBorderRadius(1)
           live.parent.contentView.removeChildView(live.view)
           live.remoteFrame.addChildView(live.view)
           live.parent.contentView.addChildView(live.remoteFrame)
@@ -2756,7 +2761,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         let x = viewportPanMetrics(fixedSize.width, width), y = viewportPanMetrics(fixedSize.height, height)
         let scrollX = Math.min(Math.max(x.min, bounds?.scrollX ?? 0), x.max)
         let scrollY = Math.min(Math.max(y.min, bounds?.scrollY ?? 0), y.max)
-        live.remoteFrame?.setBounds({ x: Math.round(area.x), y: Math.round(area.y), width, height })
+        live.remoteFrame.setBorderRadius(Math.max(1, viewer && target === viewer.live.window ? pageRadius(viewer.id, tabId) : 0))
+        live.remoteFrame.setBounds({ x: Math.round(area.x), y: Math.round(area.y), width, height })
         live.view.setBounds({ x: x.center - Math.round(scrollX), y: y.center - Math.round(scrollY), width: fixedSize.width, height: fixedSize.height })
       }
       live.inputLock?.refresh()
@@ -2985,10 +2991,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let chrome = new WebContentsView({ webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } })
     window.contentView.addChildView(chrome)
     let linkPreview = new WebContentsView({ webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } })
-    linkPreview.setVisible(false)
+    linkPreview.setVisible(false); linkPreview.setBorderRadius(POPUP_RADIUS)
     window.contentView.addChildView(linkPreview)
     let tabTooltip = new WebContentsView({ webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } })
-    tabTooltip.setVisible(false)
+    tabTooltip.setVisible(false); tabTooltip.setBorderRadius(POPUP_RADIUS)
     window.contentView.addChildView(tabTooltip)
     if (process.env.BMUX_TRACE_CLIENT_STARTUP === '1') for (let [name, view] of [['chrome', chrome], ['link preview', linkPreview], ['tab tooltip', tabTooltip]] as const) {
       view.webContents.on('did-finish-load', () => trace(`${name} loaded`))

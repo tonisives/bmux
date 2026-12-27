@@ -54,8 +54,10 @@ let expectCoveredCorners = async (pageUrl: string, screenshotPath: string, insid
       }
       return {
         border: color(bounds.width / 2, -37),
-        frameCorners: [[-3, -35], [bounds.width + 2, -35], [-3, bounds.height + 4], [bounds.width + 2, bounds.height + 4]].map(([x, y]) => color(x, y)),
-        corners: [[0, 0], [bounds.width - 1, 0], [0, bounds.height / 2], [bounds.width - 1, bounds.height - 1]].map(([x, y]) => color(x, y)),
+        // On the 2.25px border, on the diagonal of each 16px frame corner.
+        frameCorners: [[-1, -33], [bounds.width, -33], [-1, bounds.height + 2], [bounds.width, bounds.height + 2]].map(([x, y]) => color(x, y)),
+        // Just inside each 8px page corner.
+        corners: [[4, 4], [bounds.width - 5, 4], [0, bounds.height / 2], [bounds.width - 5, bounds.height - 5]].map(([x, y]) => color(x, y)),
         well: [[-2, bounds.height / 2], [bounds.width + 1, bounds.height / 2], [bounds.width / 2, -3], [bounds.width / 2, bounds.height + 2]].map(([x, y]) => color(x, y)),
       }
     }, { pageUrl, screenshotPath })
