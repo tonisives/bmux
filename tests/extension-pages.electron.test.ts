@@ -10,10 +10,13 @@ test('an extension installed in a background profile opens its setup page and an
   let files = {
     'manifest.json': JSON.stringify({ manifest_version: 3, name: 'Wallet fixture', version: '1.0', permissions: ['storage'], background: { service_worker: 'background.js' }, content_scripts: [{ matches: ['http://127.0.0.1/*'], js: ['content.js'] }] }),
     'background.js': `
-      let setup = chrome.tabs.create({ active: true, url: './index.html#/setup' })
-      chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+      // webextension-polyfill picks Chromium's browser object over chrome.
+      let api = globalThis.browser?.runtime?.id ? globalThis.browser : chrome
+      api.windows.onFocusChanged.addListener(() => {})
+      let setup = api.tabs.create({ active: true, url: './index.html#/setup' })
+      api.runtime.onMessage.addListener((message, _sender, reply) => {
         if (message.type !== 'connect') return
-        setup.then(tab => chrome.windows.create({ type: 'popup', url: 'notification.html#/connect' }).then(window => reply({ tab: typeof tab.id, window: typeof window.id })))
+        setup.then(tab => api.windows.create({ type: 'popup', url: 'notification.html#/connect' }).then(window => reply({ tab: typeof tab.id, window: typeof window.id })))
           .catch(error => reply({ error: error.message }))
         return true
       })
