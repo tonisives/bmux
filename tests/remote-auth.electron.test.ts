@@ -183,6 +183,17 @@ test('remote web Account preserves Apple linking and the responsive session work
     await expect(row).not.toHaveAttribute('aria-current', 'true')
     await page.screenshot({ path: info.outputPath('remote-web-portrait.png') })
     await resize(1280, 800)
+    // Account pages keep the node list, and returning reopens the same session.
+    let opens = () => signals.filter(message => message.type === 'open'), opened = opens().length
+    await library.getByRole('button', { name: 'Open Comparison', exact: true }).click()
+    await expect.poll(() => opens().length).toBe(opened + 1)
+    await library.getByRole('button', { name: 'Add box', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Add box', level: 2, exact: true })).toBeVisible()
+    await expect(row).toBeVisible()
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Session viewer', exact: true })).toBeVisible()
+    await expect.poll(() => opens().length).toBe(opened + 2)
+    expect(opens().at(-1)).toMatchObject({ session: 'research' })
     await library.getByRole('button', { name: 'Add box', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Add box', level: 2, exact: true })).toBeVisible()
     await page.getByRole('radio', { name: 'Self-hosted', exact: true }).check()
@@ -208,6 +219,8 @@ test('remote web Account preserves Apple linking and the responsive session work
     await expect(page.getByText('Demo', { exact: true })).toHaveCount(0)
     pro = false
     await page.reload()
+    await expect(page.getByRole('heading', { name: 'Account', level: 2, exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open Quotes to collect', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Sessions', exact: true }).click()
     await expect(page.getByRole('complementary', { name: 'Demo sessions', exact: true })).toContainText('2 nodes · 4 browsers')
     await expect(page.getByRole('button', { name: 'Sign in with Google', exact: true })).toHaveCount(0)

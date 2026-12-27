@@ -10,6 +10,7 @@
 :global(th), :global(td) { border-bottom: 1px solid #2a2a2a; padding: 12px; white-space: nowrap; }
 :global(th) { color: #a3a3a3; font-size: 12px; font-weight: 500; }
 .main { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.main[hidden] { display: none; }
 .header { flex: 0 0 56px; display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid #2a2a2a; }
 .brand { display: inline-flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none; font-size: 20px; font-weight: 650; letter-spacing: -.04em; }
 .headerLabel { color: #a3a3a3; font-size: 13px; }
