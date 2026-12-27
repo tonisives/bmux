@@ -278,8 +278,7 @@ let install = (): PageVim => {
   }
   window.addEventListener('keydown', event => {
     if (event.isComposing || event.repeat) return
-    let element = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined, native = element && typingField(element)
-    if (event.key === 'Escape' && event.isTrusted && pageMotions && native && !active && !motions.on) { motions.leave(event, native); return }
+    let element = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined
     if (!shortcuts.some(binding => matchesBinding(binding, { key: event.key, code: event.code, meta: event.metaKey, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, platform)) || !shortcut(element ?? null)) return
     event.preventDefault(); event.stopImmediatePropagation()
   }, true)

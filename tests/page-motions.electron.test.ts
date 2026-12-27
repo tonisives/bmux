@@ -201,9 +201,22 @@ test('Shift+Enter on a link asks beside it how to open it, and fields lead back 
   // The shortcut goes back and forth between typing and Normal mode.
   await comment.click(); await page.keyboard.press('Control+e'); await expect(overlay()).toHaveCount(1)
   await page.keyboard.press('Control+e'); await expect(overlay()).toHaveCount(0); await expect(comment).toBeFocused()
-  await secret.click(); await page.keyboard.press('Escape'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
-  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
   await secret.click(); await page.keyboard.press('Control+e'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
+  // Once on, Escape comes back from a field the mouse opened.
+  await secret.click(); await expect(overlay()).toHaveCount(0); await page.keyboard.press('Escape'); await expect(secret).not.toBeFocused(); await expect(overlay()).toHaveCount(1)
+})
+
+test('writing in a field and pressing Escape does not start the mode', async ({ desktop }) => {
+  await launch(desktop, true)
+  let comment = page.locator('#comment')
+  await comment.fill('one two'); await comment.dblclick(); await page.keyboard.type('three')
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500)
+  await expect(overlay()).toHaveCount(0); await expect(comment).toBeFocused()
+  await page.keyboard.press('Control+e'); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL'); await expect(comment).not.toBeFocused()
+  // Leaving the mode with the shortcut turns it off for Escape as well.
+  await page.keyboard.press('Control+e'); await expect(comment).toBeFocused()
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500)
+  await expect(overlay()).toHaveCount(0); await expect(comment).toBeFocused()
 })
 
 // Quartz events follow the first responder, like a real keyboard. Input sent to a page skips that.
