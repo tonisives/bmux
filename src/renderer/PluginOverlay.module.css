@@ -123,7 +123,7 @@
 .resize[data-edge="top"], .resize[data-edge="bottom"] { left: 12px; right: 12px; height: 4px; cursor: ns-resize; }
 .resize[data-edge="top"] { top: 0; }
 .resize[data-edge="bottom"] { bottom: 0; }
-.resize[data-edge="top-left"], .resize[data-edge="top-right"] { top: 0; width: 4px; height: 4px; }
+.resize[data-edge="top-left"], .resize[data-edge="top-right"] { top: 0; width: 8px; height: 8px; }
 .resize[data-edge="top-left"] { left: 0; cursor: nwse-resize; }
 .resize[data-edge="top-right"] { right: 0; cursor: nesw-resize; }
 .viewportForm { display: grid; gap: 12px; margin-top: 16px; }
