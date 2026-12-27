@@ -1884,7 +1884,7 @@ let PluginList = ({ compact = false, matches, browsingPrompt = false }: { compac
 let PluginDeliverySummary = () => {
   let { state } = useUI()
   let plugins = state.plugins?.filter(plugin => plugin.sent !== undefined) ?? []
-  return <section className={css.settingsGroup} data-setting-id="plugin-summary" aria-label="Plugin summary"><h3>Plugin summary</h3>
+  return <section className={css.settingsGroup} aria-label="Plugin summary"><h3>Plugin summary</h3>
     {plugins.length ? <><p>{plugins.reduce((total, plugin) => total + (plugin.sent ?? 0), 0)} sent</p>{plugins.map(plugin => <p key={plugin.id}>{plugin.name} · {plugin.sent} sent{plugin.error && <span className={css.error}> · {plugin.error}</span>}</p>)}</> : <p>No plugin deliveries yet.</p>}
   </section>
 }
@@ -4283,7 +4283,6 @@ type SettingsTab = 'general' | 'appearance' | 'memory' | 'keyboard' | 'labs'
 type SettingsSearchItem = { tab: SettingsTab; label: string; section?: string; keywords?: string; target: string }
 let SETTINGS_TABS: { id: SettingsTab; label: string }[] = [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'memory', label: 'Memory' }, { id: 'keyboard', label: 'Keyboard' }, { id: 'labs', label: 'Labs' }]
 let SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
-  { tab: 'general', label: 'Plugin summary', keywords: 'sent deliveries activity', target: '[data-setting-id="plugin-summary"]' },
   { tab: 'general', label: 'About bmux', section: 'Build information', keywords: 'version build commit date timestamp', target: '[data-setting-id="build-info"]' },
   { tab: 'general', label: 'Normal session search app', section: 'Search apps', keywords: 'search engine', target: '[name="searchApps.normal"]' },
   { tab: 'general', label: 'Private session search app', section: 'Search apps', keywords: 'search engine', target: '[name="searchApps.private"]' },
@@ -4313,24 +4312,27 @@ let BuildInformation = () => {
     <dl className={css.buildDetails}><dt>Version</dt><dd>{version}</dd><dt>Commit</dt><dd>{revision}</dd><dt>Built at (UTC)</dt><dd>{builtAt}</dd></dl>
   </section>
 }
+let vimEditingHelp = 'Vim motions in URL bars, tab and session names. Click the Vim hint in website text fields to open an editor.'
+let accessibilityHelp = 'Lets screen readers and other accessibility tools inspect page controls.'
+let lazyRestoreHelp = 'Applies on the next launch. Agent commands and background profiles still load their pages.'
+let idleUnloadHelp = 'Unloads hidden, inactive pages. Unsaved page state can be lost; use Keep Page Loaded for important windows.'
+let backgroundPagesHelp = 'Older hidden pages unload first and reload when used. Active tasks, edited forms and Keep Page Loaded pages stay loaded.'
+let SettingHelp = ({ text }: { text: string }) => <span className={css.settingHelp} title={text} aria-hidden="true" />
 let GeneralSettings = ({ changeSetting, makeDefault, matches }: { changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; makeDefault: () => void; matches?: Set<string> }) => {
   let { state } = useUI()
   let prepareMedia = useMediaPreparation()
   let show = (target: string) => !matches || matches.has(target)
   return <>
     {show('[data-setting-id="build-info"]') && <BuildInformation />}
-    {show('[data-setting-id="plugin-summary"]') && <PluginDeliverySummary />}
     {(show('[name="searchApps.normal"]') || show('[name="searchApps.private"]')) && <section className={css.settingsGroup} aria-label="Search apps"><h3>Search apps</h3>
       {show('[name="searchApps.normal"]') && <label className={css.settingsRow}><span>Normal session search app</span><select name="searchApps.normal" value={state.searchApps?.normal ?? DEFAULT_SEARCH_APPS.normal} onChange={changeSetting}><SearchAppOptions /></select></label>}
       {show('[name="searchApps.private"]') && <label className={css.settingsRow}><span>Private session search app</span><select name="searchApps.private" value={state.searchApps?.private ?? DEFAULT_SEARCH_APPS.private} onChange={changeSetting}><SearchAppOptions /></select></label>}
     </section>}
     {show('[name="vimEditing"]') && <section className={css.settingsGroup} aria-label="Text editing"><h3>Text editing</h3>
-      <label className={css.settingsRow}><span>Vim editing</span><input type="checkbox" name="vimEditing" checked={state.vimEditing !== false} onChange={changeSetting} /></label>
-      <p className={css.settingsHint}>Use Vim motions in URL bars and tab/session names. Click the Vim hint in website text fields to open an editor. Customize the vim-editor shortcut in your keyboard configuration.</p>
+      <label className={css.settingsRow}><span>Vim editing<SettingHelp text={vimEditingHelp} /></span><input type="checkbox" name="vimEditing" aria-description={vimEditingHelp} checked={state.vimEditing !== false} onChange={changeSetting} /></label>
     </section>}
     {show('[name="accessibility"]') && <section className={css.settingsGroup} aria-label="Accessibility"><h3>Accessibility</h3>
-      <label className={css.settingsRow}><span>Allow page inspection</span><input type="checkbox" name="accessibility" checked={state.accessibility === true} onChange={changeSetting} /></label>
-      <p className={css.settingsHint}>Lets screen readers and other accessibility tools inspect page controls.</p>
+      <label className={css.settingsRow}><span>Allow page inspection<SettingHelp text={accessibilityHelp} /></span><input type="checkbox" name="accessibility" aria-description={accessibilityHelp} checked={state.accessibility === true} onChange={changeSetting} /></label>
     </section>}
     {show('[data-setting-id="media-devices"]') && <section className={css.settingsGroup} data-setting-id="media-devices" aria-label="Camera and microphone"><h3>Camera and microphone</h3>
       <MediaDeviceTest devices={['video', 'audio']} prepare={prepareMedia} buttonClassName={css.settingsDefaultBrowser} />
@@ -4363,12 +4365,9 @@ let MemorySettings = ({ changeSetting, matches }: { changeSetting: (event: Chang
   let limit = state.memory?.maxLoadedBackgroundPages ?? 8
   let show = (target: string) => !matches || matches.has(target)
   return <>
-    {show('[name="memory.lazyRestore"]') && <><label className={css.settingsRow}><span>Load inactive sessions on demand</span><input type="checkbox" name="memory.lazyRestore" checked={state.memory?.lazyRestore !== false} onChange={changeSetting} /></label>
-    <p className={css.settingsHint}>Applies on the next launch. Agent commands load pages when addressed. Background profiles still start normally.</p></>}
-    {show('[name="memory.idleUnloadMinutes"]') && <><label className={css.settingsRow}><span>Unload idle pages</span><select name="memory.idleUnloadMinutes" value={minutes} onChange={changeSetting}><option value="0">Off</option><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option>{![0, 5, 15, 30, 60].includes(minutes) && <option value={minutes}>After {minutes} minutes</option>}</select></label>
-    <p className={css.settingsHint}>Only hidden, inactive pages that pass safety checks are unloaded. Page memory and JavaScript state cannot always be restored; use Keep Page Loaded for important windows.</p></>}
-    {show('[name="memory.maxLoadedBackgroundPages"]') && <><label className={css.settingsRow}><span>Loaded background pages</span><select name="memory.maxLoadedBackgroundPages" value={limit} onChange={changeSetting}><option value="0">Unlimited</option>{[2, 4, 8, 16, 32].map(value => <option key={value} value={value}>{value} pages</option>)}{![0, 2, 4, 8, 16, 32].includes(limit) && <option value={limit}>{limit} pages</option>}</select></label>
-    <p className={css.settingsHint}>Older hidden pages unload first and reload when used. Visible pages, active tasks, edited forms, and pages marked Keep Page Loaded stay loaded. Background profiles share this limit.</p></>}
+    {show('[name="memory.lazyRestore"]') && <label className={css.settingsRow}><span>Load inactive sessions on demand<SettingHelp text={lazyRestoreHelp} /></span><input type="checkbox" name="memory.lazyRestore" aria-description={lazyRestoreHelp} checked={state.memory?.lazyRestore !== false} onChange={changeSetting} /></label>}
+    {show('[name="memory.idleUnloadMinutes"]') && <label className={css.settingsRow}><span>Unload idle pages<SettingHelp text={idleUnloadHelp} /></span><select name="memory.idleUnloadMinutes" aria-description={idleUnloadHelp} value={minutes} onChange={changeSetting}><option value="0">Off</option><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option>{![0, 5, 15, 30, 60].includes(minutes) && <option value={minutes}>After {minutes} minutes</option>}</select></label>}
+    {show('[name="memory.maxLoadedBackgroundPages"]') && <label className={css.settingsRow}><span>Loaded background pages<SettingHelp text={backgroundPagesHelp} /></span><select name="memory.maxLoadedBackgroundPages" aria-description={backgroundPagesHelp} value={limit} onChange={changeSetting}><option value="0">Unlimited</option>{[2, 4, 8, 16, 32].map(value => <option key={value} value={value}>{value} pages</option>)}{![0, 2, 4, 8, 16, 32].includes(limit) && <option value={limit}>{limit} pages</option>}</select></label>}
   </>
 }
 let KeyboardSettings = ({ prefix, currentPrefix, changePrefix, savePrefix, edit, matches }: { prefix: string; currentPrefix?: string; changePrefix: (event: ChangeEvent<HTMLInputElement>) => void; savePrefix: () => void; edit: () => void; matches?: Set<string> }) => <>
@@ -4380,10 +4379,8 @@ let LabsSettings = ({ changeSetting, matches }: { changeSetting: (event: ChangeE
   let { state } = useUI()
   if (matches && !matches.has('[name="labs.pageMotions"]')) return null
   let shortcut = Object.entries(state.keyboard?.shortcuts ?? DEFAULT_KEYBOARD.shortcuts).find(([, binding]) => shortcutAction(binding) === 'vim-editor')?.[0]
-  return <>
-    <label className={css.settingsRow}><span>Vim motions on pages</span><input type="checkbox" name="labs.pageMotions" checked={state.labs?.pageMotions === true} onChange={changeSetting} /></label>
-    <p className={css.settingsHint}>{shortcut ? `Press ${shortcut} on a page to start. Escape exits.` : 'Bind the vim-editor shortcut to start.'}</p>
-  </>
+  let help = shortcut ? `Press ${shortcut} on a page to start. Escape exits.` : 'Bind the vim-editor shortcut to start.'
+  return <label className={css.settingsRow}><span>Vim motions on pages<SettingHelp text={help} /></span><input type="checkbox" name="labs.pageMotions" aria-description={help} checked={state.labs?.pageMotions === true} onChange={changeSetting} /></label>
 }
 type SettingsSearchResultsProps = { results: SettingsSearchItem[]; changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; makeDefault: () => void; prefix: string; currentPrefix?: string; changePrefix: (event: ChangeEvent<HTMLInputElement>) => void; savePrefix: () => void; edit: () => void }
 let SettingsSearchResults = ({ results, changeSetting, makeDefault, prefix, currentPrefix, changePrefix, savePrefix, edit }: SettingsSearchResultsProps) => {
