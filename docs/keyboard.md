@@ -311,8 +311,9 @@ scrolling and text-input demonstration.
 Turn on **Vim motions on pages** in Settings > Labs (`labs.pageMotions: true`).
 Press the `vim-editor` shortcut to start and Escape to exit; after a search, the
 first Escape clears the highlights. Starting again resumes where you left off.
-While you type in a text field, the shortcut or Escape starts Normal mode at the
-caret, unless the website uses Escape itself. The shortcut again goes back to typing.
+While you type in a text field, the shortcut starts Normal mode at the caret, and
+pressing it again goes back to typing. Escape never starts the mode. Once it is on,
+Escape in a field returns to Normal mode, unless the website uses Escape itself.
 The mode stays on when a link leads to another page, and a pane or window opened
 from a link starts with it.
 

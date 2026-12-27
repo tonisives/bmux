@@ -1051,7 +1051,7 @@ export let createPageMode = (options: Options) => {
       clearTimeout(timer); leaving = undefined
       let active = deepActive()
       if (options.editing() || active === field && event.defaultPrevented || active !== field && active && typingField(active)) return
-      resume(field, true)
+      resume(field, false)
     }
   }
   for (let type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, event => { event.stopPropagation(); schedule() })
@@ -1070,7 +1070,6 @@ export let createPageMode = (options: Options) => {
     exit,
     restart: () => restart(),
     resume,
-    leave,
     copy: (linewise: boolean) => {
       let ranges = view.state.selection.ranges.map(({ from, to }) => {
         if (!linewise) return { from, to }
