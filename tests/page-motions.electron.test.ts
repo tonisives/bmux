@@ -378,6 +378,53 @@ test('sections share edges, one section has no border, and buttons without text 
   await expect(overlay().locator('.frame')).toHaveCount(0)
 })
 
+test('the cursor hovers links and rows like a mouse, and numbers stay beside a cropped picture', async ({ desktop }, info) => {
+  await launch(desktop, true)
+  await page.evaluate(() => {
+    let style = new CSSStyleSheet(), main = document.querySelector('main')!, add = (html: string) => main.insertAdjacentHTML('beforeend', html)
+    style.replaceSync('#target a:hover{background:gold} #row button{visibility:hidden} #row:hover button{visibility:visible} #photo{display:block;position:relative;height:120px;overflow:hidden} #photo img{position:absolute;left:-90px;width:680px;height:120px}')
+    document.adoptedStyleSheets = [style]
+    main.style.marginLeft = '160px'
+    document.querySelector('table')!.remove()
+    document.querySelector<HTMLElement>('#target a')!.title = 'Opens the journal'
+    add('<p id="row">row words <button type="button">Archive</button></p><p><a id="card" href="/next">card link</a></p><p id="under">under the card</p><a id="photo" href="/photo"><img alt=""></a><button id="like" type="button" aria-label="Like"><svg width="16" height="16"></svg></button><p>last words</p>')
+    document.querySelector('#row button')!.addEventListener('click', () => { document.title = 'archived' })
+    // A tooltip that lies over the next line until the mouse has left its link for a moment.
+    let card = document.querySelector<HTMLElement>('#card')!, tip = document.createElement('div')
+    tip.setAttribute('role', 'tooltip'); tip.textContent = 'About the card'; tip.style.cssText = 'position:absolute;width:400px;height:70px;background:navy'
+    card.addEventListener('mouseenter', () => { tip.style.left = `${card.offsetLeft}px`; tip.style.top = `${card.offsetTop + 24}px`; document.body.append(tip) })
+    card.addEventListener('mouseleave', () => setTimeout(() => tip.remove(), 600))
+  })
+  let hovers = (selector: string) => expect.poll(() => page.evaluate(selector => !!document.querySelector(`${selector}:hover`), selector))
+  await start()
+  await find('journal link'); await hovers('#target a').toBe(true)
+  await expect(overlay().locator('.tip')).toHaveText('Opens the journal')
+  await page.screenshot({ path: info.outputPath('page-hover.png') })
+  // The system would show the title a second time, beside the real mouse.
+  await expect(page.locator('#target a')).toHaveAttribute('title', '')
+  await page.keyboard.type('0'); await hovers('#target a').toBe(false); await hovers('#target').toBe(true)
+  await expect(page.locator('#target a')).toHaveAttribute('title', 'Opens the journal')
+  await expect(overlay().locator('.tip')).toHaveCount(0)
+  // A button that shows only on hover is a place to go.
+  await find('row words'); await expect(page.locator('#row button')).toBeVisible()
+  await expect.poll(async () => { await page.keyboard.type('$'); return overlay().locator('.cursor').evaluate(cursor => cursor.getBoundingClientRect().left) }).toBeGreaterThan(await page.locator('#row button').evaluate(button => button.getBoundingClientRect().left))
+  await page.keyboard.press('Enter'); await expect.poll(() => page.title()).toBe('archived')
+  await find('card link'); await expect(page.getByRole('tooltip')).toBeVisible()
+  await page.keyboard.type('jyy'); await expect.poll(copied).toBe('under the card\n')
+  // The page is read again while the tooltip covers the cursor, which must not send it back to the link.
+  await expect(page.getByRole('tooltip')).toHaveCount(0); await hovers('#under').toBe(true)
+  // The picture is wider than its frame, which starts where the text does.
+  let left = await page.locator('#under').evaluate(element => element.getBoundingClientRect().left)
+  await expect.poll(() => overlay().locator('.number').evaluateAll(numbers => Math.min(...numbers.map(number => parseFloat((number as HTMLElement).style.left))))).toBeGreaterThan(left - 12)
+  await page.keyboard.type('j'); await hovers('#photo').toBe(true)
+  await expect.poll(() => overlay().locator('.cursor').evaluate(cursor => cursor.getBoundingClientRect().left)).toBeGreaterThanOrEqual(left)
+  // The real mouse takes over until the next key.
+  let words = (await page.locator('#wrapped').boundingBox())!
+  await page.mouse.move(words.x + words.width / 2, words.y + words.height / 2, { steps: 4 }); await hovers('#wrapped').toBe(true)
+  await page.keyboard.type('k'); await hovers('#under').toBe(true)
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0); await hovers('body').toBe(false)
+})
+
 test('insert opens a search button, Enter toggles a task, and the cursor is remembered', async ({ desktop }) => {
   await launch(desktop, true, '/sections', '#open')
   await startSections()

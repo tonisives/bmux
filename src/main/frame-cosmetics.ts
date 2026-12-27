@@ -11,6 +11,7 @@ type Options = {
   focusSource?: string
   clipboard?: (text?: string) => Promise<string>
   openLink?: () => Promise<boolean>
+  hover?: (point: { x: number; y: number }) => void
   motions?: () => boolean
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<any>
   enabled: () => boolean
@@ -167,9 +168,17 @@ export let createFrameCosmetics = (options: Options) => {
     let session = sessions.get(sessionId ?? '')
     if (!session) return
     if (method === 'Runtime.bindingCalled' && params.name === 'bmuxVimClipboard' && options.clipboard) {
-      if (![...session.keyboard?.values() ?? []].some(context => context.contextId === params.executionContextId)) return
+      let frameId = [...session.keyboard ?? []].find(([, context]) => context.contextId === params.executionContextId)?.[0]
+      if (!frameId) return
       try {
         let request = JSON.parse(params.payload)
+        if (request.operation === 'hover') {
+          let { point } = request
+          // Outside the page nothing is hovered.
+          if (!point) options.hover?.({ x: -1, y: -1 })
+          else if (Number.isFinite(point.x) && Number.isFinite(point.y)) void framePoint(session, frameId, point.x, point.y).then(point => options.hover?.(point)).catch(() => undefined)
+          return
+        }
         if (!Number.isSafeInteger(request.id) || !['read', 'write', 'link'].includes(request.operation) || (request.operation === 'write' && typeof request.text !== 'string')) return
         let answer = request.operation === 'link' ? (options.openLink?.() ?? Promise.resolve(false)).then(shown => shown ? 'shown' : '', () => '') : options.clipboard(request.operation === 'write' ? request.text : undefined)
         void answer.then(text => options.send('Runtime.evaluate', { contextId: params.executionContextId, expression: `globalThis.bmuxVimClipboardResolve(${request.id}, ${JSON.stringify(text)})`, timeout: 1000 }, session.id)).catch(() => undefined)
