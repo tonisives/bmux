@@ -354,12 +354,35 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let profileProxyTests: PublicState['profileProxyTests'] = {}
   let profileProxyFailures: PublicState['profileProxyFailures'] = {}
   let extensionWindows = new Set<BrowserWindow>()
+  let openExtensionWindow = async (profileId: string, details: { url?: string | string[]; width?: number; height?: number; focused?: boolean }): Promise<BrowserWindow> => {
+    let url = Array.isArray(details.url) ? details.url[0] : details.url
+    if (!url) throw new Error('Extension window URL is required')
+    let parsed = new URL(url)
+    let privateOwner = model.sessions.find(item => item.private && profileId.startsWith(`private:${item.id}:`))
+    let session = privateOwner ? browserSession(profileId.slice(`private:${privateOwner.id}:`.length), privateOwner.id) : browserSession(profileId)
+    if (parsed.protocol !== 'chrome-extension:' || !session.extensions.getExtension(parsed.hostname)) throw new Error('Only installed extension pages can open extension windows')
+    let window = new BrowserWindow({ show: false, width: Math.max(320, Math.min(1200, details.width ?? 420)), height: Math.max(240, Math.min(1000, details.height ?? 640)), webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    extensionWindows.add(window)
+    window.on('closed', () => extensionWindows.delete(window))
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event, target) => { let next = new URL(target); if (next.protocol !== parsed.protocol || next.hostname !== parsed.hostname) event.preventDefault() })
+    extensions.track(profileId, window.webContents, window, true)
+    try { await window.loadURL(url) } catch (error) { window.destroy(); throw error }
+    if (details.focused !== false) { window.show(); window.focus() } else window.showInactive()
+    return window
+  }
   let extensions = createExtensions(dataDirectory, profileId => ({
     createTab: async details => {
       let client = model.clients.find(client => client.id === focusedClientId)
       let pane = client?.paneId ? paneById(model, client.paneId).pane : undefined
       let owner = pane && paneById(model, pane.id).session
-      if (!pane || (owner?.private ? `private:${owner.id}:${paneConnectionId(pane)}` : paneConnectionId(pane)) !== profileId) throw new Error('Select a pane in the extension profile first')
+      let selected = !!pane && (owner?.private ? `private:${owner.id}:${paneConnectionId(pane)}` : paneConnectionId(pane)) === profileId
+      // Panes only hold websites. An extension in another profile must not take focus.
+      if (details.url?.startsWith('chrome-extension:')) {
+        let window = await openExtensionWindow(profileId, { url: details.url, width: 1000, height: 760, focused: details.active !== false && selected && !!BaseWindow.getFocusedWindow() })
+        return [window.webContents, window]
+      }
+      if (!pane || !selected) throw new Error('Select a pane in the extension profile first')
       let tab = await execute({ method: 'tab.create', args: { pane: pane.id, url: details.url ?? 'about:blank', ...(details.active !== false ? { client: client!.id } : {}) } }) as { id: string }
       let live = tabs.get(tab.id)!
       return [live.contents, live.parent]
@@ -374,23 +397,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (target && !contents.isDestroyed()) void execute({ method: 'tab.close', args: { tab: target[0] } }).catch(() => undefined)
       if (!target) { let window = [...extensionWindows].find(window => !window.isDestroyed() && window.webContents === contents); window?.close() }
     },
-    createWindow: async details => {
-      let url = Array.isArray(details.url) ? details.url[0] : details.url
-      if (!url) throw new Error('Extension window URL is required')
-      let parsed = new URL(url)
-      let privateOwner = model.sessions.find(item => item.private && profileId.startsWith(`private:${item.id}:`))
-      let session = privateOwner ? browserSession(profileId.slice(`private:${privateOwner.id}:`.length), privateOwner.id) : browserSession(profileId)
-      if (parsed.protocol !== 'chrome-extension:' || !session.extensions.getExtension(parsed.hostname)) throw new Error('Only installed extension pages can open extension windows')
-      let window = new BrowserWindow({ show: false, width: Math.max(320, Math.min(1200, details.width ?? 420)), height: Math.max(240, Math.min(1000, details.height ?? 640)), webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false } })
-      extensionWindows.add(window)
-      window.on('closed', () => extensionWindows.delete(window))
-      window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      window.webContents.on('will-navigate', (event, target) => { let next = new URL(target); if (next.protocol !== parsed.protocol || next.hostname !== parsed.hostname) event.preventDefault() })
-      extensions.track(profileId, window.webContents, window, true)
-      try { await window.loadURL(url) } catch (error) { window.destroy(); throw error }
-      if (details.focused !== false) { window.show(); window.focus() } else window.showInactive()
-      return window
-    },
+    createWindow: details => openExtensionWindow(profileId, details),
     removeWindow: window => { if (extensionWindows.has(window as BrowserWindow)) window.close() },
     requestPermissions: async () => false,
     choosePasskey: (contents, request) => choosePasskey(contents, request),
