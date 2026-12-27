@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  electron-chrome-extensions@4.9.0: 9a3f9d7ddf05e6dd8700279304aae41bf619626dccd79bd43a6fc18f7d588af0
+  electron-chrome-extensions@4.9.0: 45c74e0fa6d57558b94bdaf1838718b7fc35b34af1f2312c171304ff5c1397d2
 
 importers:
 
@@ -208,7 +208,7 @@ importers:
         version: 4.9.130
       electron-chrome-extensions:
         specifier: 4.9.0
-        version: 4.9.0(patch_hash=9a3f9d7ddf05e6dd8700279304aae41bf619626dccd79bd43a6fc18f7d588af0)(supports-color@7.2.0)
+        version: 4.9.0(patch_hash=45c74e0fa6d57558b94bdaf1838718b7fc35b34af1f2312c171304ff5c1397d2)(supports-color@7.2.0)
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.9(supports-color@7.2.0)
@@ -4241,7 +4241,7 @@ snapshots:
       - electron-builder-squirrel-windows
       - supports-color
 
-  electron-chrome-extensions@4.9.0(patch_hash=9a3f9d7ddf05e6dd8700279304aae41bf619626dccd79bd43a6fc18f7d588af0)(supports-color@7.2.0):
+  electron-chrome-extensions@4.9.0(patch_hash=45c74e0fa6d57558b94bdaf1838718b7fc35b34af1f2312c171304ff5c1397d2)(supports-color@7.2.0):
     dependencies:
       debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:

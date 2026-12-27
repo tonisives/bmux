@@ -77,8 +77,10 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..ddbd79b0f83fb22ab2b17f30c4ade628
                connectNative: (application) => {
                  const port = new NativePort();
                  const receive = port._receive.bind(port);
-@@ -450,8 +460,37 @@
+@@ -450,8 +460,39 @@
          storage: {
++          // Extensions without the storage permission have no chrome.storage to extend.
++          shouldInject: () => !!chrome.storage,
            factory: (base) => {
              const local = base && base.local;
 +            const session = {
@@ -115,7 +117,7 @@ index 67d3be4b5026069ec4ae73c1fc6e661f8a19098e..ddbd79b0f83fb22ab2b17f30c4ade628
                // TODO: provide a backend for browsers to opt-in to
                managed: local,
                sync: local
-@@ -553,18 +592,29 @@
+@@ -553,18 +594,29 @@
                onBoundsChanged: new ExtensionEvent("windows.onBoundsChanged")
              };
            }
