@@ -7,9 +7,9 @@ let fixture = vi.hoisted(() => ({ store: {
   tabs: new Set<unknown>(), tabToWindow: new WeakMap(), windowToActiveTab: new WeakMap(),
   windowDetailsCache: new Map(), tabDetailsCache: new Map(),
   addWindow: vi.fn(), lastFocusedWindowId: undefined as number | undefined,
-}, selectTab: vi.fn(), handle: vi.fn(), queryTabs: vi.fn() }))
+}, selectTab: vi.fn(), handle: vi.fn(), queryTabs: vi.fn(), createWindow: vi.fn() }))
 vi.mock('electron-chrome-extensions', () => ({ ElectronChromeExtensions: class {
-  ctx = { store: fixture.store, router: { apiHandler: () => fixture.handle, getHandler: (name: string) => ({ callback: name === 'tabs.query' ? fixture.queryTabs : vi.fn() }) } }
+  ctx = { store: fixture.store, router: { apiHandler: () => fixture.handle, getHandler: (name: string) => ({ callback: name === 'tabs.query' ? fixture.queryTabs : name === 'windows.create' ? fixture.createWindow : vi.fn() }) } }
   selectTab = fixture.selectTab
 } }))
 
@@ -76,4 +76,16 @@ test('passkey prompts reach the requesting page only from the extension itself',
   expect(choosePasskey).toHaveBeenCalledExactlyOnceWith(contents, { origin: 'https://example.com', create: false, signedOut: true, securityKey: true })
   expect(choose(event('chrome-extension://vault/background.js'), 10, {})).toBeUndefined()
   expect(() => choose(event('https://example.com/'), 9, {})).toThrow('trusted extension contexts')
+})
+
+test('extension windows open pages given relative to the extension', () => {
+  fixture.handle.mockClear()
+  createExtensionCompatibility({ extensions: { on: vi.fn() } } as unknown as Session, {})
+  let create = fixture.handle.mock.calls.find(([name]) => name === 'windows.create')![1]
+  let event = { extension: { id: 'wallet' } }
+  let opened = (url?: string | string[]) => { fixture.createWindow.mockClear(); create(event, { url, width: 400 }); return fixture.createWindow.mock.calls[0] }
+  expect(opened('notification.html#/approval')).toEqual([event, { url: 'chrome-extension://wallet/notification.html#/approval', width: 400 }])
+  expect(opened(['./index.html'])).toEqual([event, { url: ['chrome-extension://wallet/index.html'], width: 400 }])
+  expect(opened('https://example.com/')).toEqual([event, { url: 'https://example.com/', width: 400 }])
+  expect(opened()).toEqual([event, { url: undefined, width: 400 }])
 })

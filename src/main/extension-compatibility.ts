@@ -39,6 +39,13 @@ export let createExtensionCompatibility = (session: Session, { choosePasskey, ..
     }
     return updateWindow(event, id, properties)
   })
+  // The pinned package resolves page paths for tabs.create but not for windows.create.
+  let createWindow = ctx.router.getHandler('windows.create').callback
+  handle('windows.create', (event, details: { url?: string | string[] } = {}) => {
+    let resolve = (url: string) => new URL(url, `chrome-extension://${event.extension.id}/`).href
+    let url = Array.isArray(details.url) ? details.url.map(resolve) : details.url && resolve(details.url)
+    return createWindow(event, { ...details, url })
+  })
   let trusted = (event: ExtensionEvent) => {
     let url = new URL(event.sender.getURL?.() ?? event.sender.scriptURL ?? 'about:blank')
     return url.protocol === 'chrome-extension:' && url.hostname === event.extension.id

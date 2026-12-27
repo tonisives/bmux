@@ -119,6 +119,10 @@ If the background process remains unavailable, disable and re-enable Bitwarden
 in the affected pane's profile, then reopen its popup. This retains its saved
 browser storage. Sign in or unlock that profile's vault and reload the login page.
 
+When an extension opens one of its own pages in a tab, such as a setup page, bmux
+shows it in a separate window. It takes focus only when you are using a pane in
+the same profile.
+
 For other unpacked extensions, use `extension load /absolute/path`. The directory
 must contain `manifest.json` and remain at that path between launches. Packaged
 CRX files are not supported. To remove an extension, use `extension remove ID`.
