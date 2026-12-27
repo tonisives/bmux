@@ -16,7 +16,8 @@ test('an extension installed in a background profile opens its setup page and an
       let setup = api.tabs.create({ active: true, url: './index.html#/setup' })
       api.runtime.onMessage.addListener((message, _sender, reply) => {
         if (message.type !== 'connect') return
-        setup.then(tab => api.windows.create({ type: 'popup', url: 'notification.html#/connect' }).then(window => reply({ tab: typeof tab.id, window: typeof window.id })))
+        Promise.all([setup, api.windows.getLastFocused()])
+          .then(([tab, last]) => api.windows.create({ type: 'popup', left: last.left, url: 'notification.html#/connect' }).then(window => reply({ tab: typeof tab.id, window: typeof window.id })))
           .catch(error => reply({ error: error.message }))
         return true
       })
@@ -45,6 +46,16 @@ test('an extension installed in a background profile opens its setup page and an
   let session = await rpc('new-session', { name: 'wallet', profile: profile.id })
   await rpc('new-window', { session: session.id, profile: profile.id, url })
   await expect.poll(() => !!pageAt(page => page.startsWith(url))).toBe(true)
-  await expect(pageAt(page => page.startsWith(url))!.locator('html')).toHaveAttribute('data-wallet', JSON.stringify({ tab: 'number', window: 'number' }))
-  await expect(pageAt(url => url === `${origin}/notification.html#/connect`)!.getByRole('heading', { name: 'Connect to site' })).toBeVisible()
+  let site = pageAt(page => page.startsWith(url))!
+  let approval = async () => {
+    await expect(site.locator('html')).toHaveAttribute('data-wallet', JSON.stringify({ tab: 'number', window: 'number' }))
+    let page = pageAt(url => url === `${origin}/notification.html#/connect`)!
+    await expect(page.getByRole('heading', { name: 'Connect to site' })).toBeVisible()
+    return page
+  }
+  let first = await approval()
+  await first.evaluate(() => { setTimeout(() => window.close()) })
+  await expect.poll(() => first.isClosed()).toBe(true)
+  await site.reload()
+  await approval()
 })

@@ -4,12 +4,12 @@ import { createExtensionCompatibility } from '../src/main/extension-compatibilit
 vi.mock('../src/main/hanzisize-extension', () => ({ createHanzisizeCompatibility: () => vi.fn() }))
 
 let fixture = vi.hoisted(() => ({ store: {
-  tabs: new Set<unknown>(), tabToWindow: new WeakMap(), windowToActiveTab: new WeakMap(),
+  tabs: new Set<unknown>(), windows: new Set<unknown>(), tabToWindow: new WeakMap(), windowToActiveTab: new WeakMap(),
   windowDetailsCache: new Map(), tabDetailsCache: new Map(),
   addWindow: vi.fn(), lastFocusedWindowId: undefined as number | undefined,
-}, selectTab: vi.fn(), handle: vi.fn(), queryTabs: vi.fn(), createWindow: vi.fn() }))
+}, selectTab: vi.fn(), handle: vi.fn(), queryTabs: vi.fn(), createWindow: vi.fn(), getWindow: vi.fn() }))
 vi.mock('electron-chrome-extensions', () => ({ ElectronChromeExtensions: class {
-  ctx = { store: fixture.store, router: { apiHandler: () => fixture.handle, getHandler: (name: string) => ({ callback: name === 'tabs.query' ? fixture.queryTabs : name === 'windows.create' ? fixture.createWindow : vi.fn() }) } }
+  ctx = { store: fixture.store, router: { apiHandler: () => fixture.handle, getHandler: (name: string) => ({ callback: name === 'tabs.query' ? fixture.queryTabs : name === 'windows.create' ? fixture.createWindow : name === 'windows.get' ? fixture.getWindow : vi.fn() }) } }
   selectTab = fixture.selectTab
 } }))
 
@@ -88,4 +88,23 @@ test('extension windows open pages given relative to the extension', () => {
   expect(opened(['./index.html'])).toEqual([event, { url: ['chrome-extension://wallet/index.html'], width: 400 }])
   expect(opened('https://example.com/')).toEqual([event, { url: 'https://example.com/', width: 400 }])
   expect(opened()).toEqual([event, { url: undefined, width: 400 }])
+})
+
+test('the last focused window falls back to one still open after an approval closes', () => {
+  fixture.handle.mockClear()
+  fixture.store.windows.clear()
+  fixture.getWindow.mockImplementation((_event, id) => ({ id }))
+  createExtensionCompatibility({ extensions: { on: vi.fn() } } as unknown as Session, {})
+  let last = fixture.handle.mock.calls.find(([name]) => name === 'windows.getLastFocused')![1]
+  let add = (id: number, visible: boolean) => { let window = { id, closed: false, isDestroyed: () => window.closed, isVisible: () => visible }; fixture.store.windows.add(window); return window }
+  expect(last({})).toBeNull()
+  let page = add(20, true)
+  add(21, false)
+  let approval = add(22, true)
+  fixture.store.lastFocusedWindowId = 22
+  expect(last({})).toEqual({ id: 22 })
+  approval.closed = true
+  expect(last({})).toEqual({ id: 20 })
+  page.closed = true
+  expect(last({})).toEqual({ id: 21 })
 })

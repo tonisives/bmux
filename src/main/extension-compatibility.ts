@@ -46,6 +46,16 @@ export let createExtensionCompatibility = (session: Session, { choosePasskey, ..
     let url = Array.isArray(details.url) ? details.url.map(resolve) : details.url && resolve(details.url)
     return createWindow(event, { ...details, url })
   })
+  // The pinned package remembers a closed window as the last focused one and then
+  // finds none. Use a window that is still open, preferring one on screen.
+  let getWindow = ctx.router.getHandler('windows.get').callback
+  let lastFocused = (event: ExtensionEvent) => {
+    let open = [...ctx.store.windows].filter(window => !window.isDestroyed())
+    let window = open.find(window => window.id === ctx.store.lastFocusedWindowId) ?? open.filter(window => window.isVisible()).at(-1) ?? open.at(-1)
+    return window ? getWindow(event, window.id) : null
+  }
+  handle('windows.getLastFocused', lastFocused)
+  handle('windows.getCurrent', lastFocused)
   let trusted = (event: ExtensionEvent) => {
     let url = new URL(event.sender.getURL?.() ?? event.sender.scriptURL ?? 'about:blank')
     return url.protocol === 'chrome-extension:' && url.hostname === event.extension.id
