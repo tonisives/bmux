@@ -353,7 +353,7 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} copies
     await chrome.getByRole('button', { name: 'Extensions', exact: true }).click()
     let panel = chrome.getByRole('dialog', { name: 'Extensions', exact: true })
     await panel.getByRole('tab', { name: 'Chrome extensions', exact: true }).click()
-    await panel.getByRole('button', { name: 'Details for Bitwarden Password Manager' }).click()
+    await panel.getByRole('button', { name: 'Bitwarden Password Manager', exact: true }).click()
     let details = panel.getByRole('region', { name: 'Extension details' })
     let share = details.getByRole('switch', { name: 'Share sign-in' })
     await expect(share).toBeChecked()

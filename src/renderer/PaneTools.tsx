@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChangeEvent } from 'react'
+import type { ChangeEvent, MouseEvent } from 'react'
 import type { DevicePlatform, DevicePreset, PublicState } from '../shared/types'
 import { connectionProfile, paneConnectionId } from '../shared/profile-connections'
 import { PROFILE_COLORS, profileHash, profileColor } from '../shared/profile-color'
@@ -29,6 +29,13 @@ export let PaneTools = ({ state, paneId, control, show, run, inlineProfilePicker
   let openDarkMode = () => show('dark-mode-popup', paneId)
   let openExtensions = () => show('extensions', paneId)
   let openProfile = () => show('profiles', paneId)
+  let pinnedExtensions = pane && !session?.private ? state.extensionToolbar?.[paneConnectionId(pane)] : undefined
+  let openExtension = async (event: MouseEvent<HTMLButtonElement>) => {
+    let id = event.currentTarget.dataset.extension
+    if (!pane || !client) return
+    if (client.paneId !== pane.id && await run('select-pane', { client: client.id, pane: pane.id, focus: false }) === undefined) return
+    void run('extension.open', { profile: pane.profileId, id })
+  }
   let openProxy = () => show('proxy', paneId)
   let blank = inlineProfilePicker && !!pane && !session?.private && pane.url === 'about:blank' && !state.pendingUrls[pane.id] && !state.loading[pane.id] && !(state.navigation[pane.id]?.entries.some(entry => entry.url !== 'about:blank'))
   let choosePaneProfile = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -56,6 +63,7 @@ export let PaneTools = ({ state, paneId, control, show, run, inlineProfilePicker
   let proxyRouteTitle = proxyFailure ? `Proxy unavailable · ${proxyFailure.error}` : proxyTest ? `Proxy verified · Exit IP: ${proxyTest.ip}` : paneProxy?.proxy ? `${paneProxy.proxy.protocol}://${paneProxy.proxy.host}:${paneProxy.proxy.port}` : ''
   return <div className={css.paneTools}>
       {profile && <div ref={profilePicker} className={css.profileRouteControls}>{!session?.private && <button type="button" className={css.profileRoute} onClick={togglePaneProfile} aria-label={blank ? `Choose pane profile: ${profile.name}` : profileRouteLabel} title={blank ? `Choose pane profile: ${profile.name}` : profileRouteTitle}><ProfileAvatar id={profile.id} name={profile.name} />{customProfile && pane?.device && <ProfileDeviceIcon />}</button>}<button type="button" className={css.profileRoute} onClick={openExtensions} aria-label="Extensions" title="Extensions"><ExtensionsIcon /></button>{paneProxy?.proxy && <button type="button" className={css.profileRoute} onClick={openProxy} aria-label={proxyRouteLabel} title={proxyRouteTitle} data-proxy-failed={!!proxyFailure || undefined}><ProfileConnectionIcon proxy verified={!!proxyTest} /></button>}{blank && profilePickerOpen && <label className={css.paneProfilePicker}>Pane profile<select aria-label="Pane profile" value={profile.id} onChange={choosePaneProfile} autoFocus>{profileOptions}</select><button type="button" onClick={openProfile}>Profile settings</button></label>}</div>}
+      {pinnedExtensions?.map(extension => <button key={extension.id} type="button" className={`${css.navigationButton} ${css.adblockButton} ${css.toolbarExtension}`} data-extension={extension.id} aria-label={extension.name} title={extension.name} onClick={openExtension}>{extension.icon ? <img src={extension.icon} alt="" /> : <span aria-hidden="true">{extension.name.charAt(0).toUpperCase()}</span>}</button>)}
       {tab && <button type="button" className={`${css.navigationButton} ${css.adblockButton}`} data-plugin-pane={tab.id} data-plugin-button="adblock" data-enabled={blocking?.adblock ?? false} aria-label="Ad blocking" aria-haspopup="dialog" aria-expanded={control === 'adblock-popup' && client?.paneId === tab.id} title={`Ad blocking ${blocking?.adblock ? 'on' : 'off'}`} disabled={!blocking} onClick={openAdblock}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13 3.5v4c0 3-2 5-5 7-3-2-5-4-5-7v-4Z" />{blocking?.adblock ? <path d="m5.5 8 1.5 1.5 3.5-3.5" /> : <path d="m5.5 5.5 5 5" />}</svg></button>}
       {tab && state.showDarkModeButton && <button type="button" className={`${css.navigationButton} ${css.adblockButton}`} data-plugin-pane={tab.id} data-plugin-button="dark-mode" data-enabled={!!blocking && blocking.darkMode !== 'off'} aria-label="Dark mode" aria-haspopup="dialog" aria-expanded={control === 'dark-mode-popup' && client?.paneId === tab.id} title={`Dark mode ${blocking?.darkMode ?? 'off'}`} disabled={!blocking} onClick={openDarkMode}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.5A5.8 5.8 0 0 1 6.5 2a5.8 5.8 0 1 0 7 7.5Z" /></svg></button>}
     </div>

@@ -164,6 +164,9 @@
 .paneTools { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .adblockButton { width: auto; flex: 0 0 auto; }
 .adblockButton[data-enabled="true"] { color: #b4d49a; }
+.toolbarExtension img { display: block; width: 16px; height: 16px; }
+.toolbarExtension span { width: 16px; font: 700 12px/16px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
+@container (max-width: 400px) { .toolbarExtension { display: none; } }
 .paneAgentButton { display: flex; width: auto; min-width: 24px; flex: 0 1 auto; gap: 4px; padding: 0 4px; }
 .paneAgentButton svg { flex-shrink: 0; }
 .paneAgentId { max-width: 80px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -473,26 +476,23 @@ input + .historyEntry { margin-top: 8px; }
 .extensionRow { position: relative; display: flex; align-items: center; gap: 8px; padding-right: 10px; border-radius: var(--radius-row); }
 .extensionRow + .extensionRow { margin-top: 2px; }
 .extensionRow:is(:hover, :focus-within) { background: #303944; color: #f0f2f5; }
-.panel .extensionName, .panel .extensionInfo { background: transparent; }
+.panel .extensionName { background: transparent; }
 .extensionName { flex: 1; align-self: stretch; min-width: 0; padding: 7px 10px; text-align: left; overflow-wrap: anywhere; white-space: normal; }
 .extensionName::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-row); }
-.extensionName:disabled { color: #77818d; cursor: not-allowed; }
 .extensionName:focus-visible { outline: none; }
 .extensionName:focus-visible::after { outline: 1px solid #83917b; outline-offset: -1px; }
 .extensionName > span { display: block; }
-.extensionInfo, .extensionToggle { position: relative; }
-.extensionInfo { display: grid; place-items: center; flex: 0 0 28px; height: 28px; padding: 4px; color: #8e98a4; }
-.extensionInfo:hover { color: #eceef2; }
-.extensionInfo svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.extensionToggle { position: relative; }
 .panel .extensionToggle { flex: 0 0 32px; width: 32px; height: 18px; padding: 2px; border: 1px solid #68717c; border-radius: var(--radius-pill); background: #303640; cursor: pointer; }
 .extensionList > button:not([class]) { margin-top: 8px; }
 .extensionToggle::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #c0c6ce; }
 .panel .extensionToggle[aria-checked="true"] { background: #a7b69c; border-color: #a7b69c; }
 .extensionToggle[aria-checked="true"]::after { transform: translateX(14px); background: #191d23; }
-.extensionInfo:focus-visible, .extensionToggle:focus-visible, .extensionDetails button:focus-visible { outline: 2px solid #a7b69c; outline-offset: 3px; }
+.extensionToggle:focus-visible, .extensionDetails button:focus-visible { outline: 2px solid #a7b69c; outline-offset: 3px; }
 .extensionDetails h2 { font-size: 16px; color: #eceef2; overflow-wrap: anywhere; }
 .extensionDetails h3 { font-size: 12px; margin: 18px 0 4px; }
-.extensionDetails > button { color: #bdc9b4; }
+.extensionActions { display: flex; gap: 8px; margin: 12px 0; }
+.extensionActions button { color: #bdc9b4; }
 .extensionMetadata > div { margin: 8px 0; }
 .extensionMetadata dd { min-width: 0; overflow-wrap: anywhere; }
 .extensionDanger { margin-top: 24px; }

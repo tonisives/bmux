@@ -74,6 +74,7 @@ test('a Manifest V2 popup can restore settings and resize the selected page', as
     let extensionPanel = chrome.getByRole('dialog', { name: 'Extensions', exact: true })
     await extensionPanel.getByRole('tab', { name: 'Chrome extensions', exact: true }).click()
     await extensionPanel.getByRole('button', { name: 'Thai font fixture', exact: true }).click()
+    await extensionPanel.getByRole('button', { name: 'Open', exact: true }).click()
     let popupUrl = `chrome-extension://${installed.id}/popup.html`
     await expect.poll(() => application!.context().pages().some(page => page.url() === popupUrl)).toBe(true)
     let popup = application.context().pages().find(page => page.url() === popupUrl)!
