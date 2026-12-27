@@ -7,15 +7,21 @@ receive the bmux API.
 
 Use the Extensions button beside a pane’s profile icon to see extensions installed in the
 selected pane's profile. Use each row's toggle to enable or disable an extension.
-Click an enabled extension row to open its popup when one is provided. The info
-button within each row opens its description, version, ID, package location, and
-declared permissions, including site access and optional permissions. Back to
-extensions returns to the list. Removal lives in the details view's Danger zone
-and affects only the selected profile.
+Click an extension to see its details beside the list: Open for its popup, Options
+for its settings page, its description, version, ID, package location, and declared
+permissions, including site access and optional permissions. Press `o` on a row to
+open the popup directly. Back to extensions returns to the list. Removal lives in
+the details view's Danger zone and affects only the selected profile.
+
+Turn on **Show next to URL bar** in the details to add a button that opens the
+popup from every pane in that profile. The button hides in narrow panes and while
+the extension is disabled. Extensions without a popup do not have this setting.
+
+Two packages of the same extension can be installed side by side, such as the
+stable and preview Bitwarden. The list then shows each one's version.
 The Plugins tab in the same view contains built-in tools and plugin toggles.
 
 Disabled extensions stay installed and remain disabled after restarting bmux.
-Options in the details view opens the extension's own settings page when one is provided.
 These controls affect only the selected profile; removing an extension does not
 delete shared package files or another profile's installation. Extensions installed in another
 profile appear under "Available from other profiles". Choose "Enable" to load

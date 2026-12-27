@@ -1,20 +1,21 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, nativeImage } from 'electron'
 import type { BaseWindow, Extension, Session, WebContents } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createExtensionCompatibility } from './extension-compatibility'
 import type { ExtensionHostOptions } from './extension-compatibility'
 import { findExtension } from './extension-lookup'
-import { extensionDetails } from '../shared/extension-details'
+import { extensionDetails, extensionIconPath } from '../shared/extension-details'
+import type { ExtensionToolbarItem } from '../shared/extension-details'
 import { prepareBitwardenPackage } from './bitwarden-extension'
 import { bitwardenAccountsScript, bitwardenCopyScript, bitwardenName, bitwardenSignedInAt, bitwardenSignInValues, bitwardenStoragePage } from './bitwarden-sign-in'
 import type { BitwardenAccounts } from './bitwarden-sign-in'
 
-type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; shareSignIn?: boolean; error?: string }
+type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; shareSignIn?: boolean; toolbar?: boolean; error?: string }
 type Manifest = { action?: { default_popup?: string }; browser_action?: { default_popup?: string }; options_ui?: { page?: string }; options_page?: string }
 type ActiveTab = { contents: WebContents; parent: BaseWindow }
 
-export let createExtensions = (directory: string, options: (profile: string) => ExtensionHostOptions) => {
+export let createExtensions = (directory: string, options: (profile: string) => ExtensionHostOptions, toolbarChanged: () => void = () => undefined) => {
   let file = path.join(directory, 'extensions.json')
   let entries: Entry[] = []
   let privateEntries = new Map<string, Entry[]>()
@@ -41,18 +42,39 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   let queue: Promise<unknown> = Promise.resolve()
   let ready = fs.readFile(file, 'utf8').then(text => {
     let value: unknown = JSON.parse(text)
-    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || (item.shareSignIn !== undefined && typeof item.shareSignIn !== 'boolean') || ['id', 'name', 'version', 'worker'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
-    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, worker: item.worker, enabled: item.enabled !== false, ...(item.shareSignIn === false ? { shareSignIn: false } : {}) }))
+    if (!Array.isArray(value) || value.some(item => typeof item?.profile !== 'string' || typeof item?.path !== 'string' || !path.isAbsolute(item.path) || (item.enabled !== undefined && typeof item.enabled !== 'boolean') || (item.shareSignIn !== undefined && typeof item.shareSignIn !== 'boolean') || (item.toolbar !== undefined && typeof item.toolbar !== 'boolean') || ['id', 'name', 'version', 'worker'].some(key => item[key] !== undefined && typeof item[key] !== 'string'))) throw new Error('Invalid extensions.json')
+    entries = value.map(item => ({ profile: item.profile, path: item.path, id: item.id, name: item.name, version: item.version, worker: item.worker, enabled: item.enabled !== false, ...(item.shareSignIn === false ? { shareSignIn: false } : {}), ...(item.toolbar ? { toolbar: true } : {}) }))
   }).catch(error => { if (error.code !== 'ENOENT') registryError = 'Could not read extensions.json; repair or remove it before changing installed extensions' })
   let serial = <T>(operation: () => Promise<T>) => {
     let next = queue.then(operation)
     queue = next.catch(() => undefined)
     return next
   }
+  let toolbar: Record<string, ExtensionToolbarItem[]> = {}
+  let icons = new Map<string, string | undefined>()
+  let extensionIcon = (extension: Extension) => {
+    let key = `${extension.path}\n${extension.version}`
+    if (icons.has(key)) return icons.get(key)
+    let icon = extensionIconPath(extension.manifest)
+    let location = icon && path.join(extension.path, icon)
+    let image = location && location.startsWith(extension.path + path.sep) ? nativeImage.createFromPath(location) : undefined
+    let url = image && !image.isEmpty() ? (image.getSize().width > 32 ? image.resize({ width: 32, height: 32, quality: 'best' }) : image).toDataURL() : undefined
+    icons.set(key, url)
+    return url
+  }
+  let refreshToolbar = () => {
+    toolbar = {}
+    for (let entry of entries) {
+      let extension = entry.toolbar && entry.enabled !== false && entry.id ? sessions.get(entry.profile)?.extensions.getExtension(entry.id) : undefined
+      if (extension && popupPage(extension)) (toolbar[entry.profile] ??= []).push({ id: extension.id, name: extension.name, icon: extensionIcon(extension) })
+    }
+    toolbarChanged()
+  }
   let persist = async () => {
     await fs.mkdir(directory, { recursive: true })
-    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, worker, enabled, shareSignIn }) => ({ profile, path, id, name, version, worker, enabled: enabled !== false, ...(shareSignIn === false ? { shareSignIn } : {}) })), null, 2), { mode: 0o600 })
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(entries.map(({ profile, path, id, name, version, worker, enabled, shareSignIn, toolbar }) => ({ profile, path, id, name, version, worker, enabled: enabled !== false, ...(shareSignIn === false ? { shareSignIn } : {}), ...(toolbar ? { toolbar } : {}) })), null, 2), { mode: 0o600 })
     await fs.rename(`${file}.tmp`, file)
+    refreshToolbar()
   }
   let loadInstalled = async (session: Session, location: string, previous?: Entry) => {
     let worker = await prepareBitwardenPackage(directory, location)
@@ -88,6 +110,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       // Queued changes can be waiting for this attach, so do not wait for them.
       if (workersChanged) void serial(persist).catch(() => undefined)
       attached.add(profile)
+      refreshToolbar()
       requestSignInShare()
     })
     pending.set(profile, loading)
@@ -104,16 +127,17 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     if (!session) throw new Error('Extension profile is not initialized')
     return session
   }
+  let popupPage = (extension: Extension) => { let manifest = extension.manifest as Manifest; return manifest.action?.default_popup ?? manifest.browser_action?.default_popup }
   let describe = (extension: Extension) => {
     let manifest = extension.manifest as Manifest
-    return { ...extensionDetails(manifest), id: extension.id, name: extension.name, version: extension.version, path: extension.path, enabled: true, hasPopup: !!(manifest.action?.default_popup ?? manifest.browser_action?.default_popup), hasOptions: !!(manifest.options_ui?.page ?? manifest.options_page) }
+    return { ...extensionDetails(manifest), id: extension.id, name: extension.name, version: extension.version, path: extension.path, enabled: true, hasPopup: !!popupPage(extension), hasOptions: !!(manifest.options_ui?.page ?? manifest.options_page) }
   }
   let signInSetting = (entry: Entry) => entry.name === bitwardenName ? { shareSignIn: entry.shareSignIn !== false } : {}
   let list = async (profile: string) => {
     let session = await getSession(profile)
     let extensions = await Promise.all(entries.filter(entry => entry.profile === profile).map(async entry => {
       let loaded = entry.id ? session.extensions.getExtension(entry.id) : undefined
-      if (loaded) return { ...describe(loaded), ...signInSetting(entry) }
+      if (loaded) return { ...describe(loaded), ...signInSetting(entry), ...(popupPage(loaded) ? { toolbar: entry.toolbar === true } : {}) }
       let manifest = await fs.readFile(path.join(entry.path, 'manifest.json'), 'utf8').then(text => JSON.parse(text)).catch(() => null)
       if (typeof manifest?.description === 'string' && manifest.default_locale) {
         let message = /^__MSG_(.+)__$/.exec(manifest.description)
@@ -205,7 +229,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       if (extension) return describe(extension)
     }
     let { extension, worker } = await loadInstalled(session, canonical, previous)
-    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, worker, enabled: true }
+    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, worker, enabled: true, ...(previous?.toolbar ? { toolbar: true } : {}) }
     let before = entries.slice()
     entries = entries.filter(item => item !== previous)
     entries.push(entry)
@@ -304,6 +328,17 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     if (enabled) requestSignInShare()
     return { id: entry.id ?? entry.path, shareSignIn: enabled }
   })
+  let setToolbar = (profile: string, id: string, enabled: boolean) => serial(async () => {
+    let session = await getSession(profile)
+    if (registryError) throw new Error(registryError)
+    let entry = await installedEntry(profile, id)
+    let extension = entry.id ? session.extensions.getExtension(entry.id) : undefined
+    if (enabled && !(extension && popupPage(extension))) throw new Error('Only an enabled extension with a popup can show next to the URL bar')
+    let before = entry.toolbar
+    entry.toolbar = enabled
+    try { await persist() } catch (error) { entry.toolbar = before; throw error }
+    return { id: entry.id ?? entry.path, toolbar: enabled }
+  })
   let enable = (profile: string, id: string) => serial(async () => {
     let session = await getSession(profile)
     if (registryError) throw new Error(registryError)
@@ -345,7 +380,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let extension = findExtension(all, id)
     if (!extension) throw new Error('Extension is not installed in this profile')
     let manifest = extension.manifest as Manifest
-    let popupPath = page === 'options' ? manifest.options_ui?.page ?? manifest.options_page : manifest.action?.default_popup ?? manifest.browser_action?.default_popup
+    let popupPath = page === 'options' ? manifest.options_ui?.page ?? manifest.options_page : popupPage(extension)
     if (!popupPath) throw new Error(`Extension has no ${page} page`)
     let origin = `chrome-extension://${extension.id}`
     let url = new URL(popupPath, `${origin}/`)
@@ -408,5 +443,5 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     for (let host of compatibility.values()) host.dispose()
     compatibility.clear()
   }
-  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track, setShareSignIn }
+  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track, setShareSignIn, setToolbar, toolbar: () => toolbar }
 }

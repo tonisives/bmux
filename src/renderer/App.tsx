@@ -91,7 +91,7 @@ type HistoryPopup = { tabId: string; direction: 'back' | 'forward' }
 type BookmarkDestination = { profileId: string; folderId: string }
 type AddressSelection = { start: number; end: number; direction: 'forward' | 'backward' | 'none' }
 type Notification = { id: string; text: string; warning?: AutomationWarning; detectedAt?: number; cooldown?: { retryAfter: string; minutes: number }; profileId?: string; agents?: AutomationActor[]; dismiss?: () => void; actions?: { label: string; title?: string; disabled?: boolean; run: () => void }[]; paneLinks?: { label: string; title: string; closed?: boolean; run: () => void }[]; siteExclusion?: { profileId: string; host: string } }
-type BrowserExtension = ExtensionDetails & { id: string; name: string; version: string; path: string; enabled: boolean; hasPopup: boolean; hasOptions: boolean; shareSignIn?: boolean; error?: string }
+type BrowserExtension = ExtensionDetails & { id: string; name: string; version: string; path: string; enabled: boolean; hasPopup: boolean; hasOptions: boolean; shareSignIn?: boolean; toolbar?: boolean; error?: string }
 type ExtensionList = { extensions: BrowserExtension[]; available: Pick<BrowserExtension, 'name' | 'version' | 'path'>[]; errors: { path: string; error: string }[] }
 type BookmarkView = { scroll?: number; folders?: Record<string, boolean> }
 type UIContext = { focusSessionSearch: boolean; panelBack: PanelBack | null; settingsTarget: 'build' | null; setSettingsTarget: (target: 'build' | null) => void; agentDetails: AgentDetails; setAgentDetails: (details: AgentDetails) => void; bookmarkViews: Record<string, BookmarkView>; rememberBookmarkView: (profileId: string, view: BookmarkView) => void; settingsMemory: Map<string, { initial: unknown; value: unknown }>; initialPlugin: BuiltinTool | null; state: PublicState; control: Control | null; historyPopup: HistoryPopup | null; setHistoryPopup: (popup: HistoryPopup | null) => void; bookmarkDestination: BookmarkDestination | null; addressFocusVersion: number; setAddressSuggestionsVisible: (visible: boolean) => void; message: string; onMessage: (message: string) => void; run: (method: string, args?: Record<string, unknown>) => Promise<unknown>; show: (control: Control, paneId?: string, destination?: BookmarkDestination, plugin?: BuiltinTool) => void; dismiss: () => void; revealPage: () => void; allBookmarkProfiles: boolean; setAllBookmarkProfiles: (enabled: boolean) => void; bookmarkSearches: Record<string, string>; rememberBookmarkSearch: (profileId: string, query: string) => void; bookmarkSelections: Record<string, string>; rememberBookmarkSelection: (profileId: string, bookmarkId: string) => void; acknowledgeDownload: (downloadId: string) => void; acknowledgedDownloads: Set<string> }
@@ -1707,7 +1707,6 @@ let SitePermissionSettings = () => {
   let setSound = (allow?: boolean) => { void run('permission.sound.set', { ...args, allow }) }
   return <SitePermissions key={`${tab.id}:${site.origin}`} origin={site.origin} decisions={site.mediaPermissions} prepare={prepare} decide={decide} reset={reset} sound={site.sound} setSound={setSound} />
 }
-let ExtensionInfoIcon = () => <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 9v5m0-8v.5" /></svg>
 let ExtensionsContent = ({ browsingPrompt = false }: { browsingPrompt?: boolean }) => {
   let [tab, setTab] = useSettingsState<'extensions' | 'plugins'>('extensions:tab', 'plugins')
   let extensions = () => setTab('extensions'), plugins = () => setTab('plugins')
@@ -1719,6 +1718,46 @@ let ExtensionsContent = ({ browsingPrompt = false }: { browsingPrompt?: boolean 
     </div>
     <div role="tabpanel" aria-label={showingExtensions ? 'Chrome extensions' : 'Plugins'}>{showingExtensions ? <ExtensionManager /> : <PluginList compact browsingPrompt={browsingPrompt} />}</div>
   </>
+}
+type ExtensionDetailsViewProps = { extension: BrowserExtension; busy: boolean; notice: string; action: (event: MouseEvent<HTMLButtonElement>) => void; toggleSetting: (event: ChangeEvent<HTMLInputElement>) => void }
+let ExtensionDetailsView = ({ extension, busy, notice, action, toggleSetting }: ExtensionDetailsViewProps) => {
+  let { state } = useUI()
+  let { profile, session } = selection(state)
+  return <section aria-label="Extension details" className={css.extensionDetails}>
+    <h2>{extension.name}</h2>
+    {extension.description && <p>{extension.description}</p>}
+    {(extension.hasPopup || extension.hasOptions) && <div className={css.extensionActions}>
+      {extension.hasPopup && <button data-id={extension.id} data-action="open" onClick={action} disabled={busy || !extension.enabled}>Open</button>}
+      {extension.hasOptions && <button data-id={extension.id} data-action="options" onClick={action} disabled={busy || !extension.enabled}>Options</button>}
+    </div>}
+    {extension.error && <p className={css.error}>{extension.error}</p>}
+    {extension.toolbar !== undefined && <label className={css.profileControl}><span>Show next to URL bar</span><input className={css.proxyToggle} type="checkbox" role="switch" name="toolbar" aria-label="Show next to URL bar" checked={extension.toolbar} onChange={toggleSetting} disabled={busy} /></label>}
+    {extension.shareSignIn !== undefined && <label className={css.profileControl}><span>Share sign-in<small>If Bitwarden has never been signed in here, copy the sign-in from another profile.</small></span><input className={css.proxyToggle} type="checkbox" role="switch" name="share-sign-in" aria-label="Share sign-in" checked={extension.shareSignIn} onChange={toggleSetting} disabled={busy} /></label>}
+    <dl className={css.extensionMetadata}>
+      <div><dt>Version</dt><dd>{extension.version || 'Unavailable'}</dd></div>
+      <div><dt>ID</dt><dd>{extension.id === extension.path ? 'Unavailable' : extension.id}</dd></div>
+      <div><dt>{session?.private ? 'Session' : 'Profile'}</dt><dd>{session?.private ? session.name : profile?.name}</dd></div>
+      <div><dt>Package location</dt><dd>{extension.path}</dd></div>
+      {extension.manifestVersion && <div><dt>Manifest version</dt><dd>{extension.manifestVersion}</dd></div>}
+    </dl>
+    {extension.manifestAvailable ? <>
+      <h3>Permissions</h3>
+      <p>Declared by the extension. Availability depends on bmux support.</p>
+      <dl className={css.extensionMetadata}>
+        <div><dt>Required permissions</dt><dd>{extension.permissions.join(', ') || 'None'}</dd></div>
+        <div><dt>Requested site access</dt><dd>{extension.hostPermissions.join(', ') || 'None'}</dd></div>
+        {!!extension.contentScriptMatches.length && <div><dt>Content script sites</dt><dd>{extension.contentScriptMatches.join(', ')}</dd></div>}
+        {!!extension.optionalPermissions.length && <div><dt>Optional permissions</dt><dd>{extension.optionalPermissions.join(', ')} (not granted)</dd></div>}
+        {!!extension.optionalHostPermissions.length && <div><dt>Optional site access</dt><dd>{extension.optionalHostPermissions.join(', ')} (not granted)</dd></div>}
+      </dl>
+    </> : <p>Manifest unavailable. Permissions could not be read.</p>}
+    <section className={css.extensionDanger} aria-label="Danger zone">
+      <h3>Danger zone</h3>
+      <p>{session?.private ? 'Disable in this private session. Extension data is discarded when the session closes.' : `Remove from ${profile?.name}. Other profiles, package files, and saved extension data are kept.`}</p>
+      <button data-id={extension.id} data-action="remove" onClick={action} disabled={busy}>{session?.private ? 'Disable extension' : 'Remove extension'}</button>
+    </section>
+    {notice && <p role="status">{notice}</p>}
+  </section>
 }
 let ExtensionManager = () => {
   let { state, run, dismiss } = useUI()
@@ -1741,9 +1780,12 @@ let ExtensionManager = () => {
     })
     return () => { cancelled = true }
   }, [profile?.id, session?.id, session?.private, run])
-  let action = async (event: MouseEvent<HTMLButtonElement>) => {
-    if (!profile || busy) return
+  let action = (event: MouseEvent<HTMLButtonElement>) => {
     let { action, id, path } = event.currentTarget.dataset
+    void perform(action!, id, path)
+  }
+  let perform = async (action: string, id?: string, path?: string) => {
+    if (!profile || busy) return
     let profileId = profile.id, sessionId = session?.private ? session.id : undefined
     setBusy(true)
     try {
@@ -1759,55 +1801,32 @@ let ExtensionManager = () => {
     } finally { setBusy(false) }
   }
   let selected = listing?.extensions.find(extension => extension.path === selectedPath)
-  let toggleShare = async (event: ChangeEvent<HTMLInputElement>) => {
+  let rowKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    let row = event.key === 'o' && !event.metaKey && !event.ctrlKey && !event.altKey && (event.target as HTMLElement).closest<HTMLElement>('[data-panel-row]')
+    let extension = row && listing?.extensions.find(extension => extension.path === row.dataset.path)
+    if (!extension || !extension.enabled || !extension.hasPopup) return keys(event)
+    event.preventDefault(); event.stopPropagation()
+    void perform('open', extension.id)
+  }
+  let sameName = (name: string) => listing!.extensions.filter(extension => extension.name === name).length > 1
+  let toggleSetting = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!profile || !selected || busy) return
-    let profileId = profile.id, enabled = event.currentTarget.checked
+    let profileId = profile.id, enabled = event.currentTarget.checked, setting = event.currentTarget.name
     setBusy(true)
     try {
-      let result = await run('extension.share-sign-in', { profile: profileId, id: selected.id, enabled })
+      let result = await run(`extension.${setting}`, { profile: profileId, id: selected.id, enabled })
       if (!result || currentProfile.current !== profileId) return
       let updated = await run('extension.list', { profile: profileId })
       if (updated && currentProfile.current === profileId) setListing(updated as ExtensionList)
     } finally { setBusy(false) }
   }
-  let details = selected && <section aria-label="Extension details" className={css.extensionDetails}>
-    <h2>{selected.name}</h2>
-    {selected.description && <p>{selected.description}</p>}
-    <dl className={css.extensionMetadata}>
-      <div><dt>Version</dt><dd>{selected.version || 'Unavailable'}</dd></div>
-      <div><dt>ID</dt><dd>{selected.id === selected.path ? 'Unavailable' : selected.id}</dd></div>
-      <div><dt>{session?.private ? 'Session' : 'Profile'}</dt><dd>{session?.private ? session.name : profile?.name}</dd></div>
-      <div><dt>Package location</dt><dd>{selected.path}</dd></div>
-      {selected.manifestVersion && <div><dt>Manifest version</dt><dd>{selected.manifestVersion}</dd></div>}
-    </dl>
-    {selected.error && <p className={css.error}>{selected.error}</p>}
-    {selected.shareSignIn !== undefined && <label className={css.profileControl}><span>Share sign-in<small>If Bitwarden has never been signed in here, copy the sign-in from another profile.</small></span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Share sign-in" checked={selected.shareSignIn} onChange={toggleShare} disabled={busy} /></label>}
-    {selected.manifestAvailable ? <>
-      <h3>Permissions</h3>
-      <p>Declared by the extension. Availability depends on bmux support.</p>
-      <dl className={css.extensionMetadata}>
-        <div><dt>Required permissions</dt><dd>{selected.permissions.join(', ') || 'None'}</dd></div>
-        <div><dt>Requested site access</dt><dd>{selected.hostPermissions.join(', ') || 'None'}</dd></div>
-        {!!selected.contentScriptMatches.length && <div><dt>Content script sites</dt><dd>{selected.contentScriptMatches.join(', ')}</dd></div>}
-        {!!selected.optionalPermissions.length && <div><dt>Optional permissions</dt><dd>{selected.optionalPermissions.join(', ')} (not granted)</dd></div>}
-        {!!selected.optionalHostPermissions.length && <div><dt>Optional site access</dt><dd>{selected.optionalHostPermissions.join(', ')} (not granted)</dd></div>}
-      </dl>
-    </> : <p>Manifest unavailable. Permissions could not be read.</p>}
-    {selected.hasOptions && <button data-id={selected.id} data-action="options" onClick={action} disabled={busy || !selected.enabled}>Options</button>}
-    <section className={css.extensionDanger} aria-label="Danger zone">
-      <h3>Danger zone</h3>
-      <p>{session?.private ? 'Disable in this private session. Extension data is discarded when the session closes.' : `Remove from ${profile?.name}. Other profiles, package files, and saved extension data are kept.`}</p>
-      <button data-id={selected.id} data-action="remove" onClick={action} disabled={busy}>{session?.private ? 'Disable extension' : 'Remove extension'}</button>
-    </section>
-    {notice && <p role="status">{notice}</p>}
-  </section>
-  return <div className={css.extensionWorkspace} data-details-open={!!selected} onKeyDown={keys}>
+  let details = selected && <ExtensionDetailsView extension={selected} busy={busy} notice={notice} action={action} toggleSetting={toggleSetting} />
+  return <div className={css.extensionWorkspace} data-details-open={!!selected} onKeyDown={rowKeys}>
     <section aria-label="Profile extensions" className={css.extensionList} ref={listRef} tabIndex={-1}><p>{session?.private ? `Private session: ${session.name}. Extension choices and data last only for this session.` : `Profile: ${profile?.name ?? 'No selected pane'}. Changes apply only to this profile.`}</p>
     {!listing && <p>Loading extensions…</p>}
     {listing && !listing.extensions.length && <p>{session?.private ? 'No extensions enabled in this private session.' : 'No extensions in this profile.'}</p>}
-    {listing?.extensions.map(extension => <div key={extension.path} data-panel-row className={css.extensionRow}>
-      <button className={css.extensionName} data-id={extension.id} data-action="open" onClick={action} disabled={busy || !extension.enabled || !extension.hasPopup}><strong>{extension.name}</strong>{extension.error && <span className={css.error}>Failed to load</span>}</button>
-      <button className={css.extensionInfo} data-details={extension.path} aria-current={selectedPath === extension.path || undefined} onClick={showDetails} aria-label={`Details for ${extension.name}`} title="Extension details"><ExtensionInfoIcon /></button>
+    {listing?.extensions.map(extension => <div key={extension.path} data-panel-row data-path={extension.path} className={css.extensionRow}>
+      <button className={css.extensionName} data-details={extension.path} aria-current={selectedPath === extension.path || undefined} onClick={showDetails}><strong>{extension.name}</strong>{sameName(extension.name) && <span className={css.pluginDescription}>Version {extension.version}</span>}{extension.error && <span className={css.error}>Failed to load</span>}</button>
       <button className={css.extensionToggle} role="switch" aria-checked={extension.enabled} aria-label={`Enable ${extension.name}`} data-id={extension.id} data-action={extension.enabled ? 'disable' : 'enable'} onClick={action} disabled={busy} />
     </div>)}
     {!!listing?.available.length && <p>{session?.private ? 'Installed extensions' : 'Available from other profiles'}</p>}
