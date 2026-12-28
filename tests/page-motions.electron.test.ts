@@ -312,13 +312,18 @@ test('the cursor stays in a feed while it scrolls, and the next key does not jum
 for (let panel of [false, true]) test(`gg, G and Ctrl+U reach the ends of ${panel ? 'a panel' : 'a page'} with sticky bars`, async ({ desktop }) => {
   await launch(desktop, true)
   await page.evaluate(panel => {
-    let rows = Array.from({ length: 150 }, (_, index) => `<p>row ${index + 1}</p>`).join(''), bar = (side: string, text: string) => `<div style="position: sticky; ${side}: 0; height: 58px; background: #ccc">${text}</div>`
+    // The page's policy blocks style attributes in markup.
     document.body.style.margin = '0'
-    document.body.innerHTML = `<div id="area"${panel ? ' style="height: 100vh; overflow: auto"' : ''}>${bar('top', 'Site')}${rows}${bar('bottom', 'Bottom')}</div>`
+    document.body.innerHTML = `<div id="area"><div>Site</div>${Array.from({ length: 150 }, (_, index) => `<p>row ${index + 1}</p>`).join('')}<div>Bottom</div></div>`
+    let area = document.querySelector<HTMLElement>('#area')!, [top, bottom] = area.querySelectorAll('div')
+    if (panel) Object.assign(area.style, { height: '100vh', overflow: 'auto' })
+    for (let bar of [top, bottom]) Object.assign(bar.style, { position: 'sticky', height: '58px', background: '#ccc' })
+    top.style.top = '0'; bottom.style.bottom = '0'
   }, panel)
   let left = () => page.evaluate(panel => { let area = panel ? document.querySelector('#area')! : document.scrollingElement!; return { above: Math.round(area.scrollTop), below: Math.round(area.scrollHeight - area.clientHeight - area.scrollTop) } }, panel)
   await page.locator('p').first().click(); await page.keyboard.press('Control+e'); await expect(overlay()).toHaveCount(1)
-  await page.keyboard.press('Shift+G'); await line(151); await expect.poll(async () => (await left()).below).toBeLessThanOrEqual(1)
+  await page.keyboard.press('Shift+G'); await line(151); await expect.poll(async () => (await left()).below).toBeLessThanOrEqual(1); expect((await left()).above).toBeGreaterThan(1000)
+  expect(await page.locator('#area > div').first().evaluate(bar => bar.getBoundingClientRect().top)).toBe(0)
   await page.keyboard.press('g'); await page.keyboard.press('g'); await expect.poll(async () => (await left()).above).toBe(0)
   // Scrolling settles a moment later and must leave the cursor there.
   await page.waitForTimeout(500); await line(0); expect((await left()).above).toBe(0)

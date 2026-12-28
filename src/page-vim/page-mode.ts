@@ -623,7 +623,8 @@ export let createPageMode = (options: Options) => {
     if (!bar) return false
     let panel = panelsOf(parentOf(bar)).find(panel => panel.vertical)?.element, area = panel ?? document.scrollingElement ?? document.documentElement
     area.scrollTo({ top: getComputedStyle(bar).top === 'auto' ? area.scrollHeight : 0, behavior: 'instant' })
-    reveal(first ? 'start' : 'end')
+    let box = cursorBox(line, ch), view = panel?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
+    reveal(box && box.top >= view.top && box.bottom <= view.bottom ? 'nearest' : first ? 'start' : 'end')
     // The scroll event comes later and would count as scrolling by hand.
     if (panel) slide(panel)
     return true
