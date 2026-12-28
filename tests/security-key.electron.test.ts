@@ -92,10 +92,10 @@ test('a site waiting for a security key shows a prompt until the key answers or 
     await expect(prompt).toHaveCount(0)
 
     // The key waits for a page in another window too.
-    let window = () => chrome.evaluate(async () => { let state = await (globalThis as any).bmux.state(); return state.model.clients.find((client: { id: string }) => client.id === state.clientId).windowId })
-    let previous = await window()
-    await rpc('new-window')
-    await expect.poll(window).not.toBe(previous)
+    let client = () => chrome.evaluate(async () => { let state = await (globalThis as any).bmux.state(); return state.model.clients.find((client: { id: string }) => client.id === state.clientId) as { id: string; sessionId: string; windowId: string } })
+    let { id, sessionId, windowId } = await client()
+    await rpc('new-window', { session: sessionId, client: id })
+    await expect.poll(async () => (await client()).windowId).not.toBe(windowId)
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('#signin')!.click())
     await expect(prompt).toContainText(`Sign in to ${host}`)
     await prompt.getByRole('button', { name: 'Cancel' }).click()
