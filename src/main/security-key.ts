@@ -54,7 +54,9 @@ export let createSecurityKeyPrompts = (show: (contents: WebContents, options: Me
       let hide: () => void
       let settle = (response?: number) => {
         if (pending.get(id) !== close) return
-        pending.delete(id); hide(); answer(response)
+        pending.delete(id)
+        if (response === undefined) hide()
+        answer(response)
       }
       let close = () => settle()
       let attempt = () => {
