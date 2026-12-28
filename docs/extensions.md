@@ -88,7 +88,8 @@ five minutes in the background. Use **Settings → Vault options → Sync vault 
 to refresh immediately.
 
 When a site asks for a passkey while Bitwarden is locked or signed out, bmux asks
-whether to use **Bitwarden** or a **Security key**. Security key waits for a touch.
+whether to use **Bitwarden** or a **Security key**. While a site waits for the key,
+bmux shows **Touch your security key**; Cancel stops the request.
 Bitwarden opens its unlock or sign-in window and rejects the current request with
 `NotAllowedError`; unlock it and try again. An unlocked vault shows its own passkey
 window, which also has an option for a device or hardware key.

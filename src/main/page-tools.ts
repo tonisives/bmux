@@ -19,8 +19,8 @@ let styleDocument = () => {
   let promise = new Promise<void>(done => { resolve = done })
   return { promise, resolve }
 }
-type Target = { focus: ReturnType<typeof createKeyboardFocus>; contents: WebContents; profileId: string; registrations: string[]; registeredSources?: string; ready: Promise<void>; closed: boolean; version: number; styles: Partial<Record<'ads' | 'users', { css: string; key?: string }>>; styleWork: Promise<void>; styleDocument: ReturnType<typeof styleDocument>; frames?: ReturnType<typeof createFrameCosmetics>; busy?: boolean; error?: string; timer?: ReturnType<typeof setInterval> }
-type Options = { directory: string; settings: () => BrowserSettings; vimEditing?: () => boolean; pageMotions?: () => boolean; clipboard?: (text?: string) => Promise<string>; openLink?: (tabId: string) => Promise<boolean>; hover?: (tabId: string, point: { x: number; y: number }) => void; mediaControl?: (tabId: string, contents: WebContents, origin: string, devices: MediaDevice[]) => void; keyboard?: () => KeyboardConfig; changed: () => void; visible: (contentsId: number) => boolean; adblock?: (contentsId: number) => boolean | undefined; styles: (url: string, ids: string[], classes: string[]) => string }
+type Target = { focus: ReturnType<typeof createKeyboardFocus>; securityKey?: string; contents: WebContents; profileId: string; registrations: string[]; registeredSources?: string; ready: Promise<void>; closed: boolean; version: number; styles: Partial<Record<'ads' | 'users', { css: string; key?: string }>>; styleWork: Promise<void>; styleDocument: ReturnType<typeof styleDocument>; frames?: ReturnType<typeof createFrameCosmetics>; busy?: boolean; error?: string; timer?: ReturnType<typeof setInterval> }
+type Options = { directory: string; settings: () => BrowserSettings; vimEditing?: () => boolean; pageMotions?: () => boolean; clipboard?: (text?: string) => Promise<string>; openLink?: (tabId: string) => Promise<boolean>; hover?: (tabId: string, point: { x: number; y: number }) => void; mediaControl?: (tabId: string, contents: WebContents, origin: string, devices: MediaDevice[]) => void; securityKey?: (contents: WebContents) => string; keyboard?: () => KeyboardConfig; changed: () => void; visible: (contentsId: number) => boolean; adblock?: (contentsId: number) => boolean | undefined; styles: (url: string, ids: string[], classes: string[]) => string }
 let require = createRequire(import.meta.url)
 let reader = fs.readFileSync(require.resolve('darkreader'), 'utf8')
 let world = 'bmux:appearance'
@@ -182,6 +182,7 @@ ${options.mediaControl ? mediaControlSource : ''}
     }
     target.registrations.push((await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: keyboard, worldName: 'bmux:keyboard-focus' })).identifier)
     target.registrations.push((await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: appearance, worldName: world })).identifier)
+    if (target.securityKey) target.registrations.push((await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: target.securityKey })).identifier)
     target.registrations.push((await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: users })).identifier)
     target.registeredSources = sources
     target.error = undefined
@@ -240,7 +241,7 @@ ${options.mediaControl ? mediaControlSource : ''}
     frameContexts: (tabId: string, expression: string) => targets.get(tabId)?.frames?.contexts(expression) ?? Promise.resolve([]),
     error: (tabId: string) => targets.get(tabId)?.error,
     attach: (tabId: string, profileId: string, contents: WebContents, bootstrap = true, motions = false) => {
-      let target: Target = { focus: createKeyboardFocus(contents, (method, params, sessionId) => send(target, method, params, sessionId), motions), contents, profileId, registrations: [], ready: Promise.resolve(), closed: false, version: 0, styles: {}, styleWork: Promise.resolve(), styleDocument: styleDocument() }
+      let target: Target = { focus: createKeyboardFocus(contents, (method, params, sessionId) => send(target, method, params, sessionId), motions), securityKey: options.securityKey?.(contents), contents, profileId, registrations: [], ready: Promise.resolve(), closed: false, version: 0, styles: {}, styleWork: Promise.resolve(), styleDocument: styleDocument() }
       target.frames = createFrameCosmetics({ contents, clipboard: options.clipboard, openLink: async () => await options.openLink?.(tabId) ?? false, hover: point => options.hover?.(tabId, point), motions: () => motionsOn(target), get focusSource() { return keyboardSource(target) }, send: (method, params, sessionId) => send(target, method, params, sessionId), enabled: () => !!pageOrigin(contents.getURL()) && (options.adblock?.(contents.id) ?? siteSettings(options.settings(), profileId, contents.getURL()).adblock), styles: options.styles })
       targets.set(tabId, target)
       contents.debugger.on('detach', () => { target.registeredSources = undefined })
