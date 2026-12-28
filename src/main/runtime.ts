@@ -435,12 +435,19 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     return `${permissionScope(pane.profileId, session.private ? session.id : undefined)}|${pageOrigin(url)}|sound`
   }
   let soundAllowed = (tabId: string, url: string) => permissionGrants.get(soundKey(tabId, url)) ?? (configuration?.sound !== 'ask' || url.startsWith('file:'))
+  // A site muted by default still shows the speaker, which allows it. A blocked site does not.
+  let soundBlocked = (tabId: string, url: string) => !soundAllowed(tabId, url) && (permissionGrants.has(soundKey(tabId, url)) || !pageOrigin(url))
+  let setSoundPermission = (tabId: string, url: string, allow?: boolean) => {
+    if (allow === undefined) permissionGrants.delete(soundKey(tabId, url))
+    else permissionGrants.set(soundKey(tabId, url), allow)
+    if (!tabById(model, tabId).session.private) savePermissionGrants()
+  }
   let applySound = (tabId: string, live: LiveTab, url = live.contents.getURL()) => {
     if (live.disposed || live.contents.isDestroyed()) return
-    let allowed = remotePages.has(tabId) || soundAllowed(tabId, url)
-    let muted = !allowed || !!live.muted
+    let remotePage = remotePages.has(tabId)
+    let muted = !remotePage && !soundAllowed(tabId, url) || !!live.muted
     live.contents.setAudioMuted(muted)
-    audio[tabId] = { playing: allowed && (!!audio[tabId]?.playing || !muted && live.contents.isCurrentlyAudible()), muted }
+    audio[tabId] = { playing: (remotePage || !soundBlocked(tabId, url)) && (!!audio[tabId]?.playing || !muted && live.contents.isCurrentlyAudible()), muted }
   }
   let mediaAuthorization = Promise.resolve()
   let mediaKind = (device: MediaDevice) => device === 'audio' ? 'microphone' : 'camera'
@@ -1819,10 +1826,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (live.disposed) return
       if (audible) audibleMedia.add(tabId)
       // Muting may report silence even while the media continues to play.
-      audio[tabId] = { playing: soundAllowed(tabId, contents.getURL()) && (audible || !!audio[tabId]?.playing && contents.isAudioMuted()), muted: contents.isAudioMuted() }
+      audio[tabId] = { playing: !soundBlocked(tabId, contents.getURL()) && (audible || !!audio[tabId]?.playing && contents.isAudioMuted()), muted: contents.isAudioMuted() }
       publish()
     })
-    contents.on('media-started-playing', () => { if (live.disposed || !audio[tabId]?.muted || !audibleMedia.has(tabId) || !soundAllowed(tabId, contents.getURL())) return; audio[tabId] = { playing: true, muted: true }; publish() })
+    contents.on('media-started-playing', () => { if (live.disposed || !audio[tabId]?.muted || !audibleMedia.has(tabId) || soundBlocked(tabId, contents.getURL())) return; audio[tabId] = { playing: true, muted: true }; publish() })
     contents.on('media-paused', () => { if (live.disposed || !audio[tabId]?.muted) return; audio[tabId] = { playing: false, muted: true }; publish() })
     let lastCountedUrl = initialUrl, requestedHistoryUrl: string | undefined
     let route = (url: string) => { try { let parsed = new URL(url); return `${parsed.origin}${parsed.pathname}${parsed.search}` } catch { return url } }
@@ -3464,13 +3471,19 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let playing = panes.filter(pane => audio[pane.id]?.playing)
       if (!playing.length) return null
       let muted = playing.some(pane => !audio[pane.id]?.muted)
+      if (!muted) for (let pane of playing) {
+        let live = tabs.get(pane.id)
+        if (!live || live.disposed || live.contents.isDestroyed() || remotePages.has(pane.id)) continue
+        let url = live.contents.getURL()
+        if (!soundAllowed(pane.id, url) && !soundBlocked(pane.id, url)) setSoundPermission(pane.id, url, true)
+      }
       for (let pane of panes) {
         let live = tabs.get(pane.id)
         if (!live || live.disposed || live.contents.isDestroyed()) continue
         live.muted = muted
         if (pane.muted && !muted) delete pane.muted
-        applySound(pane.id, live)
       }
+      for (let [id, page] of tabs) applySound(id, page)
       publish()
       return { ...(window ? { window: window.id } : { session: session!.id }), muted }
     }
@@ -4715,10 +4728,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let tabId = required(args, 'tab'), live = tabs.get(tabId)
       let url = live && !live.disposed && !live.contents.isDestroyed() ? live.contents.getURL() : ''
       if (!pageOrigin(url) || pageOrigin(url) !== args.origin) throw new Error('Site changed')
-      let key = soundKey(tabId, url)
-      if (typeof args.allow === 'boolean') permissionGrants.set(key, args.allow)
-      else permissionGrants.delete(key)
-      if (!tabById(model, tabId).session.private) savePermissionGrants()
+      setSoundPermission(tabId, url, typeof args.allow === 'boolean' ? args.allow : undefined)
       for (let [id, page] of tabs) applySound(id, page)
       publish()
       return null
