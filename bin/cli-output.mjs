@@ -12,6 +12,8 @@ export let briefResult = (method, result) => {
   switch (method) {
     case 'profile.list':
       return result.map(({ id, name, background }) => ({ id, name, background }))
+    case 'profile.delete':
+      return { id: result.id, name: result.name }
     case 'list-sessions':
       return result.map(({ id, name, defaultProfileId, windows }) =>
         ({ id, name, defaultProfileId, windowCount: windows.length }))
