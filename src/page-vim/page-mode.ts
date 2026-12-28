@@ -613,6 +613,22 @@ export let createPageMode = (options: Options) => {
     }
   }
 
+  // A sticky line shows wherever the page is. At an end of its section, this scrolls to where it belongs.
+  // Returns whether it did.
+  let settleSticky = () => {
+    let { line: index, ch } = head(), line = model.lines[index], { from, to } = bounds(), first = index === from
+    if (!line?.sticky || !first && index !== to || !model.lines.some(other => other.section === line.section && !other.sticky)) return false
+    let bar: Element | null = runAt(line, ch).element
+    while (bar && getComputedStyle(bar).position !== 'sticky') bar = parentOf(bar)
+    if (!bar) return false
+    let panel = panelsOf(parentOf(bar)).find(panel => panel.vertical)?.element, area = panel ?? document.scrollingElement ?? document.documentElement
+    area.scrollTo({ top: getComputedStyle(bar).top === 'auto' ? area.scrollHeight : 0, behavior: 'instant' })
+    reveal(first ? 'start' : 'end')
+    // The scroll event comes later and would count as scrolling by hand.
+    if (panel) slide(panel)
+    return true
+  }
+
   let rebuild = () => {
     clearTimeout(rebuildTimer); rebuildTimer = undefined
     if (!on || typing()) return
@@ -930,7 +946,8 @@ export let createPageMode = (options: Options) => {
     inField = undefined
     if (!on) return
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
-    reveal(block, head().line === started); sit(); schedule(); steady()
+    if (!((ends || action === 'scroll') && settleSticky())) reveal(block, head().line === started)
+    sit(); schedule(); steady()
   }
   let released = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && asked === model.root) return

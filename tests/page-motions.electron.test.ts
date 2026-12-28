@@ -309,6 +309,24 @@ test('the cursor stays in a feed while it scrolls, and the next key does not jum
   await page.screenshot({ path: info.outputPath('page-feed.png') })
 })
 
+for (let panel of [false, true]) test(`gg, G and Ctrl+U reach the ends of ${panel ? 'a panel' : 'a page'} with sticky bars`, async ({ desktop }) => {
+  await launch(desktop, true)
+  await page.evaluate(panel => {
+    let rows = Array.from({ length: 150 }, (_, index) => `<p>row ${index + 1}</p>`).join(''), bar = (side: string, text: string) => `<div style="position: sticky; ${side}: 0; height: 58px; background: #ccc">${text}</div>`
+    document.body.style.margin = '0'
+    document.body.innerHTML = `<div id="area"${panel ? ' style="height: 100vh; overflow: auto"' : ''}>${bar('top', 'Site')}${rows}${bar('bottom', 'Bottom')}</div>`
+  }, panel)
+  let left = () => page.evaluate(panel => { let area = panel ? document.querySelector('#area')! : document.scrollingElement!; return { above: Math.round(area.scrollTop), below: Math.round(area.scrollHeight - area.clientHeight - area.scrollTop) } }, panel)
+  await page.locator('p').first().click(); await page.keyboard.press('Control+e'); await expect(overlay()).toHaveCount(1)
+  await page.keyboard.press('Shift+G'); await line(151); await expect.poll(async () => (await left()).below).toBeLessThanOrEqual(1)
+  await page.keyboard.press('g'); await page.keyboard.press('g'); await expect.poll(async () => (await left()).above).toBe(0)
+  // Scrolling settles a moment later and must leave the cursor there.
+  await page.waitForTimeout(500); await line(0); expect((await left()).above).toBe(0)
+  await page.keyboard.type('30gg'); await line(29); expect((await left()).above).toBeGreaterThan(0)
+  for (let step = 0; step < 4; step++) { await page.keyboard.press('Control+u'); await page.waitForTimeout(100) }
+  await line(0); expect((await left()).above).toBe(0)
+})
+
 test('a page that focuses its content or a link leaves no ring around it', async ({ desktop }) => {
   await launch(desktop, true); await start()
   let ring = (selector: string) => page.evaluate(selector => { let element = document.querySelector<HTMLElement>(selector)!; element.focus(); return getComputedStyle(element).outlineStyle }, selector)
