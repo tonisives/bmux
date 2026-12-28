@@ -419,7 +419,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let clearNavigationError = (tabId: string) => { delete crashes[tabId]; navigationProxyHints.clear(tabId); proxyNavigationRecovery.clear(tabId) }
   let loading: Record<string, boolean> = {}
   let audio: PublicState['audio'] = {}
-  let audibleMedia = new Set<string>()
   let favicons: Record<string, string> = {}
   let faviconCache = createFaviconCache(dataDirectory)
   let faviconRevisions = new Map<string, number>()
@@ -447,7 +446,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let remotePage = remotePages.has(tabId)
     let muted = !remotePage && !soundAllowed(tabId, url) || !!live.muted
     live.contents.setAudioMuted(muted)
-    audio[tabId] = { playing: (remotePage || !soundBlocked(tabId, url)) && (!!audio[tabId]?.playing || !muted && live.contents.isCurrentlyAudible()), muted }
+    audio[tabId] = { playing: (remotePage || !soundBlocked(tabId, url)) && live.contents.isCurrentlyAudible(), muted }
   }
   let mediaAuthorization = Promise.resolve()
   let mediaKind = (device: MediaDevice) => device === 'audio' ? 'microphone' : 'camera'
@@ -1843,13 +1842,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     contents.once('destroyed', () => clearTimeout(warningRecheck))
     contents.on('audio-state-changed', ({ audible }) => {
       if (live.disposed) return
-      if (audible) audibleMedia.add(tabId)
-      // Muting may report silence even while the media continues to play.
-      audio[tabId] = { playing: !soundBlocked(tabId, contents.getURL()) && (audible || !!audio[tabId]?.playing && contents.isAudioMuted()), muted: contents.isAudioMuted() }
+      // Pages can play several videos, so follow the tab's sound and not each video's play and pause.
+      audio[tabId] = { playing: !soundBlocked(tabId, contents.getURL()) && audible, muted: contents.isAudioMuted() }
       publish()
     })
-    contents.on('media-started-playing', () => { if (live.disposed || !audio[tabId]?.muted || !audibleMedia.has(tabId) || soundBlocked(tabId, contents.getURL())) return; audio[tabId] = { playing: true, muted: true }; publish() })
-    contents.on('media-paused', () => { if (live.disposed || !audio[tabId]?.muted) return; audio[tabId] = { playing: false, muted: true }; publish() })
     let lastCountedUrl = initialUrl, requestedHistoryUrl: string | undefined
     let route = (url: string) => { try { let parsed = new URL(url); return `${parsed.origin}${parsed.pathname}${parsed.search}` } catch { return url } }
     let manualTab = () => [...clients].some(([clientId, owner]) => clientId === focusedClientId && owner.window.isFocused() && model.clients.find(client => client.id === clientId)?.paneId === pane.id && pane.id === tabId)
@@ -1895,8 +1891,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let cached = faviconCache.get(pane.profileId, url, session.private ? session.id : undefined)
       if (cached) favicons[tabId] = cached
       else delete favicons[tabId]
-      audio[tabId] = { playing: false, muted: contents.isAudioMuted() }
-      audibleMedia.delete(tabId)
       faviconRevisions.set(tabId, (faviconRevisions.get(tabId) ?? 0) + 1)
       if (crashes[tabId]) { clearNavigationError(tabId); void scheduleVisuals() }
       publish()
@@ -2512,7 +2506,6 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     clearNavigationError(tabId)
     delete loading[tabId]
     delete audio[tabId]
-    audibleMedia.delete(tabId)
     if (!keepFavicon) delete favicons[tabId]
     faviconRevisions.delete(tabId)
     delete findResults[tabId]

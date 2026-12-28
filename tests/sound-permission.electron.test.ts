@@ -49,6 +49,21 @@ test('websites stay muted until sound is allowed for the site', async () => {
     await (await browserPage(page => page.url() === mediaUrl)).evaluate(() => { let video = document.querySelector('video')!; video.loop = true; return video.play() })
     await expect(unmute).toBeVisible()
     await chrome.screenshot({ path: 'artifacts/sound-muted-site.png' })
+    // Feeds pause one video as the next one starts.
+    let mediaTab = await browserPage(page => page.url() === mediaUrl)
+    let pause = async (index: number) => {
+      await application!.evaluate(({ webContents }, url) => { (globalThis as any).mediaPaused = new Promise<void>(resolve => webContents.getAllWebContents().find(contents => contents.getURL() === url)!.once('media-paused', () => resolve())) }, mediaUrl)
+      await mediaTab.evaluate(index => document.querySelectorAll('video')[index].pause(), index)
+      await application!.evaluate(() => (globalThis as any).mediaPaused)
+    }
+    await mediaTab.evaluate(() => { let next = document.querySelector('video')!.cloneNode() as HTMLVideoElement; next.loop = true; document.body.append(next); return next.play() })
+    await pause(0)
+    await mediaTab.waitForTimeout(1000)
+    await expect(unmute).toBeVisible()
+    await pause(1)
+    await expect(unmute).toHaveCount(0)
+    await mediaTab.evaluate(() => document.querySelectorAll('video')[1].play())
+    await expect(unmute).toBeVisible()
     await unmute.click()
     await expect(mute).toBeVisible()
     await expect.poll(() => pageMuted(mediaUrl)).toBe(false)
