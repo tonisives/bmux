@@ -4,9 +4,12 @@ import { externalizeDepsPlugin } from 'electron-vite'
 import { WebSocketServer, createWebSocketStream } from 'ws'
 import fs from 'node:fs/promises'
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { pageVimPlugin } from '../page-vim-build'
 import { closeTestApplication } from './electron-fixture'
 
@@ -18,12 +21,18 @@ test('account migration restores login storage once and keeps the retired source
   for (let data of [source, target]) { await fs.mkdir(data); await fs.writeFile(path.join(data, 'config.yaml'), JSON.stringify({ keyboard: {}, browser: { autoUpdateFilters: false } })) }
   await build({ configFile: false, logLevel: 'error', plugins: [externalizeDepsPlugin(), pageVimPlugin()], build: { ssr: true, emptyOutDir: false, outDir: path.join(output, 'main'), rollupOptions: { input: 'tests/fixtures/remote-layout-main.ts', output: { format: 'es', entryFileNames: 'main.js' } } } })
   let requests = 0, sockets = new Set<net.Socket>()
-  let proxy = http.createServer((request, response) => {
+  let respond: http.RequestListener = (request, response) => {
     requests++
     if (request.url?.endsWith('/ip')) { response.setHeader('Content-Type', 'application/json'); response.end('{"ip":"203.0.113.7"}'); return }
     response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>Migration fixture</title><h1>Migration fixture</h1>')
+  }
+  // Chromium only opens reddit.com over https.
+  await promisify(execFile)('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'key.pem', '-out', 'cert.pem', '-days', '1', '-subj', '/CN=www.reddit.com'], { cwd: directory })
+  let proxy = http.createServer(respond), secure = https.createServer({ key: await fs.readFile(path.join(directory, 'key.pem')), cert: await fs.readFile(path.join(directory, 'cert.pem')) }, respond)
+  proxy.on('connect', (request, socket) => {
+    if (!request.url?.startsWith('www.reddit.com:')) { socket.end('HTTP/1.1 502 Fixture only\r\n\r\n'); return }
+    socket.write('HTTP/1.1 200 OK\r\n\r\n'); secure.emit('connection', socket)
   })
-  proxy.on('connect', (_request, socket) => { socket.end('HTTP/1.1 502 Fixture only\r\n\r\n') })
   proxy.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)) })
   await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve))
   let port = (proxy.address() as net.AddressInfo).port, gateway = http.createServer(), ws = new WebSocketServer({ server: gateway })
@@ -33,8 +42,8 @@ test('account migration restores login storage once and keeps the retired source
     upstream.on('error', () => stream.destroy()); stream.on('error', () => upstream.destroy()); stream.on('close', () => upstream.destroy()); upstream.on('close', () => stream.destroy()); upstream.pipe(stream).pipe(upstream)
   })
   await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve))
-  let origin = `http://127.0.0.1:${(gateway.address() as net.AddressInfo).port}`, url = `http://www.reddit.com:${port}/`
-  let launch = (data: string) => electron.launch({ args: [path.join(output, 'main/main.js')], env: { ...process.env, BMUX_DATA_DIR: data, BMUX_CONFIG: path.join(data, 'config.yaml'), BMUX_PROXY_TEST_URL: 'http://proxy.fixture/ip', BMUX_HOST_CREDENTIAL_KEY_FILE: path.join(data, 'fixture.key') } })
+  let origin = `http://127.0.0.1:${(gateway.address() as net.AddressInfo).port}`, url = `https://www.reddit.com:${port}/`
+  let launch = (data: string) => electron.launch({ args: [path.join(output, 'main/main.js'), '--ignore-certificate-errors'], env: { ...process.env, BMUX_DATA_DIR: data, BMUX_CONFIG: path.join(data, 'config.yaml'), BMUX_PROXY_TEST_URL: 'http://proxy.fixture/ip', BMUX_HOST_CREDENTIAL_KEY_FILE: path.join(data, 'fixture.key') } })
   let application = await launch(source)
   let destination: Awaited<ReturnType<typeof launch>> | undefined
   try {
