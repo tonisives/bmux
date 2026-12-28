@@ -6,7 +6,7 @@ import http from 'node:http'
 import { bitwardenTargetingRules, installBitwardenExtension } from '../src/main/bitwarden-extension'
 import { closeTestApplication } from './electron-fixture'
 
-for (let release of ['2026.6.1', '2026.10.0']) for (let stalledFrame of [false, true]) test(`Bitwarden ${release} inline menu coexists with Vim hints without interference warnings${stalledFrame ? ' in a cross-origin frame with stalled unlocked targeting' : ''}`, async ({}, info) => {
+for (let release of ['2026.6.1', '2026.10.0']) for (let stalledFrame of [false, true]) test(`Bitwarden ${release} inline menu opens without interference warnings${stalledFrame ? ' in a cross-origin frame with stalled unlocked targeting' : ''}`, async ({}, info) => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-bitwarden-inline-'))
   // Exercise the pinned, unmodified content script without an account or vault.
   // Only the background responses and the request to display the menu are fixtures.
@@ -101,11 +101,10 @@ for (let release of ['2026.6.1', '2026.10.0']) for (let stalledFrame of [false, 
     let warnings: string[] = []
     page.on('dialog', async dialog => { warnings.push(dialog.message()); await dialog.dismiss() })
     await expect(fields.locator('html')).toHaveAttribute('data-inline-fixture', 'ready')
-    await expect(fields.locator('[data-bmux-vim-hints] button')).toHaveCount(1)
     await fields.locator('#username').click()
     await expect.poll(() => fields.locator('html').evaluate(html => ({ state: html.dataset.inlineFixture, error: html.dataset.inlineError || null, focused: html.dataset.inlineFocus || null }))).toEqual({ state: 'open', error: null, focused: 'true' })
-    // Each page update causes Bitwarden to collect the fields again. A passive
-    // hint must not make those collections exhaust its top-layer safety limit.
+    // Each page update causes Bitwarden to collect the fields again. Nothing bmux
+    // adds to the page may make those collections exhaust its top-layer safety limit.
     for (let change = 0; change < 8; change++) {
       let collections = Number(await fields.locator('html').getAttribute('data-inline-collections'))
       await fields.locator('#layout-state').evaluate((output, change) => { output.textContent = String(change) }, change)
@@ -113,10 +112,9 @@ for (let release of ['2026.6.1', '2026.10.0']) for (let stalledFrame of [false, 
       await expect.poll(async () => Number(await fields.locator('html').getAttribute('data-inline-collections'))).toBeGreaterThan(collections)
     }
     await fields.locator('#username').pressSequentially('fixture-user')
-    await expect(fields.locator('[data-bmux-vim-hints] button')).toBeVisible()
     expect(warnings).toEqual([])
     await expect(page.locator(':popover-open')).toHaveCount(1)
-    await page.screenshot({ path: info.outputPath('bitwarden-inline-hints.png') })
+    await page.screenshot({ path: info.outputPath('bitwarden-inline.png') })
   } finally {
     await closeTestApplication(application)
     await new Promise<void>(resolve => server.close(() => resolve()))
