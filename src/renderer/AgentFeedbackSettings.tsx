@@ -93,13 +93,13 @@ let ActionPause = ({ minimum, maximum, busy, change }: { minimum: string; maximu
     let [minimum, maximum] = pausePresets[event.currentTarget.dataset.preset as keyof typeof pausePresets]
     change({ actionDelayMinMs: String(minimum), actionDelayMaxMs: String(maximum) })
   }
-  return <section className={css.pause} aria-label="Action pause"><h3>Action pause</h3><p>Random pause between commands · milliseconds</p>
+  return <section className={css.pause} aria-label="Action pause"><h3>Action pause</h3><div className={css.card}><p>Random pause between commands · milliseconds</p>
     <div className={css.presets} role="group" aria-label="Action pause presets">{Object.entries(pausePresets).map(([name, [min, max]]) => <button key={name} type="button" data-preset={name} aria-pressed={Number(minimum) === min && Number(maximum) === max} onClick={preset} disabled={busy}>{name}</button>)}</div>
     <div className={css.pauseRange} style={{ '--range-start': `${position(minimum) / 10}%`, '--range-end': `${position(maximum) / 10}%` } as CSSProperties}>
       <input type="range" name="actionDelayMinMs" aria-label="Minimum action pause slider" aria-valuetext={`${minimum} milliseconds`} min="0" max="1000" value={position(minimum)} onChange={slide} disabled={busy} />
       <input type="range" name="actionDelayMaxMs" aria-label="Maximum action pause slider" aria-valuetext={`${maximum} milliseconds`} min="0" max="1000" value={position(maximum)} onChange={slide} disabled={busy} />
     </div>
-    <div className={css.pauseValues}><label>Minimum<input required type="number" name="actionDelayMinMs" aria-label="Minimum action pause" min="0" max="30000" value={minimum} onChange={edit} disabled={busy} /></label><span>to</span><label>Maximum<input required type="number" name="actionDelayMaxMs" aria-label="Maximum action pause" min="0" max="30000" value={maximum} onChange={edit} disabled={busy} /></label></div>
+    <div className={css.pauseValues}><label>Minimum<input required type="number" name="actionDelayMinMs" aria-label="Minimum action pause" min="0" max="30000" value={minimum} onChange={edit} disabled={busy} /></label><span>to</span><label>Maximum<input required type="number" name="actionDelayMaxMs" aria-label="Maximum action pause" min="0" max="30000" value={maximum} onChange={edit} disabled={busy} /></label></div></div>
   </section>
 }
 

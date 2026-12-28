@@ -1,11 +1,14 @@
-.permissions { display: grid; gap: 8px; }
-.permissions > p { margin: 0 0 4px; color: #aab4bf; overflow-wrap: anywhere; }
+.permissions { display: grid; max-width: var(--settings-row-width, 560px); }
+.permissions > p { margin: 0 0 16px; color: #eceef2; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .permission { background: #1f252d; border-radius: var(--radius-card); --surface-control: #2b323c; }
-.permission .row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border-radius: var(--radius-card); text-align: left; }
+.permission:has(+ .permission) { border-end-start-radius: 0; border-end-end-radius: 0; }
+.permission + .permission { border-start-start-radius: 0; border-start-end-radius: 0; }
+.permission .row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 14px; border-radius: inherit; text-align: left; }
+.permission .row:is(:hover, :focus-visible) { background: #303944; color: #f0f2f5; }
 .row svg { flex: 0 0 16px; width: 16px; height: 16px; }
 .row[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
 .status { margin-left: auto; color: #aab4bf; }
 .details { padding: 4px 12px 12px; }
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.permissions .reset { justify-self: start; text-align: left; }
+.permissions > button { justify-self: start; margin-top: 8px; }
 .details .error { color: #e6a69c; }

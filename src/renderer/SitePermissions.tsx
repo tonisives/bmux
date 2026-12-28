@@ -21,7 +21,7 @@ export let SitePermissions = ({ origin, decisions, prepare, decide, reset, sound
     <p>{origin}</p>
     {(['video', 'audio'] as const).map(device => <PermissionRow key={device} device={device} decision={decisions?.[device]} expanded={expanded === device} toggle={() => setExpanded(expanded === device ? undefined : device)} prepare={prepare} decide={decide} />)}
     {sound && <SoundRow sound={sound} setSound={setSound} expanded={expanded === 'sound'} toggle={() => setExpanded(expanded === 'sound' ? undefined : 'sound')} />}
-    {Object.values(decisions ?? {}).some(value => value !== undefined) && <button className={css.reset} type="button" onClick={reset}>Reset camera and mic permissions and reload</button>}
+    {Object.values(decisions ?? {}).some(value => value !== undefined) && <button type="button" onClick={reset}>Reset camera and mic permissions and reload</button>}
   </section>
 }
 
