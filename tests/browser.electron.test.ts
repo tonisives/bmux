@@ -713,6 +713,7 @@ for (let floating of [false, true]) test(`General Vim editing toggle controls UR
     }
     let panel = await settings(), toggle = panel.getByRole('checkbox', { name: 'Vim editing', exact: true })
     await expect(toggle).toBeChecked()
+    await expect(toggle).toHaveAttribute('aria-description', /Press Ctrl\+E in a website text field/)
     await toggle.click()
     await expect(toggle).not.toBeChecked()
     await expect.poll(async () => (await cli('state')).vimEditing).toBe(false)

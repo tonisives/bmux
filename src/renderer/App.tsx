@@ -4406,7 +4406,7 @@ let BuildInformation = () => {
     <dl className={css.settingsFacts}><dt>Version</dt><dd>{version}</dd><dt>Commit</dt><dd>{revision}</dd><dt>Built at (UTC)</dt><dd>{builtAt}</dd></dl>
   </section>
 }
-let vimEditingHelp = 'Vim motions in URL bars, tab and session names. Click the Vim hint in website text fields to open an editor.'
+let vimShortcut = (keyboard = DEFAULT_KEYBOARD) => Object.entries(keyboard.shortcuts).find(([, binding]) => shortcutAction(binding) === 'vim-editor')?.[0]
 let accessibilityHelp = 'Lets screen readers and other accessibility tools inspect page controls.'
 let lazyRestoreHelp = 'Applies on the next launch. Agent commands and background profiles still load their pages.'
 let idleUnloadHelp = 'Unloads hidden, inactive pages. Unsaved page state can be lost; use Keep Page Loaded for important windows.'
@@ -4418,6 +4418,7 @@ let GeneralSettings = ({ changeSetting, makeDefault, matches }: { changeSetting:
   let { state } = useUI()
   let prepareMedia = useMediaPreparation()
   let show = (target: string) => !matches || matches.has(target)
+  let shortcut = vimShortcut(state.keyboard), vimEditingHelp = `Vim motions in URL bars, tab and session names.${shortcut ? ` Press ${shortcut} in a website text field to edit it with Vim.` : ''}`
   return <>
     {show('[data-setting-id="build-info"]') && <BuildInformation />}
     {(show('[name="searchApps.normal"]') || show('[name="searchApps.private"]')) && <section className={css.settingsGroup} aria-label="Search apps"><h3>Search apps</h3>
@@ -4474,7 +4475,7 @@ let KeyboardSettings = ({ prefix, currentPrefix, changePrefix, savePrefix, edit,
 let LabsSettings = ({ changeSetting, matches }: { changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; matches?: Set<string> }) => {
   let { state } = useUI()
   if (matches && !matches.has('[name="labs.pageMotions"]')) return null
-  let shortcut = Object.entries(state.keyboard?.shortcuts ?? DEFAULT_KEYBOARD.shortcuts).find(([, binding]) => shortcutAction(binding) === 'vim-editor')?.[0]
+  let shortcut = vimShortcut(state.keyboard)
   let help = shortcut ? `Press ${shortcut} on a page to start. Escape exits.` : 'Bind the vim-editor shortcut to start.'
   return <label className={css.settingsRow}><span>Vim motions on pages<SettingHelp text={help} /></span><input type="checkbox" name="labs.pageMotions" aria-description={help} checked={state.labs?.pageMotions === true} onChange={changeSetting} /></label>
 }
