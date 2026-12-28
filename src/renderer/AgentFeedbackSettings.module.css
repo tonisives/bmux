@@ -1,11 +1,15 @@
-.controls { display: flex; flex-direction: column; gap: 12px; max-width: 680px; }
+.controls { display: flex; flex-direction: column; gap: 12px; max-width: var(--settings-row-width, 560px); }
 .controls h2 { margin: 0; font-size: 16px; }
 .preview { align-self: center; width: 180px; height: 100px; overflow: visible; }
 .idle { transform-origin: 112px 45px; animation: idle var(--cursor-cycle) ease-in-out infinite; }
 @keyframes idle { 0%, 100% { transform: rotate(calc(-1 * var(--cursor-angle))); } 50% { transform: rotate(var(--cursor-angle)); } }
 @media (prefers-reduced-motion: reduce) { .idle { animation: none; } }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
-.row small { display: block; margin-top: 2px; color: #aab4bf; font-size: 11px; }
+.row, .card { box-sizing: border-box; border-radius: var(--radius-card); background: #1f252d; --surface-control: #2b323c; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 4px 6px 4px 14px; }
+.row:has(+ .row) { border-end-start-radius: 0; border-end-end-radius: 0; }
+.row + .row { border-start-start-radius: 0; border-start-end-radius: 0; }
+.card { padding: 14px; }
+.row small { display: block; color: #8e98a4; font-size: inherit; }
 .row input, .row select { box-sizing: border-box; width: 108px; padding: 5px 10px; background: var(--surface-control); color: #eceef2; font: inherit; }
 .row input[type="color"] { padding: 2px; height: 30px; }
 .row > span { flex: 1; min-width: 140px; }
@@ -14,8 +18,8 @@
 .tabIcon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .controls [role="tab"] { display: inline-flex; align-items: center; gap: 7px; }
 .pause { margin-bottom: 20px; }
-.pause h3 { margin: 0; font-size: 13px; color: #eceef2; }
-.pause p { margin: 4px 0 10px; }
+.pause h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: #aab4bf; }
+.pause p { margin: 0 0 10px; }
 .presets { display: flex; gap: 8px; }
 .controls .presets button { color: #aab4bf; }
 .controls .presets button[aria-pressed="true"] { background: #a7b69c; color: #14181a; }
