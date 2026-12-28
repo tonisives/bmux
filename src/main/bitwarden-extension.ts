@@ -278,22 +278,31 @@ export let patchBitwardenSuggestions = (source: string, release = version) => {
 
 // The lookup on tab activation can finish before unlock, or belong to a
 // different pane. Let the list wait for its own lookup before deciding whether
-// to offer a new login. A new port supersedes any pending tab refresh.
+// to offer a new login. A new port supersedes any pending tab refresh. A slow
+// lookup must not leave the list blank: open it, then fill it in.
 export let bitwardenOpenLoginMenu = async function (this: {
   inlineMenuListPort: unknown
   inlineMenuCiphers: Map<string, unknown>
   bmuxSuggestionRevision?: number
   senderTabHasFocusedField: (sender: unknown) => boolean
   handleOverlayCiphersUpdate: (options: { updateAllCipherTypes: boolean; bmuxRevision: number; bmuxOpening: boolean }) => Promise<void>
+  updateInlineMenuListCiphers: (tab: unknown, revision: number) => Promise<void>
   logService: { error: (error: unknown) => void }
-}, port: { sender: unknown }) {
+}, port: { sender: { tab?: unknown } }) {
   if (port !== this.inlineMenuListPort || !this.senderTabHasFocusedField(port.sender)) return false
   let bmuxRevision = (this.bmuxSuggestionRevision ?? 0) + 1
   this.bmuxSuggestionRevision = bmuxRevision
   this.inlineMenuCiphers = new Map()
-  try {
-    await this.handleOverlayCiphersUpdate({ updateAllCipherTypes: false, bmuxRevision, bmuxOpening: true })
-  } catch (error) { this.logService.error(error) }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let lookup = this.handleOverlayCiphersUpdate({ updateAllCipherTypes: false, bmuxRevision, bmuxOpening: true })
+  let finished = await Promise.race([
+    lookup.then(() => true, error => { this.logService.error(error); return true }),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 1500) }),
+  ])
+  clearTimeout(timer)
+  if (!finished) lookup.then(() => {
+    if (port === this.inlineMenuListPort && bmuxRevision === this.bmuxSuggestionRevision) return this.updateInlineMenuListCiphers(port.sender.tab, bmuxRevision)
+  }).catch(error => this.logService.error(error))
   return port === this.inlineMenuListPort && this.senderTabHasFocusedField(port.sender)
 }
 
@@ -307,8 +316,15 @@ export let bitwardenOrderLogins = (entries: [string, { login?: { username?: stri
 }
 
 export let patchBitwardenLoginMenu = (source: string, release = version) => {
-  let target = targets(release), marker = 'bmux-pane-login-suggestions'
+  let target = targets(release), marker = '/* bmux-pane-login-suggestions-v2 */', earlier = '/* bmux-pane-login-suggestions */'
   if (source.includes(marker)) return source
+  if (source.includes(earlier)) {
+    // Packages patched before v2 have every other change; replace only the function.
+    let before = '.Login)&&!(yield (', after = ').call(this,e)))return;const a=this.shouldShowInlineMenuAccountCreation(),'
+    let start = source.indexOf(before) + before.length, end = source.indexOf(after, start)
+    if (start < before.length || end < 0) throw new Error('Bitwarden login menu upgrade target was not found')
+    return source.slice(0, start) + bitwardenOpenLoginMenu.toString() + source.slice(end).replace(earlier, marker)
+  }
   let current = release === '2026.10.0', tabs = current ? 'PU' : 'YO', cipher = current ? 'If' : 'pg'
   let replacements: [string, string][] = [
     // webNavigation also fires for every other pane in the profile.
@@ -323,7 +339,7 @@ export let patchBitwardenLoginMenu = (source: string, release = version) => {
     if (source.split(needle).length !== 2) throw new Error('Bitwarden login menu compatibility target was not found')
     source = source.replace(needle, () => replacement)
   }
-  return source + `\n/* ${marker} */`
+  return source + `\n${marker}`
 }
 
 export let patchBitwardenGoogleAccount = (source: string) => {
