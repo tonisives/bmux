@@ -534,7 +534,7 @@ test('Social Media details launch one settings form and a muted window with the 
   expect(await password.evaluate(element => getComputedStyle(element).borderTopStyle)).toBe('none')
   await password.focus(); await password.press('Tab')
   await expect(tabs.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true')
-  await expect(details.getByRole('checkbox', { name: 'Fixture plugin · enabled', exact: true })).toBeVisible()
+  await expect(details.getByRole('checkbox', { name: 'Enabled', exact: true })).toBeVisible()
   await expect(password).toHaveCount(0)
   await tabs.getByRole('tab', { name: 'Activity', exact: true }).click()
   await expect(details.getByText('Plugin runs', { exact: true })).toBeVisible()

@@ -1448,6 +1448,7 @@ let BrowserPane = ({ paneId }: { paneId: string }) => {
   </div></section>
 }
 
+let PluginScopeSelect = ({ value, pane, onChange }: { value: string; pane: boolean; onChange: (event: ChangeEvent<HTMLSelectElement>) => void }) => <select aria-label="Apply to" value={value} onChange={onChange}>{pane && <option value="pane">This pane</option>}<option value="site">This site</option><option value="profile">This profile</option></select>
 let PluginQuickSettings = ({ feature, back, hidden }: { back: PanelBack | null; hidden: boolean; feature: 'adblock' | 'dark-mode' }) => {
   let { state, run, show, dismiss } = useUI()
   let { tab, pane } = selection(state)
@@ -1480,11 +1481,13 @@ let PluginQuickSettings = ({ feature, back, hidden }: { back: PanelBack | null; 
   }, [tab?.id, feature])
   return <div className={css.overlay} style={hidden ? { display: 'none' } : undefined} onClick={outside}><div ref={popup} className={css.pluginPopup} role="dialog" aria-modal="true" aria-label={feature === 'adblock' ? 'Ad blocking' : 'Dark mode'}>
     <PanelHeader back={back} dismiss={dismiss}><strong>{feature === 'adblock' ? 'Ad blocking' : 'Dark mode'}</strong></PanelHeader>
-    <label>Apply to<select aria-label="Apply to" value={scope} onChange={changeScope}>{feature === 'adblock' && <option value="pane">This pane</option>}<option value="site">This site</option><option value="profile">This profile</option></select></label>
-    <button type="button" role="switch" aria-label="Enabled" aria-checked={enabled} onClick={toggle} disabled={unavailable} autoFocus>Enabled: {enabled ? 'on' : 'off'}</button>
-    <button type="button" onClick={reset} disabled={unavailable}>Use inherited setting</button>
+    <div>
+      <label className={css.settingsRow}><span>Apply to</span><PluginScopeSelect value={scope} pane={feature === 'adblock'} onChange={changeScope} /></label>
+      <label className={css.settingsRow}><span>Enabled</span><input type="checkbox" role="switch" checked={enabled} onChange={toggle} disabled={unavailable} autoFocus /></label>
+      <button type="button" className={`${css.settingsRow} ${css.settingsLink}`} onClick={settings}>Plugin settings</button>
+    </div>
     {feature === 'adblock' && scope !== 'pane' && pane?.adblock !== undefined && <p>This pane has a separate blocking override.</p>}
-    <button type="button" onClick={settings}>Plugin settings</button>
+    <button type="button" onClick={reset} disabled={unavailable}>Use inherited setting</button>
   </div></div>
 }
 
@@ -1562,10 +1565,14 @@ let Panel = ({ type, hidden = false, inactive = false, closeToParent = false }: 
       {type === 'history' && <HistoryPicker />}
       {type === 'downloads' && <DownloadManager />}
       {type === 'extensions' && <ExtensionsContent browsingPrompt={!hidden && state.pluginPrompt?.kind === 'form'} />}
-      {type === 'activity' && <><PluginActivity /><p>Permissions</p>{state.permissions.length ? state.permissions.map(permission => <PermissionRow key={permission.id} permission={permission} />) : <p>No pending requests.</p>}<DownloadManager /></>}
+      {type === 'activity' && <><PluginActivity /><PermissionRequests /><DownloadManager title="Downloads" /></>}
     </div>
   </div></div>
   return <PanelBackContext.Provider value={setDetailBack}>{content}</PanelBackContext.Provider>
+}
+let PermissionRequests = () => {
+  let { state } = useUI()
+  return <section className={css.settingsGroup} aria-label="Permission requests"><h3>Permissions</h3>{state.permissions.length ? state.permissions.map(permission => <PermissionRow key={permission.id} permission={permission} />) : <p>No pending requests.</p>}</section>
 }
 let AgentInformation = () => {
   let { agentDetails, setAgentDetails, state, run, show, dismiss } = useUI()
@@ -1594,7 +1601,7 @@ let AgentInformation = () => {
     } finally { setBusy(null) }
   }
   let settings = () => show('anti-bot-settings')
-  return <div className={css.agentInformation}>{!actors.length && <p>No agent interaction in this pane.</p>}{actors.map(actor => {
+  return <div>{!actors.length && <p>No agent interaction in this pane.</p>}{actors.map(actor => {
     let definition = actor.agentType ? state.automationAgents?.definitions[actor.agentType] : undefined
     let sessionField = Object.keys(actor.agentData ?? {}).find(key => definition?.fields[key]?.type === 'session' || key === 'sessionId')
     let fields = Object.entries(actor.agentData ?? {}).filter(([key]) => key !== 'sessionName' || !sessionField)
@@ -1609,8 +1616,8 @@ let AgentInformation = () => {
     let locked = state.lockedAgentPanes?.includes(actor.paneId)
     let toggleVisibility = () => { void toggleCursor(actor) }
     let toggleInputLock = () => { void toggleLock(actor) }
-    return <section key={`${actor.paneId}:${actor.agentId}`}>
-      <dl>{agentIdentifier(actor, definition).value === UNIDENTIFIED_AGENT && <><dt>Agent</dt><dd>No ID or pane provided</dd></>}{actor.agentName && actor.agentName !== actor.agentId && <><dt>Name</dt><dd>{actor.agentName}</dd></>}{actor.agentId && <><dt>Agent ID</dt><dd>{actor.agentId}</dd></>}{actor.agentPurpose && <><dt>Browsing reason</dt><dd>{actor.agentPurpose}</dd></>}
+    return <section key={`${actor.paneId}:${actor.agentId}`} className={css.settingsGroup}>
+      <dl className={css.settingsFacts}>{agentIdentifier(actor, definition).value === UNIDENTIFIED_AGENT && <><dt>Agent</dt><dd>No ID or pane provided</dd></>}{actor.agentName && actor.agentName !== actor.agentId && <><dt>Name</dt><dd>{actor.agentName}</dd></>}{actor.agentId && <><dt>Agent ID</dt><dd>{actor.agentId}</dd></>}{actor.agentPurpose && <><dt>Browsing reason</dt><dd>{actor.agentPurpose}</dd></>}
         {closed && <><dt>Browser pane</dt><dd>{actor.paneId} · closed</dd></>}
         <AgentResumeField command={resumeCommand} />
         <AgentInteractionField actor={actor} />
@@ -1641,7 +1648,7 @@ let AgentRequirementSwitch = ({ setting, label }: { setting: 'requireId' | 'requ
     setRequired(next); setBusy(true)
     try { if (!await run('automation.agents.set', { [setting]: next })) setRequired(savedRequired) } finally { setBusy(false) }
   }
-  return <label className={css.settingsRow}><span>{label}</span><input type="checkbox" role="switch" aria-label={label} checked={required} disabled={busy} onChange={changeIdentity} /></label>
+  return <label className={css.settingsRow}><span>{label}</span><input type="checkbox" role="switch" checked={required} disabled={busy} onChange={changeIdentity} /></label>
 }
 
 let GeneralBotSettings = () => {
@@ -1652,16 +1659,18 @@ let GeneralBotSettings = () => {
   let profile = state.model.profiles.find(profile => profile.id === stack.selected)
   let panes = state.model.sessions.flatMap(session => session.windows.flatMap(window => window.panes))
   let pane = profile && (panes.find(pane => pane.id === selection(state).pane?.id && pane.profileId === profile.id) ?? panes.find(pane => pane.profileId === profile.id))
-  if (profile) return <section aria-label={`${profile.name} bot settings`}><h2>{profile.name}</h2><ProfileBotSettings key={profile.id} profile={profile} pane={pane || undefined} /></section>
-  return <div className={css.agentInformation}>
-    <AgentRequirementSwitch setting="requireId" label="Require agent ID" />
-    <AgentRequirementSwitch setting="requireType" label="Require agent type" />
-    <section ref={stack.list} tabIndex={-1}><button type="button" className={css.listRow} data-details="cursor" onClick={stack.open}>Cursor and timing</button>
-    <section aria-label="Profile limits">
-      <h2>Profile limits</h2><p>Choose a profile to edit its limits. Each website has its own session timer.</p>
-      {state.model.profiles.map(profile => <button key={profile.id} type="button" className={css.listRow} data-details={profile.id} onClick={stack.open}>{profile.name}</button>)}
-    </section></section>
-  </div>
+  if (profile) return <section aria-label={`${profile.name} bot settings`}><div className={css.detailsHeading}><h2>{profile.name}</h2></div><ProfileBotSettings key={profile.id} profile={profile} pane={pane || undefined} /></section>
+  let link = `${css.settingsRow} ${css.settingsLink}`
+  return <section ref={stack.list} tabIndex={-1} className={css.panelList}>
+    <section className={css.settingsGroup} aria-label="Agents">
+      <AgentRequirementSwitch setting="requireId" label="Require agent ID" />
+      <AgentRequirementSwitch setting="requireType" label="Require agent type" />
+      <button type="button" className={link} data-details="cursor" onClick={stack.open}>Cursor and timing</button>
+    </section>
+    <ProfileSection title="Profile limits" help="Each website has its own session timer.">
+      {state.model.profiles.map(profile => <button key={profile.id} type="button" className={link} data-details={profile.id} onClick={stack.open}>{profile.name}</button>)}
+    </ProfileSection>
+  </section>
 }
 
 let SiteInformation = () => {
@@ -1684,14 +1693,15 @@ let SiteInformation = () => {
     } finally { setBusy(false) }
   }
   return <section aria-label="Connection details">
-    <p><strong>{origin}</strong><br />{profile?.name}</p>
-    <p role="status">{connectionLabels[security.status]}</p>
+    <div className={css.detailsHeading}><h2>{origin}</h2></div>
+    <div className={css.settingsRow}><span>Connection</span><span className={css.settingValue} role="status">{connectionLabels[security.status]}</span></div>
+    <SettingValue label="Profile">{profile?.name}</SettingValue>
+    {certificate && <SettingsDisclosure title="Certificate"><dl className={css.settingsFacts}><dt>Subject</dt><dd>{certificate.subject || 'Unavailable'}</dd><dt>Issuer</dt><dd>{certificate.issuer || 'Unavailable'}</dd><dt>Valid from</dt><dd>{date(certificate.validFrom)}</dd><dt>Valid until</dt><dd>{date(certificate.validTo)}</dd>{certificate.protocol && <><dt>Protocol</dt><dd>{certificate.protocol}</dd></>}</dl></SettingsDisclosure>}
+    {tools?.origin && tools.origin === origin && <button className={`${css.settingsRow} ${css.settingsLink}`} type="button" onClick={openPermissions}>Permissions</button>}
+    {/^https?:\/\//i.test(origin) && <div className={css.settingsRow}><span>Cookies and site data</span><button onClick={clearSiteData} disabled={busy} aria-label="Clear cookies and site data">{busy ? 'Clearing…' : 'Clear'}</button></div>}
     {security.error && <p>{security.error}</p>}
     {security.status === 'certificate-error' && <p>This connection was blocked because its certificate could not be verified.</p>}
     {security.status === 'mixed' && <p>This page includes or requests content over an unencrypted connection.</p>}
-    {certificate && <dl><dt>Subject</dt><dd>{certificate.subject || 'Unavailable'}</dd><dt>Issuer</dt><dd>{certificate.issuer || 'Unavailable'}</dd><dt>Valid from</dt><dd>{date(certificate.validFrom)}</dd><dt>Valid until</dt><dd>{date(certificate.validTo)}</dd>{certificate.protocol && <><dt>Protocol</dt><dd>{certificate.protocol}</dd></>}</dl>}
-    {/^https?:\/\//i.test(origin) && <button onClick={clearSiteData} disabled={busy}>{busy ? 'Clearing…' : 'Clear cookies and site data'}</button>}
-    {tools?.origin && tools.origin === origin && <button className={css.listRow} type="button" onClick={openPermissions}>Permissions</button>}
     {notice?.tab === tab.id && notice.url === tab.url && <p role="status">Cookies and site data cleared. Page reloaded.</p>}
   </section>
 }
@@ -1719,46 +1729,59 @@ let ExtensionsContent = ({ browsingPrompt = false }: { browsingPrompt?: boolean 
     <div role="tabpanel" aria-label={showingExtensions ? 'Chrome extensions' : 'Plugins'}>{showingExtensions ? <ExtensionManager /> : <PluginList compact browsingPrompt={browsingPrompt} />}</div>
   </>
 }
+let shareSignInHelp = 'If Bitwarden has never been signed in here, copy the sign-in from another profile.'
+let ExtensionPermissions = ({ extension }: { extension: BrowserExtension }) => {
+  if (!extension.manifestAvailable) return <SettingValue label="Permissions">Unavailable</SettingValue>
+  let facts = [
+    ['Permissions', extension.permissions.join(', ') || 'None'],
+    ['Sites', extension.hostPermissions.join(', ') || 'None'],
+    ['Script sites', extension.contentScriptMatches.join(', ')],
+    ['Optional', extension.optionalPermissions.length ? `${extension.optionalPermissions.join(', ')} (not granted)` : ''],
+    ['Optional sites', extension.optionalHostPermissions.length ? `${extension.optionalHostPermissions.join(', ')} (not granted)` : ''],
+  ].filter(([, value]) => value)
+  return <SettingsDisclosure title="Permissions"><dl className={css.settingsFacts}>{facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl></SettingsDisclosure>
+}
+let ExtensionFacts = ({ extension }: { extension: BrowserExtension }) => {
+  let { profile, session } = selection(useUI().state)
+  return <dl className={css.settingsFacts}><dt>ID</dt><dd>{extension.id === extension.path ? 'Unavailable' : extension.id}</dd>
+    <dt>{session?.private ? 'Session' : 'Profile'}</dt><dd>{session?.private ? session.name : profile?.name}</dd>
+    <dt>Package</dt><dd>{extension.path}</dd>
+    {extension.manifestVersion && <><dt>Manifest version</dt><dd>{extension.manifestVersion}</dd></>}
+  </dl>
+}
 type ExtensionDetailsViewProps = { extension: BrowserExtension; busy: boolean; notice: string; action: (event: MouseEvent<HTMLButtonElement>) => void; toggleSetting: (event: ChangeEvent<HTMLInputElement>) => void }
 let ExtensionDetailsView = ({ extension, busy, notice, action, toggleSetting }: ExtensionDetailsViewProps) => {
   let { state } = useUI()
-  let { profile, session } = selection(state)
+  let { session } = selection(state)
+  let owner = session?.private ? 'this private session' : 'this profile'
   return <section aria-label="Extension details" className={css.extensionDetails}>
-    <h2>{extension.name}</h2>
-    {extension.description && <p>{extension.description}</p>}
-    {(extension.hasPopup || extension.hasOptions) && <div className={css.extensionActions}>
+    <div className={css.detailsHeading}><h2>{extension.name}</h2>
       {extension.hasPopup && <button data-id={extension.id} data-action="open" onClick={action} disabled={busy || !extension.enabled}>Open</button>}
       {extension.hasOptions && <button data-id={extension.id} data-action="options" onClick={action} disabled={busy || !extension.enabled}>Options</button>}
-    </div>}
+    </div>
     {extension.error && <p className={css.error}>{extension.error}</p>}
-    {extension.toolbar !== undefined && <label className={css.profileControl}><span>Show next to URL bar</span><input className={css.proxyToggle} type="checkbox" role="switch" name="toolbar" aria-label="Show next to URL bar" checked={extension.toolbar} onChange={toggleSetting} disabled={busy} /></label>}
-    {extension.shareSignIn !== undefined && <label className={css.profileControl}><span>Share sign-in<small>If Bitwarden has never been signed in here, copy the sign-in from another profile.</small></span><input className={css.proxyToggle} type="checkbox" role="switch" name="share-sign-in" aria-label="Share sign-in" checked={extension.shareSignIn} onChange={toggleSetting} disabled={busy} /></label>}
-    <dl className={css.extensionMetadata}>
-      <div><dt>Version</dt><dd>{extension.version || 'Unavailable'}</dd></div>
-      <div><dt>ID</dt><dd>{extension.id === extension.path ? 'Unavailable' : extension.id}</dd></div>
-      <div><dt>{session?.private ? 'Session' : 'Profile'}</dt><dd>{session?.private ? session.name : profile?.name}</dd></div>
-      <div><dt>Package location</dt><dd>{extension.path}</dd></div>
-      {extension.manifestVersion && <div><dt>Manifest version</dt><dd>{extension.manifestVersion}</dd></div>}
-    </dl>
-    {extension.manifestAvailable ? <>
-      <h3>Permissions</h3>
-      <p>Declared by the extension. Availability depends on bmux support.</p>
-      <dl className={css.extensionMetadata}>
-        <div><dt>Required permissions</dt><dd>{extension.permissions.join(', ') || 'None'}</dd></div>
-        <div><dt>Requested site access</dt><dd>{extension.hostPermissions.join(', ') || 'None'}</dd></div>
-        {!!extension.contentScriptMatches.length && <div><dt>Content script sites</dt><dd>{extension.contentScriptMatches.join(', ')}</dd></div>}
-        {!!extension.optionalPermissions.length && <div><dt>Optional permissions</dt><dd>{extension.optionalPermissions.join(', ')} (not granted)</dd></div>}
-        {!!extension.optionalHostPermissions.length && <div><dt>Optional site access</dt><dd>{extension.optionalHostPermissions.join(', ')} (not granted)</dd></div>}
-      </dl>
-    </> : <p>Manifest unavailable. Permissions could not be read.</p>}
-    <section className={css.extensionDanger} aria-label="Danger zone">
-      <h3>Danger zone</h3>
-      <p>{session?.private ? 'Disable in this private session. Extension data is discarded when the session closes.' : `Remove from ${profile?.name}. Other profiles, package files, and saved extension data are kept.`}</p>
-      <button data-id={extension.id} data-action="remove" onClick={action} disabled={busy}>{session?.private ? 'Disable extension' : 'Remove extension'}</button>
+    {(extension.toolbar !== undefined || extension.shareSignIn !== undefined) && <section className={css.settingsGroup} aria-label="Extension settings">
+      {extension.toolbar !== undefined && <label className={css.settingsRow}><span>Show next to URL bar</span><input type="checkbox" role="switch" name="toolbar" checked={extension.toolbar} onChange={toggleSetting} disabled={busy} /></label>}
+      {extension.shareSignIn !== undefined && <label className={css.settingsRow}><span>Share sign-in<SettingHelp text={shareSignInHelp} /></span><input type="checkbox" role="switch" name="share-sign-in" aria-description={shareSignInHelp} checked={extension.shareSignIn} onChange={toggleSetting} disabled={busy} /></label>}
+    </section>}
+    <section className={css.settingsGroup} aria-label="About extension"><h3>About</h3>
+      <SettingValue label="Version">{extension.version || 'Unavailable'}</SettingValue>
+      <ExtensionPermissions extension={extension} />
+      <SettingsDisclosure title="Details">
+        {extension.description && <p>{extension.description}</p>}
+        <ExtensionFacts extension={extension} />
+      </SettingsDisclosure>
+    </section>
+    <section className={css.settingsGroup} aria-label="Remove extension">
+      <div className={css.settingsRow}><span>{session?.private ? 'Disable in' : 'Remove from'} {owner}<SettingHelp text={session?.private ? 'Extension data is discarded when the session closes.' : 'Other profiles, package files and saved data are kept.'} /></span><button className={css.dangerAction} data-id={extension.id} data-action="remove" onClick={action} disabled={busy} aria-label={session?.private ? 'Disable extension' : 'Remove extension'}>{session?.private ? 'Disable' : 'Remove'}</button></div>
     </section>
     {notice && <p role="status">{notice}</p>}
   </section>
 }
+let AvailableExtension = ({ extension, busy, action }: { extension: ExtensionList['available'][number]; busy: boolean; action: (event: MouseEvent<HTMLButtonElement>) => void }) => <div className={css.extensionAvailable}>
+  <span>{extension.name}<span className={css.pluginDescription}>Version {extension.version}</span></span>
+  <button disabled={busy} data-action="load" data-path={extension.path} onClick={action} aria-label={`Enable ${extension.name}`}>Enable</button>
+</div>
 let ExtensionManager = () => {
   let { state, run, dismiss } = useUI()
   let { profile, session } = selection(state)
@@ -1822,15 +1845,16 @@ let ExtensionManager = () => {
   }
   let details = selected && <ExtensionDetailsView extension={selected} busy={busy} notice={notice} action={action} toggleSetting={toggleSetting} />
   return <div className={css.extensionWorkspace} data-details-open={!!selected} onKeyDown={rowKeys}>
-    <section aria-label="Profile extensions" className={css.extensionList} ref={listRef} tabIndex={-1}><p>{session?.private ? `Private session: ${session.name}. Extension choices and data last only for this session.` : `Profile: ${profile?.name ?? 'No selected pane'}. Changes apply only to this profile.`}</p>
+    <section aria-label="Profile extensions" className={css.extensionList} ref={listRef} tabIndex={-1}><p>{session?.private ? `Private session: ${session.name}` : `Profile: ${profile?.name ?? 'No selected pane'}`}<SettingHelp text={session?.private ? 'Extension choices and data last only for this session.' : 'Changes apply only to this profile.'} /></p>
     {!listing && <p>Loading extensions…</p>}
     {listing && !listing.extensions.length && <p>{session?.private ? 'No extensions enabled in this private session.' : 'No extensions in this profile.'}</p>}
     {listing?.extensions.map(extension => <div key={extension.path} data-panel-row data-path={extension.path} className={css.extensionRow}>
       <button className={css.extensionName} data-details={extension.path} aria-current={selectedPath === extension.path || undefined} onClick={showDetails}><strong>{extension.name}</strong>{sameName(extension.name) && <span className={css.pluginDescription}>Version {extension.version}</span>}{extension.error && <span className={css.error}>Failed to load</span>}</button>
       <button className={css.extensionToggle} role="switch" aria-checked={extension.enabled} aria-label={`Enable ${extension.name}`} data-id={extension.id} data-action={extension.enabled ? 'disable' : 'enable'} onClick={action} disabled={busy} />
     </div>)}
-    {!!listing?.available.length && <p>{session?.private ? 'Installed extensions' : 'Available from other profiles'}</p>}
-    {listing?.available.map(extension => <button key={extension.path} className={css.listRow} disabled={busy} data-action="load" data-path={extension.path} onClick={action}><strong>Enable {extension.name}</strong><span className={css.pluginDescription}>Version {extension.version}</span></button>)}
+    {!!listing?.available.length && <details className={css.extensionOthers} open={!listing.extensions.length}><summary>{session?.private ? 'Installed extensions' : 'Available from other profiles'}</summary>
+      {listing.available.map(extension => <AvailableExtension key={extension.path} extension={extension} busy={busy} action={action} />)}
+    </details>}
     {notice && <p role="status">{notice}</p>}
     {listing?.errors.map(error => <p key={`${error.path}:${error.error}`} className={css.error}>{error.error}</p>)}
     </section>
@@ -1870,7 +1894,7 @@ let PluginList = ({ compact = false, matches, browsingPrompt = false }: { compac
   let selectSharedSettings = (event: MouseEvent<HTMLButtonElement>) => { if (prompt) dismissPluginPrompt(prompt); stack.open(event) }
   let sharedSettingsRow = <div data-panel-row><button className={css.listRow} data-details="social:settings" aria-current={sharedSettings || undefined} onClick={selectSharedSettings}><strong>Settings</strong></button></div>
   let details = sharedSettings ? <section aria-label="Shared settings" className={`${css.extensionDetails} ${css.pluginDetails}`}><SharedPluginSettings prompt={prompt?.sharedSettings ? prompt : undefined} /></section> : prompt ? <section aria-label="Browsing settings" className={`${css.extensionDetails} ${css.pluginDetails}`}><PluginDialog key={prompt.runId} /></section> : (builtin || plugin) && <section aria-label="Plugin details" className={`${css.extensionDetails} ${plugin ? css.pluginDetails : ''}`}>
-    {builtin ? <><h2>{builtin.name}</h2><p>{builtin.description}</p><BuiltinPluginSettings key={builtin.id} feature={builtin.id} /></> : <PluginDetails key={plugin!.id} plugin={plugin!} />}
+    {builtin ? <><div className={css.detailsHeading}><h2>{builtin.name}</h2></div><BuiltinPluginSettings key={builtin.id} feature={builtin.id} /></> : <PluginDetails key={plugin!.id} plugin={plugin!} />}
   </section>
   let open = (event: MouseEvent<HTMLButtonElement>) => { if (prompt) dismissPluginPrompt(prompt); stack.open(event) }
   let keys = (event: KeyboardEvent<HTMLDivElement>) => { if (!prompt) stack.keys(event) }
@@ -1904,7 +1928,7 @@ let PluginDeliverySummary = () => {
   let { state } = useUI()
   let plugins = state.plugins?.filter(plugin => plugin.sent !== undefined) ?? []
   return <section className={css.settingsGroup} aria-label="Plugin summary"><h3>Plugin summary</h3>
-    {plugins.length ? <><p>{plugins.reduce((total, plugin) => total + (plugin.sent ?? 0), 0)} sent</p>{plugins.map(plugin => <p key={plugin.id}>{plugin.name} · {plugin.sent} sent{plugin.error && <span className={css.error}> · {plugin.error}</span>}</p>)}</> : <p>No plugin deliveries yet.</p>}
+    {plugins.length ? <><SettingValue label="All plugins">{plugins.reduce((total, plugin) => total + (plugin.sent ?? 0), 0)} sent</SettingValue>{plugins.map(plugin => <div key={plugin.id} className={css.settingsRow}><span>{plugin.name}{plugin.error && <small className={css.error}>{plugin.error}</small>}</span><span className={css.settingValue}>{plugin.sent} sent</span></div>)}</> : <p>No plugin deliveries yet.</p>}
   </section>
 }
 let SHARED_PLUGIN_TABS = ['General', 'Browsing', 'Remote'] as const
@@ -1927,7 +1951,7 @@ let SharedPluginSettings = ({ prompt }: { prompt?: PluginPrompt }) => {
     <div className={css.pluginFeaturePanel} role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${SHARED_PLUGIN_TABS.indexOf(tab)}`}>
       {tab === 'General' && <PluginDeliverySummary />}
       {tab === 'Browsing' && (prompt ? <PluginDialog key={prompt.runId} /> : <><p>Share browsing profiles and AI decisions across social platforms.</p><button type="button" disabled={!settingsPlugin} onClick={openBrowsing}>Edit shared settings</button>{!settingsPlugin && <p>Enable a social browsing plugin to configure shared settings.</p>}</>)}
-      {tab === 'Remote' && <><h3>Remote sharing</h3><DesktopRemoteAccount /><h3>Previews</h3><RemotePreviewSettings /><HooksPanel account={bridge.remoteAccount} /></>}
+      {tab === 'Remote' && <><section className={css.settingsGroup} aria-label="Remote sharing"><h3>Remote sharing</h3><DesktopRemoteAccount /></section><section className={css.settingsGroup} aria-label="Previews"><h3>Previews</h3><RemotePreviewSettings /></section><HooksPanel account={bridge.remoteAccount} /></>}
     </div>
   </>
 }
@@ -1960,9 +1984,9 @@ let PluginActions = ({ plugin, actions }: { plugin: PluginInfo; actions: PluginI
   let { run } = useUI()
   let choose = (event: MouseEvent<HTMLButtonElement>) => { void run('plugin.run', { action: event.currentTarget.dataset.action }) }
   let id = useId()
-  return <div className={css.pluginActionGrid}>{actions.map((action, index) => <div key={action.id} className={css.pluginActionRow}>
-    <button type="button" className={css.pluginActionButton} disabled={!plugin.enabled} data-action={`${plugin.id}/${action.id}`} data-setting-plugin-action={`${plugin.id}/${action.id}`} aria-describedby={action.description ? `${id}-${index}-description` : undefined} onClick={choose}>{action.title}</button>
-    {action.description && <p id={`${id}-${index}-description`}>{action.description}</p>}
+  return <div>{actions.map((action, index) => <div key={action.id} className={css.settingsRow}>
+    <span>{action.title}{action.description && <small id={`${id}-${index}-description`}>{action.description}</small>}</span>
+    <button type="button" disabled={!plugin.enabled} data-action={`${plugin.id}/${action.id}`} data-setting-plugin-action={`${plugin.id}/${action.id}`} aria-label={action.title} aria-describedby={action.description ? `${id}-${index}-description` : undefined} onClick={choose}>Run</button>
   </div>)}</div>
 }
 let PluginDetails = ({ plugin }: { plugin: PluginInfo }) => {
@@ -1989,35 +2013,46 @@ let PluginDetails = ({ plugin }: { plugin: PluginInfo }) => {
     <h2>{plugin.name}</h2>
     <div className={css.panelTabs} role="tablist" aria-label="Plugin features" onKeyDown={move}>{tabs.map((item, index) => <button type="button" key={item.id} id={`${id}-tab-${index}`} role="tab" aria-selected={selected.id === item.id} aria-controls={`${id}-content`} tabIndex={selected.id === item.id ? 0 : -1} data-feature={item.id} onClick={choose}>{item.title}</button>)}</div>
     <div className={css.pluginFeaturePanel} role="tabpanel" id={`${id}-content`} aria-labelledby={`${id}-tab-${tabs.indexOf(selected)}`}>
-      {selected.id === 'hooks' ? <SocialHooksPanel openGuide={openGuide} pluginId={plugin.id} profiles={state.model.profiles.flatMap(profile => profile.connections?.length ? profile.connections.map((connection,index) => ({id:connection.id,name:profile.name+(index ? ` (${index+1})` : '')})) : [profile])} run={run} /> : selected.id === 'recordings' ? <RecordingPanel run={run} context={plugin.id} /> : selected.id === 'settings' ? <><p>Version {plugin.version || 'unavailable'}</p><PluginConfiguration pluginId={plugin.id} compact settingsOnly /></> : selected.id === 'activity' ? <>{plugin.sent !== undefined && <p>{plugin.sent} sent</p>}<PluginActivity pluginId={plugin.id} /></> : <>{plugin.description && <p>{plugin.description}</p>}{!plugin.enabled && <p>Enable {plugin.name} in Settings to use these actions.</p>}<PluginActions plugin={plugin} actions={plugin.actions.filter(action => `feature:${action.group ?? 'Actions'}` === selected.id)} /></>}
+      {selected.id === 'hooks' ? <SocialHooksPanel openGuide={openGuide} pluginId={plugin.id} profiles={state.model.profiles.flatMap(profile => profile.connections?.length ? profile.connections.map((connection,index) => ({id:connection.id,name:profile.name+(index ? ` (${index+1})` : '')})) : [profile])} run={run} /> : selected.id === 'recordings' ? <RecordingPanel run={run} context={plugin.id} /> : selected.id === 'settings' ? <PluginConfiguration pluginId={plugin.id} compact settingsOnly /> : selected.id === 'activity' ? <PluginActivity pluginId={plugin.id} sent={plugin.sent} /> : <>{plugin.description && <p>{plugin.description}</p>}{!plugin.enabled && <p>Enable {plugin.name} in Settings to use these actions.</p>}<PluginActions plugin={plugin} actions={plugin.actions.filter(action => `feature:${action.group ?? 'Actions'}` === selected.id)} /></>}
     </div>
+  </>
+}
+let pluginHooksHelp = 'Reload open pages after changing.'
+let PluginSettingRows = ({ plugin, single }: { plugin: NonNullable<PublicState['plugins']>[number]; single: boolean }) => {
+  let { run } = useUI()
+  let toggle = (event: ChangeEvent<HTMLInputElement>) => { void run('plugin.enable', { id: plugin.id, enabled: event.target.checked }) }
+  let toggleHooks = (event: ChangeEvent<HTMLInputElement>) => { void run('plugin.hooks', { id: plugin.id, enabled: event.target.checked }) }
+  return <>
+    <label className={css.settingsRow}><span>{single ? 'Enabled' : plugin.name}{plugin.error && <small className={css.error}>{plugin.error}</small>}</span><input type="checkbox" data-setting-plugin={plugin.id} checked={plugin.enabled} onChange={toggle} /></label>
+    {plugin.hasHooks && <label className={css.settingsRow}><span>Automatic hooks<SettingHelp text={pluginHooksHelp} /></span><input type="checkbox" checked={plugin.hooks} disabled={!plugin.enabled} onChange={toggleHooks} aria-label={`Automatic hooks for ${plugin.name}`} aria-description={pluginHooksHelp} /></label>}
+    {single && <SettingValue label="Version">{plugin.version || 'Unavailable'}</SettingValue>}
   </>
 }
 let PluginConfiguration = ({ compact = false, matches, pluginId, settingsOnly = false }: { compact?: boolean; matches?: Set<string>; pluginId?: string; settingsOnly?: boolean }) => {
   let { state, run } = useUI()
   let [query, setQuery] = useState('')
-  let toggle = (event: ChangeEvent<HTMLInputElement>) => { void run('plugin.enable', { id: event.target.dataset.id, enabled: event.target.checked }) }
-  let toggleHooks = (event: ChangeEvent<HTMLInputElement>) => { void run('plugin.hooks', { id: event.target.dataset.id, enabled: event.target.checked }) }
   let reload = () => { void run('plugin.reload') }
   let change = (event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)
   let show = (target: string) => !matches || matches.has(target)
   return <>{!pluginId && !compact && <h2>Installed plugins</h2>}{!pluginId && !matches && <SearchInput aria-label="Find plugin action" value={query} onChange={change} autoFocus={!compact} />}
     {!matches && !state.plugins?.length && <p>{compact ? 'No plugins installed.' : 'No plugins found. Add folders containing plugin.yaml beside your config, in plugins/.'}</p>}
     {state.plugins?.filter(plugin => (!pluginId || plugin.id === pluginId)).filter(plugin => show(`[data-setting-plugin="${CSS.escape(plugin.id)}"]`) || plugin.actions.some(action => show(`[data-setting-plugin-action="${CSS.escape(`${plugin.id}/${action.id}`)}"]`))).map(plugin => <div key={plugin.id}>
-      {show(`[data-setting-plugin="${CSS.escape(plugin.id)}"]`) && <label><input type="checkbox" data-id={plugin.id} data-setting-plugin={plugin.id} checked={plugin.enabled} onChange={toggle} />{plugin.name} · {plugin.enabled ? 'enabled' : 'disabled'}{plugin.error ? ` · ${plugin.error}` : ''}</label>}
-      {plugin.hasHooks && show(`[data-setting-plugin="${CSS.escape(plugin.id)}"]`) && <label><input type="checkbox" data-id={plugin.id} checked={plugin.hooks} disabled={!plugin.enabled} onChange={toggleHooks} aria-label={`Automatic hooks for ${plugin.name}`} />Automatic hooks · {plugin.hooks ? 'on' : 'off'} (reload open pages after changing)</label>}
+      {show(`[data-setting-plugin="${CSS.escape(plugin.id)}"]`) && <PluginSettingRows plugin={plugin} single={!!pluginId} />}
       {!settingsOnly && <PluginActions plugin={plugin} actions={plugin.actions.filter(action => `${plugin.name} ${action.title}`.toLowerCase().includes(query.toLowerCase()) && show(`[data-setting-plugin-action="${CSS.escape(`${plugin.id}/${action.id}`)}"]`))} />}</div>)}
-    {!compact && <p>Scripts run with your OS user privileges.</p>}{show('[data-setting-id="reload-plugins"]') && <button data-setting-id="reload-plugins" onClick={reload}>Reload plugins</button>}</>
+    {!compact && <p>Scripts run with your OS user privileges.</p>}{show('[data-setting-id="reload-plugins"]') && <div className={css.settingsActions}><button data-setting-id="reload-plugins" onClick={reload}>Reload plugins</button></div>}</>
 }
-let PluginActivity = ({ pluginId }: { pluginId?: string }) => {
+let PluginActivity = ({ pluginId, sent }: { pluginId?: string; sent?: number }) => {
   let { state, run } = useUI()
   let cancel = (event: MouseEvent<HTMLButtonElement>) => { void run('plugin.cancel', { id: event.currentTarget.dataset.id }) }
   let showOverlay = (event: MouseEvent<HTMLButtonElement>) => { void run('plugin.overlay.show', { id: event.currentTarget.dataset.id }) }
   let error = (result: unknown) => result && typeof result === 'object' && 'error' in result && typeof result.error === 'string' ? result.error : ''
   let runs = state.pluginRuns?.filter(item => !pluginId || item.pluginId === pluginId) ?? []
-  return <><p>Plugin runs</p>{runs.length ? runs.map(item => <div key={item.id} className={css.row}>{item.title} · {item.status}
-    {item.progress && <span className={css.pluginDescription}>{item.progress.percent}% · {item.progress.message}</span>}{(item.error || error(item.result)) && <span role="alert" className={css.pluginDescription}>{error(item.result) || item.error}</span>}
-    {item.overlayPaneId && <button data-id={item.id} onClick={showOverlay}>Show overlay</button>}{['running', 'queued'].includes(item.status) && <button data-id={item.id} onClick={cancel}>Cancel</button>}</div>) : <p>No plugin runs.</p>}</>
+  return <section className={css.settingsGroup} aria-label="Plugin runs"><h3>Plugin runs</h3>
+    {sent !== undefined && <SettingValue label="Deliveries">{sent} sent</SettingValue>}
+    {runs.map(item => <div key={item.id} className={css.settingsRow}><span>{item.title}{item.progress && <small>{item.progress.percent}% · {item.progress.message}</small>}{(item.error || error(item.result)) && <small role="alert" className={css.error}>{error(item.result) || item.error}</small>}</span>
+      <div className={css.settingsActions}><span className={css.settingValue}>{item.status}</span>{item.overlayPaneId && <button data-id={item.id} onClick={showOverlay}>Show overlay</button>}{['running', 'queued'].includes(item.status) && <button data-id={item.id} onClick={cancel}>Cancel</button>}</div></div>)}
+    {!runs.length && <p>No plugin runs.</p>}
+  </section>
 }
 let dismissPluginPrompt = (request: NonNullable<PublicState['pluginPrompt']>) => {
   if (request.kind === 'form' && request.autosave) globalThis.dispatchEvent(new Event('bmux-plugin-dismiss'))
@@ -2485,11 +2520,12 @@ let SessionDragHandle = ({ id, name }: { id: string; name: string }) => {
   }
   return <button type="button" data-picker-action className={css.bookmarkDragHandle} draggable onDragStart={start} onDragEnd={order.end} onKeyDown={keys} aria-label={`Drag session ${name} to reorder`} title="Drag to reorder; Option+Up/Down also moves one place"><svg viewBox="0 0 12 16" aria-hidden="true"><circle cx="3" cy="3" r="1" /><circle cx="9" cy="3" r="1" /><circle cx="3" cy="8" r="1" /><circle cx="9" cy="8" r="1" /><circle cx="3" cy="13" r="1" /><circle cx="9" cy="13" r="1" /></svg></button>
 }
+let savePreviewsHelp = 'Private session previews stay in memory.'
 let RemotePreviewSettings = () => {
   let { state, run } = useUI(), settings = state.remotePreviews ?? DEFAULT_REMOTE_PREVIEWS
   let updateMode = (event: ChangeEvent<HTMLSelectElement>) => { void run('settings.set', { key: 'remotePreviews.updates', value: event.target.value }) }
   let save = (event: ChangeEvent<HTMLInputElement>) => { void run('settings.set', { key: 'remotePreviews.saveLocally', value: event.target.checked }) }
-  return <div className={css.remotePreviewSettings} role="group" aria-label="Remote preview settings"><label>Fetch previews<select aria-label="Fetch remote previews" value={settings.updates} onChange={updateMode}><option value="missing">When missing locally</option><option value="open">Refresh while open</option><option value="manual">Manually</option></select></label><label><input type="checkbox" checked={settings.saveLocally} onChange={save} />Save previews on this device</label><p>Private session previews stay in memory.</p></div>
+  return <div role="group" aria-label="Remote preview settings"><label className={css.settingsRow}><span>Fetch previews</span><select aria-label="Fetch remote previews" value={settings.updates} onChange={updateMode}><option value="missing">When missing locally</option><option value="open">Refresh while open</option><option value="manual">Manually</option></select></label><label className={css.settingsRow}><span>Save previews on this device<SettingHelp text={savePreviewsHelp} /></span><input type="checkbox" aria-description={savePreviewsHelp} checked={settings.saveLocally} onChange={save} /></label></div>
 }
 let RemoteSessionPicker = () => {
   let [view, setView] = useState<'relay' | 'boxes' | 'settings' | null>(null)
@@ -2703,10 +2739,10 @@ let RemoteSessionPreview = ({ session, windowId, snapshots, refreshing, refresh 
   let keys = (event: KeyboardEvent<HTMLElement>) => { if (details && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeDetails() } }
   return <aside className={css.sessionPreview} aria-label="Remote session preview" data-preview-session={session?.id} onKeyDown={keys}>
     <div className={css.remotePreviewHeading}>{details && <BackButton back={back} />}<span className={css.sessionPreviewTitle}>{details ? 'Agent info' : session?.name}</span>{!details && <><button type="button" className={css.remoteSettingsButton} aria-label="Refresh remote previews" title="Refresh remote previews" disabled={!session || refreshing} onClick={refresh}><RefreshIcon /></button>{!!actors.length && <button ref={info} type="button" aria-label="Show remote agent details" onClick={openDetails}>Agent info</button>}</>}</div>
-    {details && !!actors.length ? <div className={`${css.agentInformation} ${css.remoteAgentDetails}`}>{actors.map(pane => <RemoteAgentDetails key={pane.id} pane={pane} />)}</div> : <div className={css.sessionPreviewPages}>{previewWindow ? <>{previewWindow.layout && <SessionPreviewLayout node={previewWindow.layout} window={previewWindow} snapshots={snapshots} />}{previewWindow.floating?.map(item => <SessionPreviewPage key={item.paneId} paneId={item.paneId} window={previewWindow} snapshots={snapshots} />)}</> : session?.panes.map(pane => <RemotePreviewPane key={pane.id} pane={pane} snapshot={snapshots[pane.id]} />)}</div>}
+    {details && !!actors.length ? <div className={css.remoteAgentDetails}>{actors.map(pane => <RemoteAgentDetails key={pane.id} pane={pane} />)}</div> : <div className={css.sessionPreviewPages}>{previewWindow ? <>{previewWindow.layout && <SessionPreviewLayout node={previewWindow.layout} window={previewWindow} snapshots={snapshots} />}{previewWindow.floating?.map(item => <SessionPreviewPage key={item.paneId} paneId={item.paneId} window={previewWindow} snapshots={snapshots} />)}</> : session?.panes.map(pane => <RemotePreviewPane key={pane.id} pane={pane} snapshot={snapshots[pane.id]} />)}</div>}
   </aside>
 }
-let RemoteAgentDetails = ({ pane }: { pane: RemoteSession['panes'][number] }) => <section aria-label={`Agent for ${pane.title}`}><strong>{pane.title}</strong><dl>{[['Name', pane.agentName], ['Agent ID', pane.agentId], ['Type', pane.agentType], ['Purpose', pane.agentPurpose], ...Object.entries(pane.agentData ?? {}).map(([key, value]) => [pane.agentFields?.[key] ?? key, value])].filter(([, value]) => value).map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl></section>
+let RemoteAgentDetails = ({ pane }: { pane: RemoteSession['panes'][number] }) => <section className={css.settingsGroup} aria-label={`Agent for ${pane.title}`}><h3 className={css.settingsName}>{pane.title}</h3><dl className={css.settingsFacts}>{[['Name', pane.agentName], ['Agent ID', pane.agentId], ['Type', pane.agentType], ['Purpose', pane.agentPurpose], ...Object.entries(pane.agentData ?? {}).map(([key, value]) => [pane.agentFields?.[key] ?? key, value])].filter(([, value]) => value).map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl></section>
 let RemotePreviewPane = ({ pane, snapshot }: { pane: RemoteSession['panes'][number]; snapshot?: Snapshot }) => <div className={css.remotePreviewPane} data-preview-pane={pane.id}>
   <div className={css.remotePreviewCaption} title={pane.agentPurpose}><span>{pane.title}</span>{(pane.agentName || pane.agentId) && <span className={css.remoteService}>{pane.agentName ?? pane.agentId}{pane.agentType && ` · ${pane.agentType}`}</span>}{pane.agentPurpose && <span>{pane.agentPurpose}</span>}</div>
   <div className={css.sessionPreviewPage}>{snapshot && <img src={snapshot.image} alt={`Preview of ${pane.title}`} title={`Captured ${new Date(snapshot.capturedAt).toLocaleString()}`} />}</div>
@@ -2858,7 +2894,7 @@ let useDeviceAutoSave = ({ current, sessionDevice, draft, newPanes, busy, form, 
   let queueField = (event: ChangeEvent<HTMLFormElement>) => { editingText.current = event.target instanceof HTMLInputElement && event.target.type !== 'checkbox' }
   return { commitField, queueField }
 }
-let ProfileSection = ({ title, children }: { title: string; children: ReactNode }) => <section className={css.profileSection} aria-label={title}><div className={css.profileSectionHeading}><h2>{title}</h2></div>{children}</section>
+let ProfileSection = ({ title, help, children }: { title: string; help?: string; children: ReactNode }) => <section className={css.settingsGroup} aria-label={title}><h2>{title}{help && <SettingHelp text={help} />}</h2>{children}</section>
 
 let ProfileDeviceSettings = ({ profile, pane, session }: DeviceSettingsProps) => {
   let { run, onMessage } = useUI()
@@ -2914,31 +2950,32 @@ let ProfileDeviceSettings = ({ profile, pane, session }: DeviceSettingsProps) =>
   }
   let preventSubmit = (event: FormEvent) => { event.preventDefault(); if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur() }
   let deviceFields = <fieldset className={css.deviceFields} disabled={busy}>
-    <ProfileSection title="Screen"><div className={css.profileDeviceGrid}>
-      <label>Device<DevicePresetSelect value={preset} onChange={changePreset} /></label>
-      <label>Orientation<DeviceOrientationSelect value={orientation} onChange={changeOrientation} /></label>
-    </div>
-    {preset === 'custom' && <div className={css.profileDeviceGrid}>
-      <label>Platform<DevicePlatformSelect value={platform} onChange={changePlatform} /></label>
-      <label>Width<input className={css.pluginInput} type="number" min="240" max="1440" value={width} onChange={changeWidth} required /></label>
-      <label>Height<input className={css.pluginInput} type="number" min="320" max="2560" value={height} onChange={changeHeight} required /></label>
-      <label>DPR<input className={css.pluginInput} type="number" min="1" max="4" step="0.125" value={dpr} onChange={changeDpr} required /></label>
-    </div>}
+    <ProfileSection title="Screen">
+      <label className={css.settingsRow}><span>Device</span><DevicePresetSelect value={preset} onChange={changePreset} /></label>
+      <label className={css.settingsRow}><span>Orientation</span><DeviceOrientationSelect value={orientation} onChange={changeOrientation} /></label>
+      {preset === 'custom' && <>
+        <label className={css.settingsRow}><span>Platform</span><DevicePlatformSelect value={platform} onChange={changePlatform} /></label>
+        <label className={css.settingsRow}><span>Width</span><input type="number" min="240" max="1440" value={width} onChange={changeWidth} required /></label>
+        <label className={css.settingsRow}><span>Height</span><input type="number" min="320" max="2560" value={height} onChange={changeHeight} required /></label>
+        <label className={css.settingsRow}><span>DPR</span><input type="number" min="1" max="4" step="0.125" value={dpr} onChange={changeDpr} required /></label>
+      </>}
     </ProfileSection>
-    <ProfileSection title="Language and location"><div className={css.profileDeviceGrid}>
-      <label>Locale<input className={css.pluginInput} value={locale} onChange={changeLocale} required spellCheck={false} /></label>
-      <label>Timezone<input className={css.pluginInput} value={timezone} onChange={changeTimezone} required spellCheck={false} /></label>
-    </div>
-    <label className={css.profileProxyAuthentication}><input type="checkbox" checked={locationEnabled} onChange={changeLocationEnabled} />Set geolocation</label>
-    {locationEnabled && <div className={css.profileDeviceLocation}><label>Latitude<input className={css.pluginInput} type="number" min="-90" max="90" step="any" value={latitude} onChange={changeLatitude} required /></label><label>Longitude<input className={css.pluginInput} type="number" min="-180" max="180" step="any" value={longitude} onChange={changeLongitude} required /></label><label>Accuracy<input className={css.pluginInput} type="number" min="0" max="100000" step="any" value={accuracy} onChange={changeAccuracy} required /></label></div>}
+    <ProfileSection title="Language and location">
+      <label className={css.settingsRow}><span>Locale</span><input type="text" value={locale} onChange={changeLocale} required spellCheck={false} /></label>
+      <label className={css.settingsRow}><span>Timezone</span><input type="text" value={timezone} onChange={changeTimezone} required spellCheck={false} /></label>
+      <label className={css.settingsRow}><span>Set geolocation</span><input type="checkbox" checked={locationEnabled} onChange={changeLocationEnabled} /></label>
+      {locationEnabled && <>
+        <label className={css.settingsRow}><span>Latitude</span><input type="number" min="-90" max="90" step="any" value={latitude} onChange={changeLatitude} required /></label>
+        <label className={css.settingsRow}><span>Longitude</span><input type="number" min="-180" max="180" step="any" value={longitude} onChange={changeLongitude} required /></label>
+        <label className={css.settingsRow}><span>Accuracy</span><input type="number" min="0" max="100000" step="any" value={accuracy} onChange={changeAccuracy} required /></label>
+      </>}
     </ProfileSection>
-    <ProfileSection title="New panes"><label className={css.profileProxyAuthentication}><input type="checkbox" checked={newPanes} onChange={changeNewPanes} />Enable for all new panes</label></ProfileSection>
+    <ProfileSection title="New panes"><label className={css.settingsRow}><span>Enable for all new panes</span><input type="checkbox" checked={newPanes} onChange={changeNewPanes} /></label></ProfileSection>
     </fieldset>
   return <form ref={form} className={css.deviceSettings} onSubmit={preventSubmit} onBlur={commitField} onChange={queueField}>
-    <ProfileSection title="Device emulation"><label className={css.deviceActive}><input className={css.proxyToggle} type="checkbox" role="switch" checked={active} onChange={changeActive} disabled={busy} />Mobile device</label>
-    </ProfileSection>
+    <ProfileSection title="Device emulation"><label className={css.settingsRow}><span>Mobile device</span><input type="checkbox" role="switch" checked={active} onChange={changeActive} disabled={busy} /></label></ProfileSection>
     {deviceFields}
-    {draft.device && <ProfileSection title="Emulation details"><DeviceEmulationDetails device={draft.device} active={!!current} /></ProfileSection>}
+    {draft.device && <section className={css.settingsGroup} aria-label="Emulation details"><DeviceEmulationDetails device={draft.device} active={!!current} /></section>}
   </form>
 }
 
@@ -3014,8 +3051,24 @@ let usePaneProxy = (args: Record<string, unknown>, onSaved: (pane: Pane) => void
   return { pane, changingPane, changeCurrentPane }
 }
 
+let useProxyTest = (args: Record<string, unknown>, form: RefObject<HTMLFormElement | null>) => {
+  let { run, onMessage } = useUI()
+  let [testing, setTesting] = useState(false), [tested, setTested] = useState<{ ip: string; region?: string }>(), revision = useRef(0)
+  useEffect(() => { revision.current++; setTested(undefined) }, [args.protocol, args.host, args.port, args.authenticated, args.username, args.password, args.credentialProfile])
+  let testProxy = async () => {
+    if (testing || !form.current?.reportValidity()) return
+    onMessage(''); setTesting(true); let current = revision.current
+    setTested(undefined)
+    try {
+      let result = await run('profile.proxy.test', args)
+      if (result && current === revision.current) setTested(result as { ip: string; region?: string })
+    } finally { setTesting(false) }
+  }
+  return { testing, tested, testProxy }
+}
+
 let ProxySettings = ({ profile, paneCount, showRegion = false }: { profile: Profile; paneCount: number; showRegion?: boolean }) => {
-  let { state, run, onMessage } = useUI()
+  let { state, run } = useUI()
   let preserveUsername = useRef(false)
   let providers = proxyProviderEntries(state)
   let configuredProvider = providers.find(entry => entry.provider.regions.some(region => matchesProxyRegion(region, profile)))
@@ -3027,7 +3080,7 @@ let ProxySettings = ({ profile, paneCount, showRegion = false }: { profile: Prof
   let [port, setPort] = useSettingsState(`proxy:${profile.id}:port`, String(profile?.proxy?.port ?? 443))
   let [authenticated, setAuthenticated] = useSettingsState(`proxy:${profile.id}:authenticated`, profile?.proxy?.authenticated ?? true)
   let [username, setUsername] = useSettingsState(`proxy:${profile.id}:username`, ''), [password, setPassword] = useSettingsState(`proxy:${profile.id}:password`, '')
-  let [testing, setTesting] = useState(false), form = useRef<HTMLFormElement>(null)
+  let form = useRef<HTMLFormElement>(null)
   let [credentialProfile, setCredentialProfile] = useSettingsState(`proxy:${profile.id}:credentialProfile`, defaultConnectionId(profile)), [savedUsername, setSavedUsername] = useSettingsState(`proxy:${profile.id}:savedUsername`, '')
   let [pickerOpen, setPickerOpen] = useSettingsState(`proxy:${profile.id}:pickerOpen`, false)
   let savedProfiles = savedProxyProfiles(state.model)
@@ -3056,8 +3109,8 @@ let ProxySettings = ({ profile, paneCount, showRegion = false }: { profile: Prof
     setProtocol(source.proxy.protocol); setHost(source.proxy.host); setPort(String(source.proxy.port)); setAuthenticated(source.proxy.authenticated)
     reuseCredentials(source)
   }
-  let [tested, setTested] = useState<{ ip: string; region?: string }>(), testRevision = useRef(0)
-  useEffect(() => { testRevision.current++; setTested(undefined) }, [protocol, host, port, authenticated, username, password, credentialProfile])
+  let proxyArgs = { profile: profile.id, protocol, host, port: Number(port), authenticated, username, password, credentialProfile }
+  let { testing, tested, testProxy } = useProxyTest(proxyArgs, form)
   let savedEndpoint = protocol === profile.proxy?.protocol && host === profile.proxy?.host && Number(port) === profile.proxy?.port && authenticated === profile.proxy?.authenticated && !password && (!username || username === savedUsername) && credentialProfile === defaultConnectionId(profile)
   let proxyTest = tested ?? (savedEndpoint ? state.profileProxyTests[defaultConnectionId(profile)] : undefined)
   let providerEntry = providers.find(entry => entry.key === providerKey)
@@ -3085,33 +3138,32 @@ let ProxySettings = ({ profile, paneCount, showRegion = false }: { profile: Prof
   let changeAuthenticated = (event: ChangeEvent<HTMLInputElement>) => setAuthenticated(event.target.checked)
   let changeUsername = (event: ChangeEvent<HTMLInputElement>) => setUsername(event.target.value)
   let changePassword = (event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)
-  let proxyArgs = { profile: profile.id, protocol, host, port: Number(port), authenticated, username, password, credentialProfile }
   let credentialsSaved = (connectionId: string) => { preserveUsername.current = connectionId !== credentialProfile; setCredentialProfile(connectionId); setSavedUsername(username || savedUsername); setPassword('') }
   let { saving, changeNewPanes } = useProxyDefault(proxyArgs, saved => credentialsSaved(defaultConnectionId(saved)))
   let { pane, changingPane, changeCurrentPane } = usePaneProxy(proxyArgs, saved => credentialsSaved(paneConnectionId(saved)))
   let preventSubmit = (event: FormEvent) => event.preventDefault()
-  let testProxy = async () => {
-    if (testing || !form.current?.reportValidity()) return
-    onMessage(''); setTesting(true); let revision = testRevision.current
-    setTested(undefined)
-    try {
-      let result = await run('profile.proxy.test', proxyArgs)
-      if (result && revision === testRevision.current) setTested(result as { ip: string; region?: string })
-    } finally { setTesting(false) }
-  }
-  return <form ref={form} className={`${css.profileProxy} ${css.profileSection}`} aria-label="Proxy for new panes" onSubmit={preventSubmit}>
-      <h2>Proxy for new panes</h2>
+  let savedCredentials = savedProfiles.find(item => item.id === credentialProfile)?.proxy?.authenticated ? 'Leave blank to keep saved' : ''
+  return <form ref={form} className={`${css.settingsGroup} ${css.profileProxy}`} aria-label="Proxy for new panes" onSubmit={preventSubmit}>
+      <h2>Proxy for new panes<SettingHelp text={`${paneCount} existing pane${paneCount === 1 ? ' keeps' : 's keep'} their current connection.`} /></h2>
       <div className={css.proxyFields}>
-      <p>{profile.proxy ? `${profile.proxy.protocol}://${profile.proxy.host}:${profile.proxy.port}` : 'Use the system connection'}. Used for new panes. {paneCount} existing pane{paneCount === 1 ? ' keeps' : 's keep'} their current connection.</p>
-      {savedProfiles.length > 0 && <label className={css.savedProxy}>Saved proxies (all profiles)<select aria-label="Saved proxies" value="" onChange={changeSavedProxy}><option value="" disabled>Choose a saved proxy</option>{uniqueProxyProfiles(savedProfiles).map(item => <option key={item.id} value={item.id}>{item.proxy!.protocol}://{item.proxy!.host}:{item.proxy!.port}</option>)}</select></label>}
-      <div className={css.profileProxyProvider}><label>Provider<ProxyProviderSelect value={providerEntry ? providerKey : 'custom'} entries={providers} onChange={changeProvider} /></label>{provider && <label>Region<ProxyRegionSelect regions={provider.regions} value={providerRegion} onChange={changeProviderRegion} /></label>}</div>
-      {!provider && <div className={css.profileProxyEndpoint}><label>Protocol<ProxyProtocolSelect value={protocol} onChange={changeProtocol} /></label><label>Host<input className={css.pluginInput} value={host} onChange={changeHost} onClick={openProviders} autoComplete="off" spellCheck={false} required /></label><label>Port<input className={css.pluginInput} type="number" min="1" max="65535" value={port} onChange={changePort} required /></label></div>}
+      <SettingValue label="In use">{profile.proxy ? `${profile.proxy.protocol}://${profile.proxy.host}:${profile.proxy.port}` : 'System connection'}</SettingValue>
+      {savedProfiles.length > 0 && <label className={css.settingsRow}><span>Saved proxies</span><select aria-label="Saved proxies" value="" onChange={changeSavedProxy}><option value="" disabled>Choose a saved proxy</option>{uniqueProxyProfiles(savedProfiles).map(item => <option key={item.id} value={item.id}>{item.proxy!.protocol}://{item.proxy!.host}:{item.proxy!.port}</option>)}</select></label>}
+      <label className={css.settingsRow}><span>Provider</span><ProxyProviderSelect value={providerEntry ? providerKey : 'custom'} entries={providers} onChange={changeProvider} /></label>
+      {provider ? <label className={css.settingsRow}><span>Region</span><ProxyRegionSelect regions={provider.regions} value={providerRegion} onChange={changeProviderRegion} /></label> : <>
+        <label className={css.settingsRow}><span>Protocol</span><ProxyProtocolSelect value={protocol} onChange={changeProtocol} /></label>
+        <label className={css.settingsRow}><span>Host</span><input type="text" value={host} onChange={changeHost} onClick={openProviders} autoComplete="off" spellCheck={false} required /></label>
+        <label className={css.settingsRow}><span>Port</span><input type="number" min="1" max="65535" value={port} onChange={changePort} required /></label>
+        <label className={css.settingsRow}><span>Proxy requires authentication</span><input type="checkbox" checked={authenticated} onChange={changeAuthenticated} /></label>
+      </>}
+      {authenticated && <>
+        <label className={css.settingsRow}><span>Username</span><input type="text" value={username} onChange={changeUsername} autoComplete="off" spellCheck={false} placeholder={savedCredentials} /></label>
+        <label className={css.settingsRow}><span>Password</span><input type="password" value={password} onChange={changePassword} autoComplete="new-password" placeholder={savedCredentials} /></label>
+      </>}
       {pickerOpen && <ProxyHostPicker protocol={protocol} entries={providers} onChoose={chooseRegion} onClose={closeProviders} />}
-      {provider ? <p>Uses {protocol.toUpperCase()} proxy on port {port}. {provider.help}</p> : <label className={css.profileProxyAuthentication}><input type="checkbox" checked={authenticated} onChange={changeAuthenticated} />Proxy requires authentication</label>}
-      {authenticated && <div className={css.profileProxyCredentials}><label>Username<input className={css.pluginInput} value={username} onChange={changeUsername} autoComplete="off" spellCheck={false} placeholder={savedProfiles.find(item => item.id === credentialProfile)?.proxy?.authenticated ? 'Leave blank to keep saved credentials' : ''} /></label><label>Password<input className={css.pluginInput} type="password" value={password} onChange={changePassword} autoComplete="new-password" placeholder={savedProfiles.find(item => item.id === credentialProfile)?.proxy?.authenticated ? 'Leave blank to keep saved credentials' : ''} /></label></div>}
+      {provider && <p>Uses {protocol.toUpperCase()} proxy on port {port}. {provider.help}</p>}
       {proxyTest && <ProxyTestSuccess ip={proxyTest.ip} region={showRegion ? proxyTest.region : undefined} />}
       </div>
-      <div className={`${css.profileProxyActions} ${css.proxyFooter}`}><label className={css.proxyDefault}><input className={css.proxyToggle} type="checkbox" role="switch" checked={savedEndpoint} onChange={changeNewPanes} disabled={saving || changingPane} />Use for new panes</label>{pane && <button type="button" onClick={changeCurrentPane} disabled={changingPane || saving}>{changingPane ? 'Changing…' : 'Change current pane connection'}</button>}<button type="button" aria-label="Test connection" onClick={testProxy} disabled={testing}>{testing ? 'Testing…' : 'Test connection'}</button></div>
+      <div className={`${css.settingsActions} ${css.proxyFooter}`}><label className={css.proxyDefault}><input type="checkbox" role="switch" checked={savedEndpoint} onChange={changeNewPanes} disabled={saving || changingPane} />Use for new panes</label>{pane && <button type="button" onClick={changeCurrentPane} disabled={changingPane || saving}>{changingPane ? 'Changing…' : 'Change current pane connection'}</button>}<button type="button" aria-label="Test connection" onClick={testProxy} disabled={testing}>{testing ? 'Testing…' : 'Test connection'}</button></div>
     </form>
 }
 
@@ -3123,7 +3175,7 @@ let ProxyInfo = () => {
   let paneCount = state.model.sessions.flatMap(item => item.windows.flatMap(item => item.panes)).filter(item => item.profileId === profile.id).length
   return <section className={css.profileInfo} aria-label={`${profile.name} proxy settings`}>
     <div className={css.profileHeading}><ProfileConnectionIcon proxy={!!current.proxy} verified={!!state.profileProxyTests[current.id]} /><strong>{profile.name}</strong></div>
-    <p>This pane: {current.proxy ? `${current.proxy.protocol}://${current.proxy.host}:${current.proxy.port}` : 'system connection'}</p>
+    <div className={`${css.settingsGroup} ${css.proxyCurrent}`}><SettingValue label="This pane">{current.proxy ? `${current.proxy.protocol}://${current.proxy.host}:${current.proxy.port}` : 'System connection'}</SettingValue></div>
     <ProxySettings key={profile.id} profile={profile} paneCount={paneCount} showRegion />
   </section>
 }
@@ -3167,7 +3219,7 @@ let SiteExclusionRow = ({ profileId, host, exclusion }: { profileId: string; hos
     setBusy(true)
     try { await run('profile.anti-bot.site.set', { profile: profileId, host, enabled: false }) } finally { setBusy(false) }
   }
-  return <div className={css.siteExclusion} role="group" aria-label={host}><span>{host}{status && <small>{status}</small>}</span>{temporary && <button type="button" onClick={keep} disabled={busy} aria-label={`Keep ${host} excluded`}>Keep excluded</button>}<button type="button" onClick={remove} disabled={busy} aria-label={`Remove exclusion for ${host}`}>Remove</button></div>
+  return <div className={css.settingsRow} role="group" aria-label={host}><span>{host}{status && <small>{status}</small>}</span><div className={css.settingsActions}>{temporary && <button type="button" onClick={keep} disabled={busy} aria-label={`Keep ${host} excluded`}>Keep excluded</button>}<button type="button" onClick={remove} disabled={busy} aria-label={`Remove exclusion for ${host}`}>Remove</button></div></div>
 }
 
 type BotProfileProps = { profile: Profile; pane?: ReturnType<typeof selection>['pane'] }
@@ -3203,19 +3255,15 @@ let ProfileExcludedWebsites = ({ profile, pane }: BotProfileProps) => {
     try { if (await run('profile.anti-bot.site.set', { profile: profile.id, host, enabled: false })) setWebsite('') } finally { setBusy(false) }
   }
   let editor = <div id={editorId} className={css.siteExclusionEditor}>
-    <p>Bot protection is off for these websites in this profile.</p>
-    <form className={css.siteExclusionAdd} onSubmit={add}><label>Website<input className={css.pluginInput} name="website" value={website} onChange={change} placeholder="example.com" disabled={busy} required /></label><button type="submit" disabled={busy || !website.trim()}>Add</button></form>
+    <form onSubmit={add}><div className={css.settingsRow}><input type="text" aria-label="Website" name="website" value={website} onChange={change} placeholder="example.com" disabled={busy} required /><button type="submit" disabled={busy || !website.trim()}>Add</button></div></form>
     {(exclusions.length > 5 || query) && <SearchInput aria-label="Search excluded websites" value={query} onChange={search} />}
     <div className={css.siteExclusionList} role="group" aria-label="Excluded website list" tabIndex={0}>
       {matching.map(({ host, exclusion }) => <SiteExclusionRow key={host} profileId={profile.id} host={host} exclusion={exclusion} />)}
       {!matching.length && <p role="status">{query ? 'No matching websites.' : 'No excluded websites.'}</p>}
     </div>
   </div>
-  return <section className={`${css.profileSection} ${css.siteExclusions}`} aria-label="Excluded websites" onKeyDown={keys}>
-    <div className={css.siteExclusionSummary}>
-      <div><h2>Excluded websites</h2><span>{exclusions.length ? `${exclusions.length} ${exclusions.length === 1 ? 'website' : 'websites'}` : 'No excluded websites'}</span></div>
-      <button ref={toggleButton} type="button" onClick={toggle} aria-expanded={expanded} aria-controls={editorId}>{expanded ? 'Show less' : 'Show all'}</button>
-    </div>
+  return <section className={css.settingsGroup} aria-label="Excluded websites" onKeyDown={keys}><h2>Excluded websites<SettingHelp text="Bot protection is off for these websites in this profile." /></h2>
+    <div className={css.settingsRow}><span>{exclusions.length ? `${exclusions.length} ${exclusions.length === 1 ? 'website' : 'websites'}` : 'No excluded websites'}</span><button ref={toggleButton} type="button" onClick={toggle} aria-expanded={expanded} aria-controls={editorId}>{expanded ? 'Show less' : 'Show all'}</button></div>
     {expanded && editor}
   </section>
 }
@@ -3235,7 +3283,7 @@ let AutomationLimitInput = ({ profileId, host, jobId, setting, label, descriptio
     if (event.key !== 'Enter') return
     event.preventDefault(); event.currentTarget.blur()
   }
-  return <label><span>{label}<small>{description}</small></span><input className={css.pluginInput} aria-label={label} type="number" min={1 / scale} max={maximum} step={1 / scale} value={text} onChange={change} onBlur={save} onKeyDown={keys} disabled={busy} required /></label>
+  return <label className={css.settingsRow}><span>{label}<SettingHelp text={description} /></span><input aria-label={label} aria-description={description} type="number" min={1 / scale} max={maximum} step={1 / scale} value={text} onChange={change} onBlur={save} onKeyDown={keys} disabled={busy} required /></label>
 }
 
 let ScopedSessionLimit = ({ profileId, host, jobId }: { profileId: string; host: string; jobId?: string }) => {
@@ -3246,10 +3294,10 @@ let ScopedSessionLimit = ({ profileId, host, jobId }: { profileId: string; host:
     setBusy(true)
     try { await run('automation.safety.set', { profile: profileId, ...(jobId ? { jobId } : { host }), key: 'maxSessionMinutes', value: null }) } finally { setBusy(false) }
   }
-  return <section className={css.scopedSessionLimit} aria-label={jobId ? `Job ${jobId}` : 'Website session limit'}>
-    <h2>{jobId ? `Job: ${jobId}` : host}</h2>
-    <div className={css.antiBotLimitFields}><AutomationLimitInput profileId={profileId} host={jobId ? undefined : host} jobId={jobId} setting="maxSessionMinutes" label={jobId ? 'Job session limit (minutes)' : 'Website session limit (minutes)'} description={jobId ? 'Applies to this ClawTab job across websites' : 'Default for bots using this website in this profile'} value={automationSessionMinutes(limits, profileId, host, jobId)} maximum={1440} /></div>
-    {override !== undefined && <button type="button" disabled={busy} onClick={reset}>{jobId ? 'Use website limit' : 'Use profile limit'}</button>}
+  return <section className={css.settingsGroup} aria-label={jobId ? `Job ${jobId}` : 'Website session limit'}>
+    <h2 className={css.settingsName}>{jobId ? `Job: ${jobId}` : host}</h2>
+    <AutomationLimitInput profileId={profileId} host={jobId ? undefined : host} jobId={jobId} setting="maxSessionMinutes" label={jobId ? 'Job session limit (minutes)' : 'Website session limit (minutes)'} description={jobId ? 'Applies to this ClawTab job across websites' : 'Default for bots using this website in this profile'} value={automationSessionMinutes(limits, profileId, host, jobId)} maximum={1440} />
+    {override !== undefined && <div className={css.settingsActions}><button type="button" disabled={busy} onClick={reset}>{jobId ? 'Use website limit' : 'Use profile limit'}</button></div>}
   </section>
 }
 
@@ -3258,7 +3306,7 @@ let SessionLimitSettings = () => {
   if (!('profileId' in agentDetails)) return null
   let { profileId, host, jobs } = agentDetails
   let profile = state.model.profiles.find(profile => profile.id === profileId)
-  return <div className={css.agentInformation}><p>{profile?.name ?? profileId}</p>
+  return <div><div className={css.detailsHeading}><h2>{profile?.name ?? profileId}</h2></div>
     <ScopedSessionLimit profileId={profileId} host={host} />
     {jobs.map(jobId => <ScopedSessionLimit key={jobId} profileId={profileId} host={host} jobId={jobId} />)}
   </div>
@@ -3273,12 +3321,14 @@ let AutomationLimitsEditor = ({ profile }: { profile: Profile }) => {
     try { await run('automation.safety.set', { profile: profile.id, key: 'simulateMouseMovement', value: event.target.checked }) } finally { setBusy(false) }
   }
   let limits = automationProfileLimits(state.automationSafety?.limits ?? DEFAULT_AUTOMATION.safety, profile.id)
-  return <ProfileSection title="Limits"><div className={css.antiBotLimitFields}>
+  return <ProfileSection title="Limits">
     <AutomationLimitInput profileId={profile.id} setting="maxSessionMinutes" label="Active session limit (minutes)" description="Idle: pause at 3s, reset at 2m" value={limits.maxSessionMinutes} maximum={1440} />
     <AutomationLimitInput profileId={profile.id} setting="cooldownMinutes" label="Break (minutes)" description="Pause after the session limit" value={limits.cooldownMinutes} maximum={1440} />
     <AutomationLimitInput profileId={profile.id} setting="socialDelayMs" label="Social site delay (seconds)" description="3 actions in 1s, once per minute" value={limits.socialDelayMs} scale={1000} maximum={30} />
-  </div><label className={css.profileControl}><span>Simulate mouse movement<small>Move a virtual pointer between clicks</small></span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Simulate mouse movement" checked={limits.simulateMouseMovement !== false} onChange={toggleMouse} disabled={busy} /></label></ProfileSection>
+    <label className={css.settingsRow}><span>Simulate mouse movement<SettingHelp text={mouseMovementHelp} /></span><input type="checkbox" role="switch" aria-description={mouseMovementHelp} checked={limits.simulateMouseMovement !== false} onChange={toggleMouse} disabled={busy} /></label>
+  </ProfileSection>
 }
+let mouseMovementHelp = 'Move a virtual pointer between clicks'
 
 let ProfileBotSettings = ({ profile, pane }: BotProfileProps) => {
   let { state, run } = useUI()
@@ -3327,17 +3377,16 @@ let ProfileBotSettings = ({ profile, pane }: BotProfileProps) => {
         let resetWebsite = () => { void resetSession(usage.siteHost) }
         let resumeWarning = () => { if (affectedPane) void resume(affectedPane.id) }
         let openWebsite = () => { void openAutomationWebsite(state, run, profile.id, host) }
-        return <div key={host} role="group" aria-label={host}>
-          <div className={css.antiBotStatus} role="status"><span>{usage.warning ? `${automationWarningLabels[usage.warning]} on ${host}` : `${host} · Break ends at ${new Date(usage.retryAfter!).toLocaleTimeString()}`}</span>{cooldown && <button type="button" onClick={resetWebsite} disabled={busy}>Reset session</button>}{usage.warning && (affectedPane ? <button type="button" onClick={resumeWarning} disabled={busy}>Resume automation</button> : <button type="button" onClick={openWebsite} disabled={busy}>Open website</button>)}</div>
-          {usage.warning && <p>Resolve the warning on the website, then resume automation.</p>}
+        return <div key={host} className={css.settingsRow} role="group" aria-label={host}>
+          <span role="status">{usage.warning ? `${automationWarningLabels[usage.warning]} on ${host}` : `${host} · Break ends at ${new Date(usage.retryAfter!).toLocaleTimeString()}`}{usage.warning && <small>Resolve the warning on the website, then resume automation.</small>}</span>
+          <div className={css.settingsActions}>{cooldown && <button type="button" onClick={resetWebsite} disabled={busy}>Reset session</button>}{usage.warning && (affectedPane ? <button type="button" onClick={resumeWarning} disabled={busy}>Resume automation</button> : <button type="button" onClick={openWebsite} disabled={busy}>Open website</button>)}</div>
         </div>
       })}
     </ProfileSection>}
-    <ProfileSection title="Enable Bot protection">
-      <p>Applies to automation on public websites. Files and local addresses are excluded.</p>
-      <label className={css.profileControl}><span>This profile<small>{profile.name} · all panes</small></span><span className={css.profileToggleState}><span aria-hidden="true">{enabled ? 'On' : 'Off'}</span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Enable Bot protection for this profile" checked={enabled} onChange={toggle} disabled={busy} /></span></label>
-      {pane && <label className={css.profileControl}><span>This pane<small>{permissionPaneLabel(state.model, pane.id)}{pane.agentId ? ` · Agent ${pane.agentId}` : ''}</small></span><span className={css.profileToggleState}><span aria-hidden="true">{paneEnabled ? 'On' : 'Off'}</span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Enable Bot protection for this pane" checked={paneEnabled} onChange={togglePane} disabled={busy || !enabled} /></span></label>}
-      <button type="button" onClick={resetProfileSessions} disabled={busy}>Reset profile sessions</button>
+    <ProfileSection title="Enable Bot protection" help="Applies to automation on public websites. Files and local addresses are excluded.">
+      <label className={css.settingsRow}><span>This profile<small>{profile.name}</small></span><input type="checkbox" role="switch" aria-label="Enable Bot protection for this profile" checked={enabled} onChange={toggle} disabled={busy} /></label>
+      {pane && <label className={css.settingsRow}><span>This pane<small>{permissionPaneLabel(state.model, pane.id)}{pane.agentId ? ` · Agent ${pane.agentId}` : ''}</small></span><input type="checkbox" role="switch" aria-label="Enable Bot protection for this pane" checked={paneEnabled} onChange={togglePane} disabled={busy || !enabled} /></label>}
+      <div className={css.settingsRow}><span>Session timers</span><button type="button" onClick={resetProfileSessions} disabled={busy} aria-label="Reset profile sessions">Reset</button></div>
     </ProfileSection>
     <AutomationLimitsEditor key={`limits:${profile.id}`} profile={profile} />
     <ProfileExcludedWebsites key={`exclusions:${profile.id}`} profile={profile} pane={pane} />
@@ -3395,10 +3444,11 @@ let ProfilePaneSettings = () => {
     setEnabled(next); setBusy(true)
     try { if (!await run('pane.keep-alive', { pane: pane.id, enabled: next })) setEnabled(savedEnabled) } finally { setBusy(false) }
   }
-  return <div className={css.profileSections} role="tabpanel" aria-label="Pane settings"><ProfileSection title="Current pane">
-    <label className={css.profileControl}><span>Keep Page Loaded<small>Keep this pane loaded after it is first opened.</small></span><span className={css.profileToggleState}><span aria-hidden="true">{enabled ? 'On' : 'Off'}</span><input className={css.proxyToggle} type="checkbox" role="switch" aria-label="Keep Page Loaded" checked={enabled} onChange={toggle} disabled={busy} /></span></label>
+  return <div role="tabpanel" aria-label="Pane settings"><ProfileSection title="Current pane">
+    <label className={css.settingsRow}><span>Keep Page Loaded<SettingHelp text={keepLoadedHelp} /></span><input type="checkbox" role="switch" aria-label="Keep Page Loaded" aria-description={keepLoadedHelp} checked={enabled} onChange={toggle} disabled={busy} /></label>
   </ProfileSection></div>
 }
+let keepLoadedHelp = 'Keep this pane loaded after it is first opened.'
 
 type ProfileTab = 'overview' | 'pane' | 'fingerprint' | 'anti-bot'
 let ProfileTabIcon = ({ tab }: { tab: ProfileTab }) => {
@@ -3442,12 +3492,14 @@ let FingerprintViewport = () => {
   let changeWidth = (event: ChangeEvent<HTMLInputElement>) => setWidth(event.target.value)
   let changeHeight = (event: ChangeEvent<HTMLInputElement>) => setHeight(event.target.value)
   let sealed = window.panes.some(item => state.model.accountSeals?.[item.id])
-  return <div className={css.profileSections}><form className={css.profileSection} ref={form} onSubmit={submit}><h2>Lock viewport</h2>
-    <label className={css.profileControl}><span>Lock viewport<small>Keep the page size fixed in this window.</small></span><input className={css.proxyToggle} type="checkbox" role="switch" checked={!!size} onChange={toggle} disabled={busy || sealed} /></label>
-    <div className={css.profileDeviceGrid}><label>Width<input className={css.pluginInput} type="number" min={1} max={16384} value={width} onChange={changeWidth} required disabled={sealed} /></label><label>Height<input className={css.pluginInput} type="number" min={1} max={16384} value={height} onChange={changeHeight} required disabled={sealed} /></label></div>
-    <button type="submit" disabled={busy || sealed}>Apply viewport</button>{sealed && <p>Account identity sealed</p>}
-  </form></div>
+  return <form className={css.settingsGroup} ref={form} onSubmit={submit}><h2>Viewport</h2>
+    <label className={css.settingsRow}><span>Lock viewport<SettingHelp text={lockViewportHelp} /></span><input type="checkbox" role="switch" aria-description={lockViewportHelp} checked={!!size} onChange={toggle} disabled={busy || sealed} /></label>
+    <label className={css.settingsRow}><span>Width</span><input type="number" min={1} max={16384} value={width} onChange={changeWidth} required disabled={sealed} /></label>
+    <label className={css.settingsRow}><span>Height</span><input type="number" min={1} max={16384} value={height} onChange={changeHeight} required disabled={sealed} /></label>
+    <div className={css.settingsActions}><button type="submit" disabled={busy || sealed}>Apply viewport</button></div>{sealed && <p>Account identity sealed</p>}
+  </form>
 }
+let lockViewportHelp = 'Keep the page size fixed in this window.'
 
 type FingerprintDetailsProps = {
   current: FingerprintProfile; draft?: FingerprintProfile; saved?: FingerprintProfile; name: string; input: string; busy: boolean
@@ -3457,15 +3509,21 @@ type FingerprintDetailsProps = {
 }
 let FingerprintDetails = ({ current, draft, saved, name, input, busy, changeName, changeDraftName, changeInput, capture, importProfile, copy, remove }: FingerprintDetailsProps) => {
   let { proxy, device, viewport } = current
-  let sharing = <details className={css.fingerprintSharing}><summary>Share profiles</summary>
-    {saved && <div className={css.profileProxyActions}><button onClick={copy} disabled={busy}>Copy profile JSON</button><button onClick={remove} disabled={busy}>Delete profile</button></div>}
-    <label>Profile JSON<textarea value={input} onChange={changeInput} rows={5} spellCheck={false} /></label><button onClick={importProfile} disabled={busy || !input.trim()}>Import profile</button>
-  </details>
-  let summary = <dl className={css.fingerprintSummary}><div><dt>Proxy</dt><dd>{proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : 'System connection'}</dd></div><div><dt>Device</dt><dd>{device ? deviceLabel(device) : 'Desktop'}</dd></div><div><dt>Lock viewport</dt><dd>{viewport ? `${viewport.width} × ${viewport.height}` : 'Off'}</dd></div></dl>
-  let form = <form className={css.fingerprintSave} onSubmit={capture}><label>Profile name<input className={css.pluginInput} value={name} onChange={changeName} maxLength={120} required /></label><button type="submit" disabled={busy || !name.trim()}>Save current</button></form>
-  return <div className={css.profileSections}><ProfileSection title="Current fingerprint">
-    {draft ? <label>Profile name<input className={css.pluginInput} value={draft.name} onChange={changeDraftName} maxLength={120} /></label> : <>{summary}{form}{sharing}</>}
-  </ProfileSection></div>
+  let sharing = <SettingsDisclosure title="Share profiles">
+    <label className={css.fingerprintJson}>Profile JSON<textarea value={input} onChange={changeInput} rows={5} spellCheck={false} /></label>
+    <div className={css.settingsActions}><button onClick={importProfile} disabled={busy || !input.trim()}>Import profile</button>{saved && <><button onClick={copy} disabled={busy}>Copy profile JSON</button><button className={css.dangerAction} onClick={remove} disabled={busy}>Delete profile</button></>}</div>
+  </SettingsDisclosure>
+  let value = (label: string, text: string) => <SettingValue label={label}>{text}</SettingValue>
+  if (draft) return <ProfileSection title="Current fingerprint"><label className={css.settingsRow}><span>Profile name</span><input type="text" value={draft.name} onChange={changeDraftName} maxLength={120} /></label></ProfileSection>
+  return <><ProfileSection title="Current fingerprint">
+      {value('Proxy', proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : 'System connection')}
+      {value('Device', device ? deviceLabel(device) : 'Desktop')}
+      {value('Lock viewport', viewport ? `${viewport.width} × ${viewport.height}` : 'Off')}
+    </ProfileSection>
+    <ProfileSection title="Save and share">
+      <form className={css.settingsRow} onSubmit={capture}><label className={css.settingsField}><span>Profile name</span><input type="text" value={name} onChange={changeName} maxLength={120} required /></label><button type="submit" disabled={busy || !name.trim()}>Save current</button></form>
+      {sharing}
+    </ProfileSection></>
 }
 
 type FingerprintActionsOptions = {
@@ -3528,6 +3586,22 @@ let useFingerprintActions = ({ pane, saved, name, input, edit, offer, setBusy, s
   return { action,capture,apply,importProfile,saveEdit,resolveConflict,refreshExisting }
 }
 
+type FingerprintActionsProps = {
+  saved?: FingerprintProfile; locked?: FingerprintProfile; needsLock?: boolean; conflicted?: boolean; sealed: boolean; busy: boolean; edited?: boolean; editing: boolean
+  saveChanges: () => void; saveCopy: () => void; cancelEdit: () => void; beginEdit: () => void; applySelected: () => void; applyLocked: () => void; lockSelected: () => void; unlock: () => void
+}
+let FingerprintActions = ({ saved, locked, needsLock, conflicted, sealed, busy, edited, editing, saveChanges, saveCopy, cancelEdit, beginEdit, applySelected, applyLocked, lockSelected, unlock }: FingerprintActionsProps) => <div className={css.settingsRow}>
+  <span>{locked && `Locked to ${locked.name}`}</span>
+  <div className={css.settingsActions}>
+    {editing ? <><button onClick={saveChanges} disabled={busy}>Save changes</button><button onClick={cancelEdit}>Cancel</button>{saved && edited && <button onClick={saveCopy} disabled={busy}>Save a copy</button>}</> :
+      <><button type="button" onClick={applySelected} disabled={busy || !saved || sealed}>Apply to pane</button><button type="button" onClick={beginEdit} disabled={busy || !saved || conflicted}>Edit</button></>}
+    {locked && needsLock && <button onClick={applyLocked} disabled={busy || sealed}>Apply and refresh</button>}
+    {locked && <button onClick={unlock} disabled={busy}>Unlock browser profile</button>}
+    {locked && saved && saved.id !== locked.id && <button onClick={lockSelected} disabled={busy || sealed}>Change locked fingerprint</button>}
+    {!locked && <button onClick={lockSelected} disabled={busy || !saved || sealed}>Lock to browser profile</button>}
+  </div>
+</div>
+
 let FingerprintSettings = ({ profile, paneCount }: { profile: Profile; paneCount: number }) => {
   let { state, run } = useUI(), { pane, session, window } = selection(state)
   let [tab, setTab] = useSettingsState(`fingerprint:${profile.id}:tab`, 'profiles')
@@ -3571,19 +3645,9 @@ let FingerprintSettings = ({ profile, paneCount }: { profile: Profile; paneCount
   let tabs: [string,string][] = [['profiles','Profiles'],['device','Device'],['connection','Proxy'],['viewport','Viewport'],['cache','HTTP cache']]
   return <div role="tabpanel" aria-label="Fingerprint settings">
     <div className={css.fingerprintHeader}>
-      <div className={css.fingerprintSave}>
-        <label>Fingerprint profile<FingerprintSelect profiles={profiles} selected={saved?.id ?? ''} change={choose} /></label>
-        {edit ? <><button onClick={saveChanges} disabled={busy}>Save changes</button><button onClick={cancelEdit}>Cancel</button>{saved && JSON.stringify(saved) !== JSON.stringify(edit.base) && <button onClick={saveCopy} disabled={busy}>Save a copy</button>}</> :
-          <><button type="button" onClick={applySelected} disabled={busy || !saved || sealed}>Apply to pane</button><button type="button" onClick={beginEdit} disabled={busy || !saved || conflicted}>Edit</button></>}
-      </div>
-      <div className={css.fingerprintLock}>
-        {locked ? <>
-          <span>Locked to {locked.name}</span>
-          {needsLock && <button onClick={applyLocked} disabled={busy || sealed}>Apply and refresh</button>}
-          <button onClick={unlock} disabled={busy}>Unlock browser profile</button>
-          {saved && saved.id !== locked.id && <button onClick={lockSelected} disabled={busy || sealed}>Change locked fingerprint</button>}
-        </> : <button onClick={lockSelected} disabled={busy || !saved || sealed}>Lock to browser profile</button>}
-      </div>
+      <div><label className={css.settingsRow}><span>Fingerprint profile</span><FingerprintSelect profiles={profiles} selected={saved?.id ?? ''} change={choose} /></label>
+      <FingerprintActions saved={saved} locked={locked} needsLock={needsLock} conflicted={conflicted} sealed={sealed} busy={busy} edited={edit && JSON.stringify(saved) !== JSON.stringify(edit.base)} editing={!!edit}
+        saveChanges={saveChanges} saveCopy={saveCopy} cancelEdit={cancelEdit} beginEdit={beginEdit} applySelected={applySelected} applyLocked={applyLocked} lockSelected={lockSelected} unlock={unlock} /></div>
       {conflicted && <div className={css.fingerprintLock}><span>Fingerprint changed on another host.</span><button onClick={reloadShared} disabled={busy}>Reload shared version</button><button onClick={copyConflict} disabled={busy}>Save a copy</button></div>}
       {offer && <div className={css.fingerprintLock} role="alertdialog" aria-label="Update existing panes?"><span>Update existing panes on this host?</span><button onClick={refreshExisting} disabled={busy}>Apply and refresh</button><button onClick={later} disabled={busy} autoFocus>Later</button></div>}
       {message && <p role="status">{message}</p>}
@@ -3591,11 +3655,11 @@ let FingerprintSettings = ({ profile, paneCount }: { profile: Profile; paneCount
     <FingerprintTabs panelId={panelId} label="Fingerprint sections" value={tab} change={setTab} tabs={tabs} />
     <div id={panelId} role="tabpanel" aria-label={{ profiles:'Fingerprint profiles',device:'Device settings',connection:'Proxy settings',viewport:'Viewport settings',cache:'HTTP cache settings' }[tab]}>
       {tab === 'profiles' && <FingerprintDetails current={current} draft={edit?.draft} saved={saved} name={name} input={input} busy={busy} changeName={changeName} changeDraftName={changeDraftName} changeInput={changeInput} capture={capture} importProfile={importProfile} copy={copy} remove={remove} />}
-      {edit && ['device','connection','viewport'].includes(tab) && <div className={css.profileSections}><ProfileSection title={edit.draft.name}><FingerprintFields section={tab as FingerprintSection} value={edit.draft} change={changeDraft} /></ProfileSection></div>}
+      {edit && ['device','connection','viewport'].includes(tab) && <ProfileSection title={edit.draft.name}><div className={css.settingsCard}><FingerprintFields section={tab as FingerprintSection} value={edit.draft} change={changeDraft} /></div></ProfileSection>}
       {!edit && tab === 'device' && <ProfileDeviceSettings key={pane.id} profile={profile} pane={pane} session={session} />}
-      {!edit && tab === 'connection' && <div className={css.profileSections}><ProfileSection title="Current pane connection"><p>{proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : 'System connection'}</p></ProfileSection><ProxySettings key={profile.id} profile={profile} paneCount={paneCount} /></div>}
+      {!edit && tab === 'connection' && <><ProfileSection title="Current pane connection"><SettingValue label="In use">{proxy ? `${proxy.protocol}://${proxy.host}:${proxy.port}` : 'System connection'}</SettingValue></ProfileSection><ProxySettings key={profile.id} profile={profile} paneCount={paneCount} /></>}
       {!edit && tab === 'viewport' && <FingerprintViewport />}
-      {tab === 'cache' && <div className={css.profileSections}><ProfileSection title="HTTP cache"><p>{cache ? `${(cache.bytes / 1024 / 1024).toFixed(1)} MiB of ${(cache.limit / 1024 / 1024).toFixed(0)} MiB` : 'Checking size'}. Cookies and site storage are preserved.</p><button type="button" onClick={clearCache}>Clear HTTP cache</button></ProfileSection></div>}
+      {tab === 'cache' && <ProfileSection title="HTTP cache" help="Cookies and site storage are preserved."><div className={css.settingsRow}><span>{cache ? `${(cache.bytes / 1024 / 1024).toFixed(1)} MiB of ${(cache.limit / 1024 / 1024).toFixed(0)} MiB` : 'Checking size'}</span><button type="button" onClick={clearCache} aria-label="Clear HTTP cache">Clear</button></div></ProfileSection>}
     </div>
   </div>
 }
@@ -3616,8 +3680,8 @@ let ProfileManagementRow = ({ profile }: { profile: Profile }) => {
     setBusy(true)
     try { await run('profile.delete', { profile: profile.id, confirm: true }) } finally { setBusy(false) }
   }
-  if (confirming && !reason) return <div className={css.profileManageRow} role="alertdialog" aria-label={`Delete profile ${profile.name}?`} onKeyDown={keys}><span>Delete “{profile.name}” and its browsing data?</span><button type="button" onClick={remove} disabled={busy}>Delete profile</button><button type="button" onClick={cancel} disabled={busy} autoFocus>Cancel</button></div>
-  return <div className={css.profileManageRow}><span>{profile.name}{reason && <small>{reason}</small>}</span><button type="button" onClick={ask} disabled={!!reason || busy} aria-label={`Delete profile ${profile.name}`}>Delete</button></div>
+  if (confirming && !reason) return <div className={css.settingsRow} role="alertdialog" aria-label={`Delete profile ${profile.name}?`} onKeyDown={keys}><span>Delete “{profile.name}” and its browsing data?</span><div className={css.settingsActions}><button type="button" className={css.dangerAction} onClick={remove} disabled={busy}>Delete profile</button><button type="button" onClick={cancel} disabled={busy} autoFocus>Cancel</button></div></div>
+  return <div className={css.settingsRow}><span>{profile.name}{reason && <small>{reason}</small>}</span><button type="button" onClick={ask} disabled={!!reason || busy} aria-label={`Delete profile ${profile.name}`}>Delete</button></div>
 }
 
 let ProfileSelectActions = () => {
@@ -3647,13 +3711,18 @@ let ProfileSelectActions = () => {
       if (created && await run('session.profile.set', { session: session.id, profile: created.id })) cancel()
     } finally { setBusy(false) }
   }
-  let selectors = <div className={css.profileSelectors}><div className={css.profileSelectRow}><label className={css.sessionProfileChange}>Default profile for this session<select aria-label="Default profile for this session" value={session?.defaultProfileId ?? profile?.id} onChange={change} disabled={busy}>{state.model.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button type="button" className={css.profileManageButton} onClick={manage} aria-label="Manage profiles" title="Manage profiles" aria-expanded={managing} disabled={busy}><SettingsIcon /></button></div>
-    {pane && <div className={css.profileSelectRow}><label className={css.sessionProfileChange}>Profile for this pane<select aria-label="Profile for this pane" value={pane.profileId} onChange={changePane} disabled={busy}>{state.model.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>}</div>
+  let options = state.model.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)
   return <>
-    {selectors}
-    {managing && <div className={css.profileManager} role="group" aria-label="Manage profiles"><div className={css.profileManageHeading}><span>Profiles</span><button type="button" onClick={add} aria-label="New profile" title="New profile" disabled={busy || creating}>+</button></div>
-    {creating && <form className={css.sessionCreate} onSubmit={create} aria-label="Create profile"><label>Profile name<input value={name} onChange={changeName} autoFocus disabled={busy} required /></label><div className={css.sessionCreateActions}><button type="submit" disabled={busy || !name.trim()}>Create profile</button><button type="button" onClick={cancel} disabled={busy}>Cancel</button></div></form>}
-    {state.model.profiles.map(item => <ProfileManagementRow key={item.id} profile={item} />)}</div>}
+    <ProfileSection title="Profiles">
+      <label className={css.settingsRow}><span>Default profile for this session</span><select aria-label="Default profile for this session" value={session?.defaultProfileId ?? profile?.id} onChange={change} disabled={busy}>{options}</select></label>
+      {pane && <label className={css.settingsRow}><span>Profile for this pane</span><select aria-label="Profile for this pane" value={pane.profileId} onChange={changePane} disabled={busy}>{options}</select></label>}
+      <div className={css.settingsRow}><span>{state.model.profiles.length} {state.model.profiles.length === 1 ? 'profile' : 'profiles'}</span><button type="button" onClick={manage} aria-label="Manage profiles" aria-expanded={managing} disabled={busy}>Manage</button></div>
+    </ProfileSection>
+    {managing && <div className={css.settingsGroup} role="group" aria-label="Manage profiles">
+      {state.model.profiles.map(item => <ProfileManagementRow key={item.id} profile={item} />)}
+      {creating ? <form className={css.settingsRow} onSubmit={create} aria-label="Create profile"><label className={css.settingsField}><span>Name</span><input type="text" value={name} onChange={changeName} autoFocus disabled={busy} required /></label><button type="submit" disabled={busy || !name.trim()} aria-label="Create profile">Create</button><button type="button" onClick={cancel} disabled={busy}>Cancel</button></form> :
+        <div className={css.settingsActions}><button type="button" onClick={add} disabled={busy}>New profile</button></div>}
+    </div>}
   </>
 }
 
@@ -3669,7 +3738,7 @@ let ProfileInfo = () => {
   return <section className={css.profileInfo} aria-label={`${profile.name} profile details`}>
     <div className={css.profileHeading}><ProfileAvatar id={profile.id} name={profile.name} /><ProfileNameEditor key={profile.id} /></div>
     <div className={css.panelTabs} role="tablist" aria-label="Profile settings">{([['overview', 'Overview'], ['pane', 'Pane'], ['fingerprint', 'Fingerprint'], ['anti-bot', 'Bot']] as [ProfileTab, string][]).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} onClick={changeTab}><ProfileTabIcon tab={id} />{label}</button>)}</div>
-    {tab === 'overview' && <div className={css.profileSections} role="tabpanel" aria-label="Profile overview">{canChangeProfile && <ProfileSection title="Profiles"><ProfileSelectActions /></ProfileSection>}</div>}
+    {tab === 'overview' && <div role="tabpanel" aria-label="Profile overview">{canChangeProfile && <ProfileSelectActions />}</div>}
     {tab === 'pane' && <ProfilePaneSettings key={pane?.id} />}
     {tab === 'fingerprint' && <FingerprintSettings key={pane?.id ?? profile.id} profile={profile} paneCount={paneCount} />}
     {tab === 'anti-bot' && <ProfileBotSettings key={profile.id} profile={profile} pane={pane} />}
@@ -4178,17 +4247,17 @@ let PermissionRow = ({ permission }: { permission: Permission }) => {
   let paneLabel = permissionPaneLabel(state.model, permission.paneId)
   let selected = selection(state).pane?.id === permission.paneId
   let visit = async () => { if (await run('permission.visit', { id: permission.id, pane: permission.paneId }) !== undefined) dismiss() }
-  if (permission.mediaDevices) return <div className={css.row}>{permission.origin}: {mediaDeviceLabel(permission.mediaDevices)}<button onClick={visit}>Review</button></div>
+  if (permission.mediaDevices) return <div className={css.settingsRow}><span>{permission.origin}<small>{mediaDeviceLabel(permission.mediaDevices)}</small></span><button onClick={visit}>Review</button></div>
   let deny = () => { void run('permission.respond', { id: permission.id, allow: false }) }
   let allow = () => { void run('permission.respond', { id: permission.id, allow: true }) }
-  return <div className={css.row}>{permission.origin}: {permission.permission}<div>{!selected && <button onClick={visit} title={paneLabel} disabled={!paneLabel}>Go to pane</button>}<button onClick={deny}>Deny</button><button onClick={allow}>Allow</button></div></div>
+  return <div className={css.settingsRow}><span>{permission.origin}<small>{permission.permission}</small></span><div className={css.settingsActions}>{!selected && <button onClick={visit} title={paneLabel} disabled={!paneLabel}>Go to pane</button>}<button onClick={deny}>Deny</button><button onClick={allow}>Allow</button></div></div>
 }
 let downloadSize = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-let DownloadManager = () => {
+let DownloadManager = ({ title }: { title?: string }) => {
   let { state } = useUI()
   let { profile } = selection(state)
   let downloads = state.downloads.filter(download => download.profileId === profile?.id)
-  return <section aria-label="Profile downloads"><p>Downloads · {profile?.name}</p>
+  return <section className={css.settingsGroup} aria-label="Profile downloads">{title ? <h3>{title}</h3> : <p>Profile: {profile?.name}</p>}
     {!downloads.length && <p>No downloads in this profile.</p>}
     {downloads.map(download => <DownloadRow key={download.id} download={download} />)}
   </section>
@@ -4269,33 +4338,39 @@ let BuiltinPluginSettings = ({ feature, matches }: { feature: BuiltinTool; match
   let edit = () => { void run('settings.open') }
   let toggleScript = (event: ChangeEvent<HTMLInputElement>) => { void run('browser.script', { id: event.target.dataset.id, enabled: event.target.checked }) }
   let showInAddressBar = (event: ChangeEvent<HTMLInputElement>) => { void run('settings.set', { key: 'showDarkModeButton', value: event.target.checked }) }
-  let filters = tools?.filters
+  let unavailable = !tab || (scope === 'site' && !current?.origin)
   if (feature === 'recordings') return matches ? null : <RecordingPanel run={runRecording} />
   if (matches && !Array.from(matches).some(included)) return null
   return <>
-    {included('[name="showDarkModeButton"]') && <label className={css.settingsRow}><span>Show next to URL bar</span><input type="checkbox" name="showDarkModeButton" checked={state.showDarkModeButton === true} onChange={showInAddressBar} /></label>}
     {matches && <h4>{BUILTIN_TOOLS.find(tool => tool.id === feature)?.name}</h4>}
-    {!matches && <p>{profile?.name} · {current?.origin || 'Open a website to change its settings'}</p>}
-    {(included('[data-setting-id="tool-scope"]') || included('[data-setting-id="adblock"]') || included('[data-setting-id="dark-mode"]') || included('[data-setting-id="reset-tools"]')) && <div className={css.toolOptions}>
-      {included('[data-setting-id="tool-scope"]') && <label>Apply changes to<select data-setting-id="tool-scope" value={scope} onChange={changeScope}><option value="site">This site in this profile</option><option value="profile">This profile</option><option value="global">All profiles</option></select></label>}
-      {included('[data-setting-id="adblock"]') && <button data-setting-id="adblock" onClick={adblock} disabled={!tab || (scope === 'site' && !current?.origin)} aria-pressed={settings?.adblock}>Ad and tracker blocking: {settings?.adblock ? 'on' : 'off'}</button>}
-      {included('[data-setting-id="dark-mode"]') && <label>Website dark mode<select data-setting-id="dark-mode" value={settings?.darkMode ?? 'off'} onChange={dark} disabled={!tab || (scope === 'site' && !current?.origin)}><option value="off">Off</option><option value="dark">Dark Reader</option><option value="system">Follow system</option></select></label>}
-      {included('[data-setting-id="reset-tools"]') && <button data-setting-id="reset-tools" onClick={inherit} disabled={!tab || (scope === 'site' && !current?.origin)}>Reset to inherited settings</button>}
-    </div>}
-    {!matches && current?.error && <p className={css.error}>{current.error}</p>}
-    {!matches && feature === 'dark-mode' && scope !== 'site' && current?.origin && current.darkMode !== settings?.darkMode && <p>This site overrides the default: dark mode {current.darkMode}.</p>}
-    {!matches && feature === 'adblock' && <>
-      <p>Blocking {current?.adblock ? 'on' : 'off'} · {current?.blocked ?? 0} requests blocked since navigation. Reload to retry blocked resources.</p>
-      <p>Filter lists: {!filters ? 'Loading' : filters.error ? 'Needs attention' : filters.updating ? 'Updating' : filters.network ? 'Ready' : 'Unavailable'} · {filters?.network ?? 0} network rules · {filters?.cosmetic ?? 0} cosmetic rules. Updated {filters?.updatedAt ? new Date(filters.updatedAt).toLocaleDateString() : 'never'}.</p>
-      {!!current?.recent.length && <details><summary>Blocked requests</summary>{current.recent.map((request, index) => <div className={css.row} key={`${request.time}:${index}`}>{request.host} · {request.type} · {new Date(request.time).toLocaleTimeString()}</div>)}</details>}
-      {filters?.error && <p className={css.error}>{filters.error}</p>}
-    </>}
-    {included('[data-setting-id="update-filters"]') && <button data-setting-id="update-filters" onClick={update} disabled={filters?.updating}>{filters?.updating ? 'Updating filters…' : 'Update filters'}</button>}
-    {tools?.scripts.filter(script => included(`[data-setting-script="${CSS.escape(script.id)}"]`)).map(script => <label className={css.row} key={script.id}><input type="checkbox" data-id={script.id} data-setting-script={script.id} checked={script.enabled} onChange={toggleScript} />{script.name}{script.error && <span className={css.error}>{script.error}</span>}</label>)}
-    {!matches && feature === 'userscripts' && !tools?.scripts.length && <p>No userscripts. Add local .js or .css files under browser.userscripts in the config.</p>}
-    {included('[data-setting-id="reload-scripts"]') && <button data-setting-id="reload-scripts" onClick={reload}>Reload scripts</button>}
-    {!matches && feature === 'userscripts' && <button onClick={edit}>Edit config</button>}
+    <section className={css.settingsGroup} aria-label={BUILTIN_TOOLS.find(tool => tool.id === feature)?.name}>
+      {included('[data-setting-id="tool-scope"]') && <label className={css.settingsRow}><span>Apply changes to{!matches && <small>{profile?.name} · {current?.origin || 'Open a website to change its settings'}</small>}</span><select aria-label="Apply changes to" data-setting-id="tool-scope" value={scope} onChange={changeScope}><option value="site">This site</option><option value="profile">This profile</option><option value="global">All profiles</option></select></label>}
+      {included('[data-setting-id="adblock"]') && <label className={css.settingsRow}><span>Block ads and trackers</span><input type="checkbox" data-setting-id="adblock" checked={settings?.adblock === true} onChange={adblock} disabled={unavailable} /></label>}
+      {included('[data-setting-id="dark-mode"]') && <label className={css.settingsRow}><span>Website dark mode</span><select data-setting-id="dark-mode" value={settings?.darkMode ?? 'off'} onChange={dark} disabled={unavailable}><option value="off">Off</option><option value="dark">Dark Reader</option><option value="system">Follow system</option></select></label>}
+      {included('[name="showDarkModeButton"]') && <label className={css.settingsRow}><span>Show next to URL bar</span><input type="checkbox" name="showDarkModeButton" checked={state.showDarkModeButton === true} onChange={showInAddressBar} /></label>}
+      {tools?.scripts.filter(script => included(`[data-setting-script="${CSS.escape(script.id)}"]`)).map(script => <label className={css.settingsRow} key={script.id}><span>{script.name}{script.error && <small className={css.error}>{script.error}</small>}</span><input type="checkbox" aria-label={script.name} data-id={script.id} data-setting-script={script.id} checked={script.enabled} onChange={toggleScript} /></label>)}
+      {!matches && feature === 'userscripts' && !tools?.scripts.length && <p>No userscripts. Add local .js or .css files under browser.userscripts in the config.</p>}
+      {!matches && current?.error && <p className={css.error}>{current.error}</p>}
+      {!matches && feature === 'dark-mode' && scope !== 'site' && current?.origin && current.darkMode !== settings?.darkMode && <p>This site overrides the default: dark mode {current.darkMode}.</p>}
+      <div className={css.settingsActions}>
+        {included('[data-setting-id="reset-tools"]') && <button data-setting-id="reset-tools" onClick={inherit} disabled={unavailable}>Reset to inherited settings</button>}
+        {included('[data-setting-id="reload-scripts"]') && <button data-setting-id="reload-scripts" onClick={reload}>Reload scripts</button>}
+        {!matches && feature === 'userscripts' && <button onClick={edit}>Edit config</button>}
+      </div>
+    </section>
+    {feature === 'adblock' && <AdblockStatus tab={current} filters={tools?.filters} updateOnly={!!matches} update={included('[data-setting-id="update-filters"]') ? update : undefined} />}
   </>
+}
+let blockedRequestsHelp = 'Since navigation. Reload to retry blocked resources.'
+type AdblockStatusProps = { tab?: NonNullable<PublicState['browserTools']>['tabs'][string]; filters?: NonNullable<PublicState['browserTools']>['filters']; updateOnly: boolean; update?: () => void }
+let AdblockStatus = ({ tab, filters, updateOnly, update }: AdblockStatusProps) => {
+  let status = !filters ? 'Loading' : filters.error ? 'Needs attention' : filters.updating ? 'Updating' : filters.network ? 'Ready' : 'Unavailable'
+  return <section className={css.settingsGroup} aria-label="Blocking status"><h3>Status</h3>
+    {!updateOnly && <SettingValue label="Blocked on this page" help={blockedRequestsHelp}>{tab?.blocked ?? 0}</SettingValue>}
+    {!updateOnly && !!tab?.recent.length && <SettingsDisclosure title="Blocked requests"><dl className={css.settingsFacts}>{tab.recent.map((request, index) => <Fragment key={`${request.time}:${index}`}><dt>{new Date(request.time).toLocaleTimeString()}</dt><dd>{request.host} · {request.type}</dd></Fragment>)}</dl></SettingsDisclosure>}
+    <div className={css.settingsRow}><span>Filter lists: {status}<small>{filters?.network ?? 0} network · {filters?.cosmetic ?? 0} cosmetic · updated {filters?.updatedAt ? new Date(filters.updatedAt).toLocaleDateString() : 'never'}</small></span>{update && <button data-setting-id="update-filters" onClick={update} disabled={filters?.updating} aria-label={filters?.updating ? 'Updating filters…' : 'Update filters'}>{filters?.updating ? 'Updating…' : 'Update'}</button>}</div>
+    {!updateOnly && filters?.error && <p className={css.error}>{filters.error}</p>}
+  </section>
 }
 
 type SettingsTab = 'general' | 'appearance' | 'memory' | 'keyboard' | 'labs'
@@ -4328,7 +4403,7 @@ let BuildInformation = () => {
   if (!state.buildInfo) return null
   let { version, revision, builtAt } = state.buildInfo
   return <section className={css.settingsGroup} data-setting-id="build-info" aria-label="About bmux"><h3>About bmux</h3>
-    <dl className={css.buildDetails}><dt>Version</dt><dd>{version}</dd><dt>Commit</dt><dd>{revision}</dd><dt>Built at (UTC)</dt><dd>{builtAt}</dd></dl>
+    <dl className={css.settingsFacts}><dt>Version</dt><dd>{version}</dd><dt>Commit</dt><dd>{revision}</dd><dt>Built at (UTC)</dt><dd>{builtAt}</dd></dl>
   </section>
 }
 let vimEditingHelp = 'Vim motions in URL bars, tab and session names. Click the Vim hint in website text fields to open an editor.'
@@ -4336,6 +4411,8 @@ let accessibilityHelp = 'Lets screen readers and other accessibility tools inspe
 let lazyRestoreHelp = 'Applies on the next launch. Agent commands and background profiles still load their pages.'
 let idleUnloadHelp = 'Unloads hidden, inactive pages. Unsaved page state can be lost; use Keep Page Loaded for important windows.'
 let backgroundPagesHelp = 'Older hidden pages unload first and reload when used. Active tasks, edited forms and Keep Page Loaded pages stay loaded.'
+let SettingValue = ({ label, help, children }: { label: string; help?: string; children: ReactNode }) => <div className={css.settingsRow}><span>{label}{help && <SettingHelp text={help} />}</span><span className={css.settingValue}>{children}</span></div>
+let SettingsDisclosure = ({ title, children }: { title: string; children: ReactNode }) => <details className={css.settingsDisclosure}><summary>{title}</summary><div className={css.settingsDisclosureBody}>{children}</div></details>
 let SettingHelp = ({ text }: { text: string }) => <span className={css.settingHelp} title={text} aria-hidden="true" />
 let GeneralSettings = ({ changeSetting, makeDefault, matches }: { changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; makeDefault: () => void; matches?: Set<string> }) => {
   let { state } = useUI()

@@ -8,10 +8,10 @@ receive the bmux API.
 Use the Extensions button beside a pane’s profile icon to see extensions installed in the
 selected pane's profile. Use each row's toggle to enable or disable an extension.
 Click an extension to see its details beside the list: Open for its popup, Options
-for its settings page, its description, version, ID, package location, and declared
-permissions, including site access and optional permissions. Press `o` on a row to
-open the popup directly. Back to extensions returns to the list. Removal lives in
-the details view's Danger zone and affects only the selected profile.
+for its settings page, and its version. Open Permissions to see its site access and
+declared and optional permissions, or Details for its description, ID and package
+location. Press `o` on a row to open the popup directly. Back to extensions returns
+to the list. Remove affects only the selected profile.
 
 Turn on **Show next to URL bar** in the details to add a button that opens the
 popup from every pane in that profile. The button hides in narrow panes and while
