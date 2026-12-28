@@ -77,6 +77,7 @@ import { backOpener } from '../shared/opener-navigation'
 import { createExtensions } from './extensions'
 import { installBitwardenExtension } from './bitwarden-extension'
 import { createPasskeyChooser } from './passkey-choice'
+import { createSecurityKeyPrompt } from './security-key'
 import { bookmarkById, createBookmarkFolder, moveBookmark, removeBookmark, reorderBookmark, saveBookmark, updateBookmark } from './bookmarks'
 import { bookmarkParametersAfterUrlChange, bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from './bookmark-parameters'
 import { createBookmarkPluginPages } from './bookmark-plugin-pages'
@@ -2376,14 +2377,21 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     return { response: await requestDialog(entry[0], options).result }
   }
   let paneViewers = (tabId: string) => [...clients].filter(([id, owner]) => owner.window.isVisible() && !owner.window.isMinimized() && model.clients.some(client => client.id === id && visiblePaneIds(client).includes(tabId)))
-  let choosePasskey = createPasskeyChooser((contents, options) => {
+  let pageViewer = (contents: WebContents) => {
     let tabId = [...tabs].find(([, live]) => live.contents === contents)?.[0]
     let viewers = tabId ? paneViewers(tabId) : []
-    let viewer = viewers.find(([id]) => id === focusedClientId) ?? viewers[0]
+    return (viewers.find(([id]) => id === focusedClientId) ?? viewers[0])?.[0]
+  }
+  let choosePasskey = createPasskeyChooser((contents, options) => {
+    let viewer = pageViewer(contents)
     if (!viewer) return undefined
     // A page must not replace another open question.
-    if (dialogPrompts.has(viewer[0])) return { result: Promise.resolve(options.cancelId ?? 0), cancel: () => undefined }
-    return requestDialog(viewer[0], options)
+    if (dialogPrompts.has(viewer)) return { result: Promise.resolve(options.cancelId ?? 0), cancel: () => undefined }
+    return requestDialog(viewer, options)
+  })
+  let securityKeyPrompt = createSecurityKeyPrompt((contents, options) => {
+    let viewer = pageViewer(contents)
+    return viewer && !dialogPrompts.has(viewer) ? requestDialog(viewer, options) : undefined
   })
   let confirmUnload = (tabId: string) => {
     let live = tabs.get(tabId)
@@ -5125,7 +5133,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let url = entry[1].pendingUrl ?? entry[1].contents.getURL()
       return { tabId: entry[0], adblock: tabById(model, entry[0]).pane.adblock, url: pageOrigin(url) ? url : tabById(model, entry[0]).tab.url }
     } })
-    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), hover: hoverPage, mediaControl: promptMediaControl, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
+    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), hover: hoverPage, mediaControl: promptMediaControl, securityKey: securityKeyPrompt, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
       let entry = [...tabs].find(([, live]) => !live.contents.isDestroyed() && live.contents.id === contentsId)
       return entry ? tabById(model, entry[0]).pane.adblock : undefined
     }, visible: contentsId => [...tabs.values()].some(live => !live.contents.isDestroyed() && live.contents.id === contentsId && !live.parent.isDestroyed() && live.parent.isVisible()), directory: path.dirname(configuration.path), settings: browserSettings, changed: publish, styles: (url, ids, classes) => filters!.styles(url, ids, classes) })
