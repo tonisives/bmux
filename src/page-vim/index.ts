@@ -5,7 +5,6 @@ import { getCM, vim, Vim } from '@replit/codemirror-vim'
 import { readField, selectField, textField, writeField } from './field'
 import type { FieldSelection, TextField } from './field'
 import { matchesBinding } from '../shared/keyboard'
-import { createFieldHints } from './hints'
 import { mountInlineEditor } from './inline'
 import { copyHighlight, setCopyHighlight } from './copy-highlight'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
@@ -48,7 +47,6 @@ let install = (): PageVim => {
   let enabled = true, pageMotions = false, active: { host: HTMLElement; close: (save: boolean) => void; captureCopy: () => () => void } | undefined
   let open = (field: TextField) => {
     if (!enabled || active) return
-    hints.hide()
     let original = readField(field), synced = original, host = document.createElement('div')
     host.dataset.bmuxVim = 'true'
     host.setAttribute('role', 'group')
@@ -153,7 +151,7 @@ let install = (): PageVim => {
       window.removeEventListener('focusin', keepNativeFocus, true)
       observer.disconnect()
       deferredInputs.length = 0
-      view.destroy(); inline.restore(); hints.refresh()
+      view.destroy(); inline.restore()
       if (focus && field.isConnected) {
         field.focus({ preventScroll: true })
         selectField(field, savedSelection)
@@ -256,7 +254,6 @@ let install = (): PageVim => {
     view.focus()
     requestAnimationFrame(() => { if (!closing && !finishing && !nativeWrite && !root.activeElement) view.contentDOM.focus({ preventScroll: true }) })
   }
-  let hints = createFieldHints(field => { if (pageMotions) motions.resume(field, true); else open(field) })
   let motions = createPageMode({
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxVimPage = on; scope.bmuxKeyboardFocusReport?.() },
@@ -292,7 +289,6 @@ let install = (): PageVim => {
     enabled = value; shortcuts = bindings; platform = os; pageMotions = pages
     if (!pageMotions) motions.exit()
     if (!enabled) active?.close(true)
-    hints.configure(enabled && !active, shortcuts.join(' / '))
   }, restart: () => { if (pageMotions) motions.restart() } }
 }
 
