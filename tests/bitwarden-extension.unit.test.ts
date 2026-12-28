@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bitwardenOpenLoginMenu, bitwardenOrderLogins, patchBitwardenGoogleAccount, bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
+import { bitwardenOpenLoginMenu, bitwardenOrderLogins, patchBitwardenGoogleAccount, bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenLoginMenu, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
 
 let source = 'before;const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})};after'
 
@@ -131,7 +131,7 @@ describe('Bitwarden passkey startup', () => {
       for (let location of [managed, unpacked]) {
         await fs.mkdir(location, { recursive: true })
         await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ name: '__MSG_extName__', version: '2026.6.1' }))
-        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */ /* bmux-pane-login-suggestions */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
+        await fs.writeFile(path.join(location, 'background.js'), `/* bmux-recovering-suggestion-updates */ /* bmux-pane-login-suggestions-v2 */${source};${passkeySource};${signedOutSource};case"getUrlAutofillTargetingRules":return yield this.main.domainSettingsService.getTargetingRulesForUrl(null!==(i=t.url)&&void 0!==i?i:null===(r=t.tab)||void 0===r?void 0:r.url)`)
         await fs.appendFile(path.join(location, 'background.js'), `;${fieldIconSource}`)
         await fs.mkdir(path.join(location, 'popup'))
         await fs.writeFile(path.join(location, 'popup', 'main.js'), `/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */${fieldIconSource}`)
@@ -497,8 +497,35 @@ it('keeps the original ids and order within each group of Google matches', () =>
   expect(order([...items])).toEqual(items)
 })
 
+it('opens the list while a slow lookup continues, then fills it in', async () => {
+  vi.useFakeTimers()
+  try {
+    let open = vm.runInNewContext(`(${bitwardenOpenLoginMenu.toString()})`, { setTimeout, clearTimeout })
+    let port = { sender: { tab: { id: 8 } } }, finish = () => {}
+    let menu = {
+      inlineMenuListPort: port, bmuxSuggestionRevision: 4, senderTabHasFocusedField: () => true,
+      handleOverlayCiphersUpdate: () => new Promise<void>(resolve => { finish = resolve }), updateInlineMenuListCiphers: vi.fn(async () => {}),
+    }
+    let opened = open.call(menu, port)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await opened).toBe(true)
+    expect(menu.updateInlineMenuListCiphers).not.toHaveBeenCalled()
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(menu.updateInlineMenuListCiphers).toHaveBeenCalledExactlyOnceWith(port.sender.tab, 5)
+  } finally { vi.useRealTimers() }
+})
+
+it('replaces the unlimited wait in packages patched before', () => {
+  let call = ').call(this,e)))return;const a=this.shouldShowInlineMenuAccountCreation(),'
+  let earlier = `before;this.focusedFieldMatchesFillType(pg.Login)&&!(yield (async function(port){await forever}${call}after\n/* bmux-pane-login-suggestions */`
+  let upgraded = patchBitwardenLoginMenu(earlier)
+  expect(upgraded).toBe(`before;this.focusedFieldMatchesFillType(pg.Login)&&!(yield (${bitwardenOpenLoginMenu.toString()}${call}after\n/* bmux-pane-login-suggestions-v2 */`)
+  expect(patchBitwardenLoginMenu(upgraded)).toBe(upgraded)
+})
+
 it('drops an opening list if another pane takes over during lookup', async () => {
-  let open = vm.runInNewContext(`(${bitwardenOpenLoginMenu.toString()})`)
+  let open = vm.runInNewContext(`(${bitwardenOpenLoginMenu.toString()})`, { setTimeout, clearTimeout })
   let port = { sender: {} }
   let menu = {
     inlineMenuListPort: port, inlineMenuCiphers: new Map([['old', {}]]), senderTabHasFocusedField: () => true,

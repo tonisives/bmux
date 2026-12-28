@@ -13,6 +13,7 @@ test('loads an extension per profile, opens its sandboxed popup, restores and re
   await fs.mkdir(extensionPath)
   await fs.writeFile(path.join(extensionPath, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Fixture extension', description: 'A fixture for extension details.', version: '1.0', optional_permissions: ['bookmarks'], permissions: ['storage', 'tabs'], background: { service_worker: 'background.js' }, action: { default_popup: 'popup.html' }, options_ui: { page: 'options.html', open_in_tab: true }, sandbox: { pages: ['inline-list.html'] }, web_accessible_resources: [{ resources: ['inline.html', 'inline.js', 'inline-list.html', 'inline-list.js'], matches: ['http://127.0.0.1/*'], use_dynamic_url: true }], content_scripts: [{ matches: ['http://127.0.0.1/*'], js: ['content.js'], run_at: 'document_start' }] }))
   await fs.writeFile(path.join(extensionPath, 'background.js'), `
+    chrome.storage.local.onChanged.addListener(changes => { if (changes.upgradeFixture) chrome.storage.local.set({ workerSaw: changes.upgradeFixture.newValue }) })
     chrome.tabs.onActivated.addListener(() => chrome.storage.local.get('activated', value => chrome.storage.local.set({ activated: (value.activated || 0) + 1 })))
     chrome.runtime.onConnect.addListener(port => {
       if (port.name !== 'inline') return
@@ -252,6 +253,8 @@ test('loads an extension per profile, opens its sandboxed popup, restores and re
     expect(extensionWindow.tabs).toHaveLength(1)
     await rpc('extension.remove', { profile, id: another.id })
     await popup.evaluate(() => (window as any).chrome.storage.local.set({ upgradeFixture: 'preserved' }))
+    // Electron before 44.10 never delivered these events to extension workers.
+    await expect.poll(() => popup.evaluate(() => (window as any).chrome.storage.local.get('workerSaw'))).toEqual({ workerSaw: 'preserved' })
     let manifest = JSON.parse(await fs.readFile(path.join(extensionPath, 'manifest.json'), 'utf8'))
     manifest.version = '1.1'
     await fs.writeFile(path.join(extensionPath, 'manifest.json'), JSON.stringify(manifest))
