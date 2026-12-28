@@ -275,9 +275,8 @@ work with operators such as `df/` or `cF/`. Escape cancels an unfinished find. I
 mode closes the editor; from Insert or Visual mode, press Escape twice.
 
 With **Vim editing** enabled in General settings (`vimEditing: true`), focus a
-website text field and press **Ctrl+E** (the default `vim-editor` shortcut), or
-click its subtle **v** hint with the mouse or click mode. Change the shortcut
-under `keyboard.shortcuts`, for example `Cmd+E: vim-editor` and `Ctrl+E: null`. This works
+website text field and press **Ctrl+E** (the default `vim-editor` shortcut).
+Change the shortcut under `keyboard.shortcuts`, for example `Cmd+E: vim-editor` and `Ctrl+E: null`. This works
 with text inputs, textareas, and contenteditable composers, including frames and
 open shadow roots. Password, disabled, and read-only fields keep their native editing.
 
