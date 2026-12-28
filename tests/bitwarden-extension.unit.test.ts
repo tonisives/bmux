@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bitwardenOpenLoginMenu, bitwardenOrderLogins, patchBitwardenGoogleAccount, bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenLoginMenu, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
+import { patchBitwardenBrowserRequests, bitwardenOpenLoginMenu, bitwardenOrderLogins, patchBitwardenGoogleAccount, bitwardenPasskeyPreflight, bitwardenPublishSuggestions, bitwardenRefreshVault, bitwardenTargetingRules, installBitwardenExtension, patchBitwardenConditionalAutofill, patchBitwardenFieldIcon, patchBitwardenInlineNewItem, patchBitwardenLockedInline, patchBitwardenLoginMenu, patchBitwardenPasskeys, patchBitwardenSignedOutPasskeys, patchBitwardenSuggestions, prepareBitwardenPackage } from '../src/main/bitwarden-extension'
 
 let source = 'before;const d=chrome.runtime.getURL("popup/index.html"),h=(yield YO.tabsQuery({url:`${d}*`})).find(e=>{var t;return null===(t=e.url)||void 0===t?void 0:t.includes(`singleActionPopout=${o}`)});try{yield chrome.runtime.sendMessage({command:"reloadAddEditCipherData",data:{cipherId:i,cipherType:r}}),yield YO.updateWindowProperties(h.windowId,{focused:!0})}catch(e){yield aN.openPopout(l,{singleActionKey:o,senderWindowId:s})};after'
 
@@ -20,6 +20,7 @@ describe('Bitwarden inline New item compatibility', () => {
 })
 
 let passkeySource = 'try{return yield i(n,t,e)}finally{null!=t.id&&(yield YO.focusTab(t.id)),null!=t.windowId&&(yield YO.focusWindow(t.windowId))}'
+let browserSource = 'const browserCredentials = { create: navigator.credentials.create.bind(navigator.credentials), get: navigator.credentials.get.bind(navigator.credentials), };'
 let conditionalSource = 'const response = yield Promise.race([bitwardenResponse(internalAbortControllers[0]),browserResponse(internalAbortControllers[1]),]);'
 let signedOutSource = 'if(e===ad.LoggedOut)return;const t=yield this.isPasskeySettingEnabled();(yield this.getAuthStatus())!==ad.LoggedOut&&void 0!==e&&void 0!==t&&(this.fido2ActiveRequestManager.removeAllActiveRequests());if((yield this.authService.getAuthStatus())===ad.LoggedOut)return!1;const r=yield ze(this.domainSettingsService.blockedInteractionsUris$);const a=yield ze(this.configService.serverConfig$);return!(t===a.environment.vault)'
 let fieldIconSource = 'af=new Ji(Pr,"inlineMenuVisibility",{deserializer:e=>null!=e?e:0});this.inlineMenuVisibility$=this.inlineMenuVisibilityState.state$.pipe(Y(e=>null!=e?e:0))'
@@ -137,7 +138,7 @@ describe('Bitwarden passkey startup', () => {
         await fs.writeFile(path.join(location, 'popup', 'main.js'), `/* bmux-reconnecting-memory-port-v2 */ /* bmux-editable-passkey-items */${fieldIconSource}`)
         await fs.appendFile(path.join(location, 'background.js'), ';this.backgroundSyncService.register(()=>this.fullSync());function*(e=!1){const t=yield this.syncService.getLastSync();let i=21600001;null!=t&&(i=(new Date).getTime()-t.getTime()),(e||i>=216e5)&&(yield this.syncService.fullSync(e))} /* bmux-confirm-passkey-save */')
         await fs.mkdir(path.join(location, 'content'))
-        await fs.writeFile(path.join(location, 'content', 'fido2-page-script.js'), conditionalSource)
+        await fs.writeFile(path.join(location, 'content', 'fido2-page-script.js'), `${browserSource}${conditionalSource}`)
         for (let suffix of ['', '-menu', '-notifications']) {
           await fs.writeFile(path.join(location, 'content', `bootstrap-autofill-overlay${suffix}.js`), 'focusedFieldStyles: { paddingRight, paddingLeft },')
         }
@@ -153,11 +154,12 @@ describe('Bitwarden passkey startup', () => {
       expect(await fs.readFile(path.join(managed, 'popup', 'main.js'), 'utf8')).toContain('bmux-field-icon-default')
       expect(await fs.readFile(path.join(managed, 'popup', 'main.js'), 'utf8')).toContain('bmuxRefreshVault')
       expect(await fs.readFile(path.join(managed, 'content', 'fido2-page-script.js'), 'utf8')).toContain('bmux-conditional-passkeys-no-native-probe')
+      expect(await fs.readFile(path.join(managed, 'content', 'fido2-page-script.js'), 'utf8')).toContain('bmux-latest-browser-request')
       await prepareBitwardenPackage(directory, managed)
       expect(await fs.readFile(path.join(managed, 'background.js'), 'utf8')).toBe(upgraded)
       expect(await fs.readFile(path.join(unpacked, 'background.js'), 'utf8')).not.toContain('bmux-vault-refresh')
       expect(await fs.readFile(path.join(unpacked, 'background.js'), 'utf8')).not.toContain('bmux-passkey-unlock-preflight')
-      expect(await fs.readFile(path.join(unpacked, 'content', 'fido2-page-script.js'), 'utf8')).toBe(conditionalSource)
+      expect(await fs.readFile(path.join(unpacked, 'content', 'fido2-page-script.js'), 'utf8')).toBe(`${browserSource}${conditionalSource}`)
     } finally { await fs.rm(directory, { recursive: true, force: true }) }
   })
 
@@ -282,6 +284,31 @@ describe('automatic Bitwarden vault refresh', () => {
     background.syncService.syncInProgress = true
     await refresh(30_000)
     expect(fullSync).toHaveBeenCalledOnce()
+  })
+})
+
+describe('browser passkey requests kept by Bitwarden', () => {
+  let load = () => {
+    class CredentialsContainer { get(options: unknown) { return ['first', options] } create(options: unknown) { return ['first', options] } }
+    let credentials = new CredentialsContainer()
+    let kept = vm.runInNewContext(`(() => { ${patchBitwardenBrowserRequests(browserSource)}\nreturn browserCredentials })()`, { navigator: { credentials }, CredentialsContainer })
+    return { CredentialsContainer, credentials, kept }
+  }
+
+  it('uses the version it kept until the browser gets a later one', () => {
+    let { CredentialsContainer, credentials, kept } = load()
+    // Bitwarden replaces the page's own methods after keeping them.
+    Object.assign(credentials, { get: () => 'bitwarden', create: () => 'bitwarden' })
+    expect(kept.get('a')).toEqual(['first', 'a'])
+    CredentialsContainer.prototype.get = function (options: unknown) { return ['later', options, this === credentials] }
+    expect(kept.get('b')).toEqual(['later', 'b', true])
+    expect(kept.create('c')).toEqual(['first', 'c'])
+  })
+
+  it('requires the pinned page script and patches it once', () => {
+    let patched = patchBitwardenBrowserRequests(browserSource)
+    expect(patchBitwardenBrowserRequests(patched)).toBe(patched)
+    expect(() => patchBitwardenBrowserRequests('changed upstream script')).toThrow('browser request compatibility target was not found')
   })
 })
 

@@ -77,7 +77,7 @@ import { backOpener } from '../shared/opener-navigation'
 import { createExtensions } from './extensions'
 import { installBitwardenExtension } from './bitwarden-extension'
 import { createPasskeyChooser } from './passkey-choice'
-import { createSecurityKeyPrompt } from './security-key'
+import { createSecurityKeyPrompts } from './security-key'
 import { bookmarkById, createBookmarkFolder, moveBookmark, removeBookmark, reorderBookmark, saveBookmark, updateBookmark } from './bookmarks'
 import { bookmarkParametersAfterUrlChange, bookmarkParametersPath, readBookmarkParameters, writeBookmarkParameters } from './bookmark-parameters'
 import { createBookmarkPluginPages } from './bookmark-plugin-pages'
@@ -1052,6 +1052,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       permissions.set(request.id, request)
       publish()
     })
+    session.on('select-webauthn-account', (_event, { frame, accounts }, select) => securityKeyPrompts.chooseAccount(frame ? webContents.fromFrame(frame) : undefined, accounts, select))
     session.on('will-download', (_event, item) => {
       let requestedName = path.basename(item.getFilename())
       let extension = path.extname(requestedName)
@@ -2362,19 +2363,20 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       dialogPrompts.delete(clientId); publish(); resolve(response)
     }
     let cancel = () => respond(cancelId)
-    dialogPrompts.set(clientId, { prompt: { id: requestId, message: options.message, detail: options.detail, buttons, defaultId, cancelId }, respond, cancel })
+    dialogPrompts.set(clientId, { prompt: { id: requestId, message: options.message, detail: options.detail, buttons, defaultId, cancelId, stacked: options.stacked }, respond, cancel })
     overlays.add(clientId); publish()
     void scheduleVisuals().then(() => {
       if (dialogPrompts.get(clientId)?.prompt.id === requestId && owner.window.isFocused()) owner.chrome.webContents.focus()
     }).catch(error => { reportError(error); cancel() })
     return { result, cancel }
   }
+  let visibleClient = () => ([...clients].find(([clientId, owner]) => clientId === focusedClientId && owner.window.isVisible())
+    ?? [...clients].find(([, owner]) => owner.window.isVisible() && !owner.window.isMinimized()))?.[0]
   let showMessageDialog = async (options: MessageDialogOptions) => {
-    let entry = [...clients].find(([clientId, owner]) => clientId === focusedClientId && owner.window.isVisible())
-      ?? [...clients].find(([, owner]) => owner.window.isVisible() && !owner.window.isMinimized())
+    let clientId = visibleClient()
     // An application-menu message can also open when there is no browser window.
-    if (!entry) return dialog.showMessageBox(options)
-    return { response: await requestDialog(entry[0], options).result }
+    if (!clientId) return dialog.showMessageBox(options)
+    return { response: await requestDialog(clientId, options).result }
   }
   let paneViewers = (tabId: string) => [...clients].filter(([id, owner]) => owner.window.isVisible() && !owner.window.isMinimized() && model.clients.some(client => client.id === id && visiblePaneIds(client).includes(tabId)))
   let pageViewer = (contents: WebContents) => {
@@ -2389,8 +2391,9 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (dialogPrompts.has(viewer)) return { result: Promise.resolve(options.cancelId ?? 0), cancel: () => undefined }
     return requestDialog(viewer, options)
   })
-  let securityKeyPrompt = createSecurityKeyPrompt((contents, options) => {
-    let viewer = pageViewer(contents)
+  let securityKeyPrompts = createSecurityKeyPrompts((contents, options) => {
+    // The key waits even when its page is out of view.
+    let viewer = pageViewer(contents) ?? visibleClient()
     return viewer && !dialogPrompts.has(viewer) ? requestDialog(viewer, options) : undefined
   })
   let confirmUnload = (tabId: string) => {
@@ -5133,7 +5136,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let url = entry[1].pendingUrl ?? entry[1].contents.getURL()
       return { tabId: entry[0], adblock: tabById(model, entry[0]).pane.adblock, url: pageOrigin(url) ? url : tabById(model, entry[0]).tab.url }
     } })
-    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), hover: hoverPage, mediaControl: promptMediaControl, securityKey: securityKeyPrompt, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
+    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), hover: hoverPage, mediaControl: promptMediaControl, securityKey: securityKeyPrompts.attach, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
       let entry = [...tabs].find(([, live]) => !live.contents.isDestroyed() && live.contents.id === contentsId)
       return entry ? tabById(model, entry[0]).pane.adblock : undefined
     }, visible: contentsId => [...tabs.values()].some(live => !live.contents.isDestroyed() && live.contents.id === contentsId && !live.parent.isDestroyed() && live.parent.isVisible()), directory: path.dirname(configuration.path), settings: browserSettings, changed: publish, styles: (url, ids, classes) => filters!.styles(url, ids, classes) })

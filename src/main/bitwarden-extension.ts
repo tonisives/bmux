@@ -139,6 +139,27 @@ export let patchBitwardenConditionalAutofill = (source: string) => {
   return source.replace(race, `const response = yield bitwardenResponse(internalAbortControllers[0]);/* ${marker} */`)
 }
 
+// Serialized into the page script. bmux adds its security key prompt to a
+// cross-site frame after Bitwarden has kept the browser's request, so prefer a
+// later version of it.
+export let bitwardenBrowserRequest = (name: 'create' | 'get') => {
+  type Request = (options?: CredentialRequestOptions) => Promise<Credential | null>
+  let latest = () => (globalThis.CredentialsContainer?.prototype as unknown as Record<string, Request> | undefined)?.[name]
+  let container = navigator.credentials, kept = (container[name] as Request).bind(container), native = latest()
+  return (options?: CredentialRequestOptions) => {
+    let current = latest()
+    return current && current !== native ? current.call(container, options) : kept(options)
+  }
+}
+
+export let patchBitwardenBrowserRequests = (source: string) => {
+  let marker = 'bmux-latest-browser-request'
+  if (source.includes(marker)) return source
+  let kept = /\b(create|get): navigator\.credentials\.\1\.bind\(navigator\.credentials\)/g
+  if (source.match(kept)?.length !== 2) throw new Error('Bitwarden browser request compatibility target was not found')
+  return source.replace(kept, (_match, name: string) => `${name}: (${bitwardenBrowserRequest.toString()})("${name}")`) + `\n/* ${marker} */`
+}
+
 // Serialized into the worker. Bitwarden checks the server's revision before
 // downloading the vault. Share automatic calls from startup, alarms and popup.
 export let bitwardenRefreshVault = async function (this: {
@@ -371,7 +392,7 @@ export let patchBitwardenFieldIcon = (source: string) => {
 export let patchBitwardenPackage = async (directory: string, release = version) => {
   let fido = path.join(directory, 'content', 'fido2-page-script.js')
   let fidoSource = await fs.readFile(fido, 'utf8')
-  let fidoPatched = patchBitwardenConditionalAutofill(fidoSource)
+  let fidoPatched = patchBitwardenBrowserRequests(patchBitwardenConditionalAutofill(fidoSource))
   if (fidoPatched !== fidoSource) await fs.writeFile(fido, fidoPatched)
   let background = path.join(directory, 'background.js')
   let source = await fs.readFile(background, 'utf8')
