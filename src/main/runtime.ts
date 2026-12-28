@@ -1421,6 +1421,24 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (contents && !contents.isDestroyed()) contents.stopFindInPage('clearSelection')
     delete findResults[tabId]
   }
+  // Starts Vim motions on the current match. Returns undefined when Find can stay as it is, and false when it has to search again.
+  let startVimAtMatch = async (tabId: string, text: string) => {
+    let contents = tabs.get(tabId)?.contents
+    if (!contents || !configuration?.labs.pageMotions || agentInputLocked(tabId)) return undefined
+    let current = () => findResults[tabId]?.text === text ? findResults[tabId] : undefined
+    for (let tries = 0; tries < 40 && !current()?.activeMatchOrdinal && !current()?.finalUpdate; tries++) await sleep(25)
+    if (!current()?.activeMatchOrdinal || contents.isDestroyed()) return undefined
+    contents.stopFindInPage('keepSelection')
+    let plain = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+    // The match is selected a moment later, in the frame that has it. Find also matches accents and quotes loosely.
+    for (let tries = 0; tries < 20; tries++) {
+      let frames = await pageTools?.frameContexts(tabId, `getSelection()?.toString() ?? ''`).catch(() => []) ?? []
+      let frame = frames.find(({ value }) => plain(value) === plain(text)) ?? (tries > 4 ? frames.find(({ value }) => plain(value)) : undefined)
+      if (frame) return await frame.evaluate(`!window.dispatchEvent(new CustomEvent('bmux:vim-search', { detail: ${JSON.stringify(text)}, cancelable: true }))`).catch(() => false) === true
+      await sleep(25)
+    }
+    return false
+  }
   let isFindRepeat = (action: string) => action === 'find-next' || action === 'find-previous'
   let dispatchShortcut = (action: string, binding?: Exclude<Shortcut, string>, key?: string) => {
     let client = model.clients.find(client => client.id === focusedClientId)
@@ -4840,6 +4858,10 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let tabId = required(args, 'tab'); tabById(model, tabId)
       let text = String(args.text ?? '')
       if (!text) { clearFind(tabId); publish(); return { text } }
+      if (args.accept === true) {
+        let vim = await startVimAtMatch(tabId, text)
+        if (vim !== false) return { text, vim: vim === true }
+      }
       let contents = (await ensureLiveTab(tabId)).contents
       let current = findResults[tabId], repeat = args.next === true && current?.text === text
       // Electron's findNext option starts a new session when true.
