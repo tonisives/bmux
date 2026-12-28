@@ -237,7 +237,7 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
     if (node instanceof SVGSVGElement) { icon(node); if (!node.querySelector('text')) return }
     if (node.tagName === 'BR') { if (inside && opensLine(node)) items.push({ blank: true, element: node, field: inside, broken }); broken = true; return }
     if (node instanceof HTMLElement) {
-      if (node.dataset.bmuxVim || node.dataset.bmuxVimHints || node.dataset.bmuxVimPage || node.role === 'tooltip') return
+      if (node.dataset.bmuxVim || node.dataset.bmuxVimPage || node.role === 'tooltip') return
       if (node.matches(gutters)) return
       if (!inside && (plainField(node) || node.isContentEditable)) {
         let field = typingField(node), text = field && textField(field)

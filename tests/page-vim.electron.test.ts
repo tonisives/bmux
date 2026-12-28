@@ -104,7 +104,6 @@ test('website Vim initializes without document-start errors after navigation and
   for (let reload = 0; reload < 3; reload++) {
     await page.reload()
     await expect(page.locator('#controlled')).toHaveValue('controlled')
-    await expect(page.locator('[data-bmux-vim-hints] button[aria-controls="notes"]')).toHaveCount(1)
     let { editor, overlay } = await open(page.locator('#notes'))
     await editor.press('Escape')
     await expect(overlay).toHaveCount(0)
@@ -112,36 +111,8 @@ test('website Vim initializes without document-start errors after navigation and
   }
 })
 
-test('website Vim hints open by mouse and native click mode with the configured shortcut', async ({}, info) => {
-  let hint = page.locator('[data-bmux-vim-hints] button[aria-controls="notes"]')
-  await expect(hint).toBeVisible(); await expect(hint).toHaveAttribute('title', 'Edit with Vim (Cmd+E)')
-  await expect(hint).toHaveText('v'); await expect(hint).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)'); await expect(hint).toHaveCSS('border-top-width', '0px')
-  for (let id of ['password', 'readonly', 'number']) await expect(page.locator(`[data-bmux-vim-hints] button[aria-controls="${id}"]`)).toHaveCount(0)
-  await hint.click()
+test('website Vim opens only with the configured native shortcut', async () => {
   let overlay = page.locator('[data-bmux-vim]'), editor = overlay.getByRole('textbox', { name: 'Vim text' })
-  await expect(editor).toBeFocused(); await editor.press('Escape'); await expect(overlay).toHaveCount(0)
-  await expect(hint).toBeVisible()
-  await page.screenshot({ path: info.outputPath('vim-hints.png') })
-  let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
-  await chrome.evaluate(async () => (window as any).bmux.command({ method: 'click-mode', args: {} }))
-  await expect(page.locator('[data-bmux-click-mode]')).toHaveCount(1)
-  let label = await application.evaluate(async ({ webContents }, url) => {
-    let contents = webContents.getAllWebContents().find(contents => contents.getURL() === url)!
-    let { frameTree } = await contents.debugger.sendCommand('Page.getFrameTree')
-    let { executionContextId } = await contents.debugger.sendCommand('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'bmux:click-mode' })
-    let { result } = await contents.debugger.sendCommand('Runtime.evaluate', { contextId: executionContextId, expression: `(() => { let mode = globalThis.__bmuxClickMode; let index = mode.elements.findIndex(element => element.getAttribute('aria-controls') === 'notes'); return mode.shadow.querySelectorAll('span')[index]?.textContent })()`, returnByValue: true })
-    return result.value as string
-  }, page.url())
-  expect(label).toMatch(/^[A-Z0-9]+$/)
-  await application.evaluate(({ webContents }, label) => {
-    let contents = webContents.getFocusedWebContents()!
-    for (let key of label) {
-      contents.sendInputEvent({ type: 'keyDown', keyCode: key.toLowerCase() })
-      contents.sendInputEvent({ type: 'keyUp', keyCode: key.toLowerCase() })
-    }
-  }, label)
-  await expect(editor).toBeFocused(); await expect(page.locator('[data-bmux-click-mode]')).toHaveCount(0)
-  await editor.press('Escape')
   let field = page.locator('#notes')
   await field.click(); await field.press('Control+e'); await expect(overlay).toHaveCount(0)
   await application.evaluate(({ webContents }) => {
@@ -149,10 +120,11 @@ test('website Vim hints open by mouse and native click mode with the configured 
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'e', modifiers: ['meta'] })
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'e', modifiers: ['meta'] })
   })
-  await expect(editor).toBeFocused(); await editor.press('Escape')
+  await expect(editor).toBeFocused(); await editor.press('Escape'); await expect(overlay).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit with Vim' })).toHaveCount(0)
 })
 
-test('website Vim hints stay clickable inside page dialogs and popovers without owning the top layer', async () => {
+test('website Vim opens inside page dialogs and popovers', async () => {
   for (let tag of ['dialog', 'div']) {
     await page.evaluate(tag => {
       let container = document.createElement(tag)
@@ -163,59 +135,25 @@ test('website Vim hints stay clickable inside page dialogs and popovers without 
       if (container instanceof HTMLDialogElement) container.showModal()
       else container.showPopover()
     }, tag)
-    let hint = page.locator('[data-bmux-vim-hints] button[aria-controls="modal-notes"]')
-    await expect(hint).toBeVisible()
-    expect(await hint.evaluate(element => element.getRootNode() instanceof ShadowRoot && (element.getRootNode() as ShadowRoot).host.parentElement?.id)).toBe('top-layer-fixture')
-    await expect(page.locator('[data-bmux-vim-hints]')).not.toHaveAttribute('popover')
-    await hint.click()
-    let editor = page.locator('[data-bmux-vim] .cm-content')
-    await expect(editor).toBeFocused()
-    await editor.press('Escape')
-    await expect(hint).toBeVisible()
+    let field = page.locator('#modal-notes'), { editor, overlay } = await open(field)
+    await editor.pressSequentially('gg0x'); await expect(field).toHaveValue('odal draft')
+    await editor.press('Escape'); await expect(overlay).toHaveCount(0); await expect(field).toBeFocused()
     await page.locator('#top-layer-fixture').evaluate(element => element.remove())
   }
-  await expect(page.locator('[data-bmux-vim-hints] button[aria-controls="notes"]')).toBeVisible()
 })
 
-test('website Vim hints keep readable contrast with Dark Reader and after navigation', async ({}, info) => {
+test('website Vim selection shows with Dark Reader and after navigation', async ({}, info) => {
   let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
-  let hint = page.locator('[data-bmux-vim-hints] button[aria-controls="notes"]')
-  let contrast = () => hint.evaluate(element => {
-    let style = getComputedStyle(element)
-    let luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(channel => {
-      let value = channel / 255
-      return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4
-    }).reduce((total, value, index) => total + value * [.2126, .7152, .0722][index], 0)
-    let field = document.getElementById(element.getAttribute('aria-controls')!)!
-    let backgroundColor = getComputedStyle(field).backgroundColor
-    let backgroundChannels = backgroundColor.match(/[\d.]+/g)!.slice(0, 3).map(Number)
-    let foregroundChannels = style.color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
-    let opacity = Number(style.opacity)
-    let foregroundColor = `rgb(${foregroundChannels.map((channel, index) => channel * opacity + backgroundChannels[index] * (1 - opacity)).join(',')})`
-    let foreground = luminance(foregroundColor), background = luminance(backgroundColor)
-    return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05)
-  })
   let dark = (value: string) => chrome.evaluate(async value => {
     let state = await (window as any).bmux.state()
     let tab = state.model.clients.find((client: { id: string }) => client.id === state.clientId).paneId
     return (window as any).bmux.command({ method: 'browser.set', args: { tab, setting: 'darkMode', value } })
   }, value)
   let readerReady = () => expect.poll(() => page.locator('html').evaluate(element => getComputedStyle(element).colorScheme)).toBe('dark')
-  await expect(hint).toBeVisible(); await expect.poll(contrast).toBeGreaterThan(4.5)
-  await page.locator('#outside').hover(); await expect(hint).toHaveCSS('opacity', '0.8')
-  await hint.hover(); await expect(hint).toHaveCSS('opacity', '1')
-  await page.locator('#outside').hover(); await expect(hint).toHaveCSS('opacity', '0.8')
-  await hint.focus(); await expect(hint).toHaveCSS('opacity', '1')
-  await page.locator('#outside').focus(); await expect(hint).toHaveCSS('opacity', '0.8')
   try {
     await dark('dark'); await readerReady()
-    await expect.poll(contrast).toBeGreaterThan(4.5)
-    await page.reload(); await expect(hint).toBeVisible(); await readerReady()
-    await expect.poll(contrast).toBeGreaterThan(4.5)
-    await hint.screenshot({ path: info.outputPath('vim-hint-dark.png') })
-    await hint.click()
-    let overlay = page.locator('[data-bmux-vim]'), editor = overlay.getByRole('textbox', { name: 'Vim text' })
-    await expect(editor).toBeFocused(); await editor.pressSequentially('gg0vll')
+    await page.reload(); await expect(page.locator('#controlled')).toHaveValue('controlled'); await readerReady()
+    let { overlay, editor } = await open(page.locator('#notes')); await editor.pressSequentially('gg0vll')
     await expect(overlay).toHaveAttribute('data-mode', 'VISUAL')
     let selection = overlay.locator('.cm-selectionBackground').first()
     await expect(selection).toBeVisible()
@@ -226,7 +164,6 @@ test('website Vim hints keep readable contrast with Dark Reader and after naviga
     await dark('off')
   }
   await expect.poll(() => page.evaluate(() => document.querySelectorAll('style.darkreader').length)).toBe(0)
-  await expect(hint).toBeVisible(); await expect.poll(contrast).toBeGreaterThan(4.5)
 })
 
 test('website Vim editor stays inline and restores the original field and layout', async ({}, info) => {
@@ -424,10 +361,7 @@ test('website Vim skips OTP and short fields while preserving native code entry'
     document.body.prepend(fixture)
   })
   try {
-    let hints = page.locator('[data-bmux-vim-hints]')
-    await expect(hints.locator('button[aria-controls="long-text"]')).toBeVisible()
     for (let id of [...Array.from({ length: 6 }, (_, index) => `otp-${index}`), 'short-code', 'autofill-code', 'numeric-code', 'decimal-code']) {
-      await expect(hints.locator(`button[aria-controls="${id}"]`)).toHaveCount(0)
       let field = page.locator(`#${id}`)
       await field.click(); await field.press('Meta+e')
       await expect(page.locator('[data-bmux-vim]')).toHaveCount(0)
@@ -436,16 +370,13 @@ test('website Vim skips OTP and short fields while preserving native code entry'
     await page.locator('#otp-0').click()
     await page.keyboard.type('123456')
     for (let index = 0; index < 6; index++) await expect(page.locator(`#otp-${index}`)).toHaveValue(String(index + 1))
-    let field = page.locator('#long-text'), hint = hints.locator('button[aria-controls="long-text"]')
-    await field.evaluate(element => element.setAttribute('maxlength', '1'))
-    await expect(hint).toHaveCount(0)
-    await field.evaluate(element => element.removeAttribute('maxlength'))
-    await expect(hint).toBeVisible()
-    for (let [attribute, value] of [['autocomplete', 'one-time-code'], ['inputmode', 'numeric']]) {
-      await field.evaluate((element, [attribute, value]) => element.setAttribute(attribute, value), [attribute, value])
-      await expect(hint).toHaveCount(0)
-      await field.evaluate((element, attribute) => element.removeAttribute(attribute), attribute)
-      await expect(hint).toBeVisible()
+    let field = page.locator('#long-text')
+    let skips = async () => { await field.click(); await field.press('Meta+e'); await expect(page.locator('[data-bmux-vim]')).toHaveCount(0); await expect(field).toBeFocused() }
+    let opens = async () => { let { editor, overlay } = await open(field); await editor.press('Escape'); await expect(overlay).toHaveCount(0) }
+    await opens()
+    for (let [attribute, value] of [['maxlength', '1'], ['autocomplete', 'one-time-code'], ['inputmode', 'numeric']]) {
+      await field.evaluate((element, [attribute, value]) => element.setAttribute(attribute, value), [attribute, value]); await skips()
+      await field.evaluate((element, attribute) => element.removeAttribute(attribute), attribute); await opens()
     }
   } finally { await page.locator('#otp-fixture').evaluate(element => element.remove()) }
 })
@@ -684,5 +615,4 @@ test('website Vim editor works in same-origin and cross-origin frames and honors
   let field = page.locator('#notes')
   await field.click(); await field.press('Meta+e')
   await expect(page.locator('[data-bmux-vim]')).toHaveCount(0)
-  await expect(page.locator('[data-bmux-vim-hints]')).toHaveCount(0)
 })
