@@ -129,8 +129,11 @@ for (let bitwarden of [false, true]) test(`a sign-in form from another site show
   let { close, directory, port, prompt, rpc, visit } = await launch()
   try {
     if (bitwarden) await rpc('extension.load', { profile: 'profile_default', path: await installBitwardenExtension(directory) })
-    let { page } = await visit(`http://127.0.0.1:${port}/framed`)
-    let form = () => page.frames().find(frame => frame.url() === `http://localhost:${port}/`)
+    let { page } = await visit(`http://localhost:${port}/`)
+    // Bitwarden registers its page script a moment after it loads.
+    if (bitwarden) await expect.poll(() => page.evaluate(() => Object.hasOwn(navigator.credentials, 'get')), { timeout: 20000 }).toBe(true)
+    await page.goto(`http://127.0.0.1:${port}/framed`)
+    let form = () => page.frames().find(frame => frame !== page.mainFrame() && frame.url() === `http://localhost:${port}/`)
     // Bitwarden puts its own methods on the page's object, bmux on the prototype.
     await expect.poll(() => form()?.evaluate(() => ({ bitwarden: Object.hasOwn(navigator.credentials, 'get'), bmux: !String(CredentialsContainer.prototype.get).includes('get') })).catch(() => undefined), { timeout: 20000 }).toEqual({ bitwarden, bmux: true })
     let frame = form()!
