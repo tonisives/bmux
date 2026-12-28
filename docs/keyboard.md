@@ -82,6 +82,8 @@ Command+F, Control+F and the [Vim-style `/` shortcut](#two-letter-sequences).
 When `n/N` appears, press `n` for the next match or `N` for the previous one.
 Both wrap around. Click the read-only query or use Find again to edit it.
 Escape closes Find and clears the highlights.
+With [Vim motions on pages](#vim-motions-on-pages-labs), Enter starts Normal mode
+on the match instead, so `v` selects from there and `n/N` move between matches.
 The shortcuts `find-next` and `find-previous` only
 apply during a search and leave text fields alone by default.
 

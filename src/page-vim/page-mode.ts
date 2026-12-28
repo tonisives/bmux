@@ -993,10 +993,12 @@ export let createPageMode = (options: Options) => {
   let clearCopy = () => { clearTimeout(copyTimer); copied = [] }
 
   let listeners: [string, (event: never) => void][] = [['keydown', handle], ['keyup', released], ['click', clicked], ['scroll', scrolled], ['resize', scheduleRebuild], ['focusin', focused], ['focusout', focused], ['mousemove', moused], ['blur', blurred], ['focus', schedule]]
-  let enter = () => {
+  // With `matched`, the cursor starts on the text that Find left selected.
+  let enter = (matched = false) => {
     clearTimeout(restartTimer)
     if (on) return
-    model = page()
+    let selection = getSelection()
+    model = page(matched ? selection?.anchorNode ?? undefined : undefined)
     if (!model.lines.length) { host.remove(); return }
     view = new EditorView({
       parent: engine, root,
@@ -1018,12 +1020,13 @@ export let createPageMode = (options: Options) => {
     on = true; keys = []; settling = false; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false; pointing = true
     measure()
     options.changed(true)
-    let selection = getSelection(), chosen = selection?.focusNode ? model.find(selection.focusNode, selection.focusOffset) : undefined
+    let chosen = selection?.focusNode ? model.find(selection.focusNode, selection.focusOffset) : undefined
+    let match = matched ? selection?.getComposedRanges({ shadowRoots: model.roots })[0] : undefined
     let lines = visible(), inView = (found?: { line: number; ch: number }) => found && lines.some(({ index }) => index === found.line) ? found : undefined
     // Resume where the mode was left, unless the page was clicked since.
     let previous = left.get(address()), same = previous && previous.selection[0] === (selection?.focusNode ?? null) && previous.selection[1] === (selection?.focusOffset ?? 0)
     let resumed = previous && inView(model.find(previous.place.node, previous.place.offset) ?? (model.lines[previous.place.line]?.text === previous.place.text ? { line: previous.place.line, ch: 0 } : undefined))
-    let start = same ? resumed ?? inView(chosen) : inView(chosen) ?? resumed
+    let start = (match && model.find(match.startContainer, match.startOffset)) ?? (same ? resumed ?? inView(chosen) : inView(chosen) ?? resumed)
     place(start?.line ?? startOf(lines)?.index ?? 0, start?.ch ?? 0)
     for (let [type, listener] of listeners) window.addEventListener(type, listener as EventListener, true)
     rings.replaceSync(areaRings + controlRings)
@@ -1062,6 +1065,22 @@ export let createPageMode = (options: Options) => {
     if (found) { place(found.line, found.ch); reveal(); sit() }
     schedule()
   }
+  // Takes over from Find: the cursor goes to its match, and n and N go on from there.
+  let search = (text: string) => {
+    let active = deepActive(), field = active && typingField(active)
+    if (on) exit()
+    if (field) {
+      let owner = textField(field), at = owner && fieldCaret(owner, true)
+      resume(field, true)
+      let found = on && owner && at !== undefined ? findSpot(owner, at) : undefined
+      if (found) { place(found.line, found.ch); reveal('nearest', true); sit() }
+    } else enter(true)
+    if (!on) return false
+    getSelection()?.removeAllRanges()
+    Object.assign(Vim.getVimGlobalState_(), { query: new RegExp(text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'im'), isReversed: false })
+    matches = true; schedule()
+    return true
+  }
   // Escape in a native field: the page may use it first, such as to close a list.
   let leave = (event: KeyboardEvent, field: HTMLElement) => {
     let timer = setTimeout(() => leaving?.(), 150)
@@ -1088,6 +1107,7 @@ export let createPageMode = (options: Options) => {
     exit,
     restart: () => restart(),
     resume,
+    search,
     copy: (linewise: boolean) => {
       let ranges = view.state.selection.ranges.map(({ from, to }) => {
         if (!linewise) return { from, to }

@@ -132,6 +132,35 @@ test('star highlights and steps through matches in table code', async ({ desktop
   await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
 })
 
+test('Enter in Find starts the mode on the match, and selecting and n go on from there', async ({ desktop }) => {
+  await launch(desktop, true)
+  let input = chrome.getByRole('textbox', { name: 'Find in page', exact: true }), counts = chrome.getByRole('status', { name: 'Find results', exact: true })
+  let search = async (text: string) => {
+    await sendNativeKeys(application, [{ keyCode: 'f', modifiers: ['meta'] }])
+    await expect(input).toBeFocused(); await input.fill(text)
+    await expect(counts).toHaveText(/^1 \/ \d+$/); await input.press('Enter')
+    await expect(input).toHaveCount(0)
+    await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  }
+  await page.locator('h1').click()
+  await search('journal')
+  await line(1); await expect(overlay()).toHaveAttribute('data-column', '4')
+  await expect.poll(() => overlay().locator('.match').count()).toBeGreaterThan(5)
+  await page.keyboard.press('n'); await expect(overlay()).toHaveAttribute('data-column', '24')
+  await page.keyboard.type('vey'); await expect.poll(copied).toBe('journal')
+  // Leaving and starting again returns to the match.
+  await page.keyboard.press('Escape'); await expect(overlay().locator('.match')).toHaveCount(0)
+  await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await page.keyboard.press('Control+e'); await expect(overlay()).toHaveAttribute('data-column', '24')
+  // Find moves the cursor while the mode is on, and takes its text literally.
+  await search('journal(0)'); await expect(overlay().locator('.match')).toHaveCount(1)
+  await page.keyboard.type('yw'); await expect.poll(copied).toBe('journal')
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await expect(overlay()).toHaveCount(0)
+  await page.locator('#comment').fill('a ledger note'); await page.locator('h1').click()
+  await search('ledger'); await expect(overlay()).toHaveAttribute('data-column', '2')
+  await expect(overlay().locator('.editable')).toHaveCount(1)
+})
+
 test('insert keys edit fields and return to the page, without exposing passwords', async ({ desktop }) => {
   await launch(desktop, true)
   await start()

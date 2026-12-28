@@ -37,19 +37,22 @@ export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
     else ref.current?.focus()
   }
   let next = () => search(), previous = () => search(false)
-  let accept = () => {
+  let accept = async () => {
     if (!text) return
-    setNavigating(true)
     ref.current?.blur()
     focusPage()
+    // With Vim motions on pages, the match becomes the cursor and the page takes n and N.
+    let result = state.labs?.pageMotions ? await bridge.command({ method: 'find', args: { tab: paneId, text, accept: true } }).catch(error) : undefined
+    if ((result as { vim?: boolean } | undefined)?.vim) dismiss()
+    else setNavigating(true)
   }
   let submit = (event: FormEvent) => {
     event.preventDefault()
-    accept()
+    void accept()
   }
   let keys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); accept() }
+    if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); void accept() }
     else if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
   }
