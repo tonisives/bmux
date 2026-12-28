@@ -9,7 +9,11 @@ import { closeTestApplication } from './electron-fixture'
 
 test('websites stay muted until sound is allowed for the site', async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-sound-'))
-  let server = http.createServer((_request, response) => {
+  let fixtures = path.join(process.cwd(), 'tests/fixtures')
+  let media = await fs.readFile(path.join(fixtures, 'local-media.mp4')), mediaPage = await fs.readFile(path.join(fixtures, 'local-media.html'))
+  let server = http.createServer((request, response) => {
+    if (request.url === '/local-media.mp4') { response.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': media.length }); response.end(media); return }
+    if (request.url === '/local-media.html') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(mediaPage); return }
     response.writeHead(200, { 'Content-Type': 'text/html' })
     response.end('<!doctype html><title>Sound fixture</title><h1>Sound fixture</h1>')
   })
@@ -35,7 +39,26 @@ test('websites stay muted until sound is allowed for the site', async () => {
       await browserPage(page => page.url() === url)
     }
     let pageMuted = (url: string) => application!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)?.isAudioMuted(), url)
-    let savedSound = async () => new Map<string, boolean>(JSON.parse(await fs.readFile(path.join(directory, 'permissions.json'), 'utf8'))).get(`${profile.id}|${origin}|sound`)
+    let savedSound = async () => new Map<string, boolean>(JSON.parse(await fs.readFile(path.join(directory, 'permissions.json'), 'utf8').catch(() => '[]'))).get(`${profile.id}|${origin}|sound`)
+
+    let mediaUrl = `${origin}/local-media.html`
+    let unmute = chrome.getByRole('button', { name: /^Unmute window / }), mute = chrome.getByRole('button', { name: /^Mute window / })
+    await visit(mediaUrl)
+    await expect.poll(() => pageMuted(mediaUrl)).toBe(true)
+    await expect(unmute).toHaveCount(0)
+    await (await browserPage(page => page.url() === mediaUrl)).evaluate(() => { let video = document.querySelector('video')!; video.loop = true; return video.play() })
+    await expect(unmute).toBeVisible()
+    await chrome.screenshot({ path: 'artifacts/sound-muted-site.png' })
+    await unmute.click()
+    await expect(mute).toBeVisible()
+    await expect.poll(() => pageMuted(mediaUrl)).toBe(false)
+    await expect.poll(savedSound).toBe(true)
+    await rpc('permission.sound.set', { tab: pane.id, origin })
+    await expect(unmute).toBeVisible()
+    await rpc('permission.sound.set', { tab: pane.id, origin, allow: false })
+    await expect(unmute).toHaveCount(0)
+    await expect.poll(() => pageMuted(mediaUrl)).toBe(true)
+    await rpc('permission.sound.set', { tab: pane.id, origin })
 
     await visit(`${origin}/first`)
     await expect.poll(() => pageMuted(`${origin}/first`)).toBe(true)
