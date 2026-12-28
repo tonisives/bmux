@@ -121,6 +121,7 @@ let parseCommand = () => {
   if (args.target !== undefined) { args[targetKeys[method] ?? 'pane'] = args.target; delete args.target }
   if (method === 'move-window') args.position ??= positional[0]
   if (method === 'profile.create') args.name = positional[0] ?? args.name
+  if (method === 'profile.delete') args.profile = positional[0] ?? args.profile
   if (method === 'profile.rename') { args.profile = positional[0]; args.name = positional[1] ?? args.name }
   if (args.muted !== undefined && (args.muted !== true || !['new-session', 'new-window'].includes(method))) throw new Error('--muted requires new-session or new-window')
   if (args['wait-for'] !== undefined && !['eval', 'dom', 'screenshot'].includes(method)) throw new Error('--wait-for requires eval, dom or screenshot')

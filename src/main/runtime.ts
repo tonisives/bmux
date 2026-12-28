@@ -4037,9 +4037,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       model.profiles.push(profile); save(); return profile
     }
     if (method === 'profile.delete') {
-      if (!sourceClientId) throw new Error('Trusted UI required')
-      if (args.confirm !== true) throw new Error('Confirm profile deletion')
-      let profile = resolve(model.profiles, args.profile, 'Profile')
+      let profile = resolve(model.profiles, required(args, 'profile'), 'Profile')
+      if (args.confirm !== true) throw new Error('Deleting a profile erases its browsing data; pass --confirm')
       removeProfile(model, profile.id); save()
       let connectionIds = new Set([profile.id, ...(profile.connections ?? []).map(connection => connection.id)])
       await Promise.all([...connectionIds].map(async connectionId => {

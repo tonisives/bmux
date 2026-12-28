@@ -46,6 +46,7 @@ test('browser, creation and RPC commands retain explicit targets', () => withCon
   for (let method of ['lock-window', 'unlock-window']) expect(await invoke([method, '-t', 'work:3'])).toEqual({ method, args: { window: 'work:3' } })
   expect(await invoke(['new-window', '-t', 'work', '--long', '--agent-id=worker'])).toEqual({ method: 'new-window', args: { session: 'work', agentId: 'worker' } })
   expect(await invoke(['kill-session', '-t', 'work notes', '--confirm'])).toEqual({ method: 'kill-session', args: { session: 'work notes', confirm: true } })
+  expect(await invoke(['profile', 'delete', 'old work', '--confirm', '--long'])).toEqual({ method: 'profile.delete', args: { profile: 'old work', confirm: true } })
   expect(await invoke(['kill-session', '--session', '$2'])).toEqual({ method: 'kill-session', args: { session: '$2' } })
   expect(await invoke(['rpc', 'dom', '{"pane":"%3"}', '--agent-id', '%42'])).toEqual({ method: 'dom', args: { pane: '%3', agentId: '%42' } })
 }))
@@ -99,7 +100,7 @@ test('the CLI projects creation and discovery records, preserving raw RPC, overr
   let profile = { id: 'bot', name: 'bot', background: true, history: ['private'] }
   let results: Record<string, unknown> = {
     'new-session': session, 'new-window': window, 'list-sessions': [session], 'list-windows': [window],
-    'list-panes': [pane], 'new-pane': pane, 'split-window': pane, 'profile.list': [profile],
+    'list-panes': [pane], 'new-pane': pane, 'split-window': pane, 'profile.list': [profile], 'profile.delete': profile,
   }
   await withControlServer(async invoke => {
     let ids = { id: '%7', profileId: 'bot', muted: true }
@@ -111,6 +112,7 @@ test('the CLI projects creation and discovery records, preserving raw RPC, overr
     expect(await invoke(['list-panes', '-t', 'w'])).toEqual([listed])
     for (let verb of ['new-pane', 'split-window']) expect(await invoke([verb, '-t', '%1'])).toEqual(created)
     expect(await invoke(['profile', 'list'])).toEqual([{ id: 'bot', name: 'bot', background: true }])
+    expect(await invoke(['profile', 'delete', 'bot', '--confirm'])).toEqual({ id: 'bot', name: 'bot' })
     expect(await invoke(['--brief', 'list-sessions'], undefined, { BMUX_OUTPUT: 'long' })).toEqual([{ id: 's', name: 'work', defaultProfileId: 'bot', windowCount: 1 }])
     expect(await invoke(['list-sessions', '--long'])).toEqual([session])
     expect(await invoke(['list-sessions'], undefined, { BMUX_OUTPUT: 'long' })).toEqual([session])
@@ -147,4 +149,5 @@ test('help is scoped to a command and can show the full reference without starti
   expect(await help('dom', '--help')).toContain('--limit N')
   expect(await help('wait', '--help')).not.toContain('profile create')
   expect(await help('help', 'all')).toContain('profile create')
+  expect(await help('profile', 'delete', '--help')).toContain('bmux profile delete PROFILE --confirm')
 })

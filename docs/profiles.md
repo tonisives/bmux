@@ -35,6 +35,10 @@ The default profile throttles inactive pages. The `bot` profile keeps background
 pages running; `profile create NAME --background` creates another such profile.
 Profiles are not an authorization boundary against the local CLI.
 
+`profile delete PROFILE --confirm` removes a profile and its browsing data.
+Close its panes and remove saved layouts that use it first. The default profile
+cannot be deleted.
+
 ## Configure a proxy
 
 In profile details, find **Connection**. Choose **Custom**, then HTTP, HTTPS,

@@ -163,6 +163,31 @@ test('memory diagnostics map background pages without changing selection or page
   await expect(cli('memory', { history: 'yes' })).rejects.toThrow('history must be a boolean')
 })
 
+test('the CLI deletes an unused profile and its cookies only after confirmation', async () => {
+  let profileCli = async (...args: string[]) => {
+    let { stdout } = await exec(process.execPath, [path.join(root, 'bin/bmux.mjs'), 'profile', ...args], { env: { ...process.env, BMUX_AGENT_ID: 'test-agent', BMUX_DATA_DIR: directory }, timeout: 20000 }).catch(error => ({ stdout: error.stdout }))
+    return JSON.parse(stdout)
+  }
+  let profile = (await profileCli('create', 'cli-disposable')).result
+  let exists = async () => (await profileCli('list')).result.some((item: { id: string }) => item.id === profile.id)
+  let cookies = () => application.evaluate(async ({ session }, id) => (await session.fromPartition(`persist:${id}`).cookies.get({})).map(cookie => cookie.name), profile.id)
+  let session = await cli('new-session', { name: 'cli-disposable', profile: profile.id })
+  let pane = session.windows[0].panes[0].id
+  await cli('navigate', { pane, url })
+  await cli('eval', { pane, expression: 'document.cookie = "disposable=yes; path=/; max-age=3600"' })
+  await expect.poll(cookies).toEqual(['disposable'])
+  expect((await profileCli('delete', profile.name, '--confirm')).error).toContain('Close this profile')
+  await cli('kill-session', { session: session.id, confirm: true })
+  expect((await profileCli('delete', profile.name)).error).toContain('pass --confirm')
+  expect((await profileCli('delete')).error).toContain('profile is required')
+  expect((await profileCli('delete', 'default', '--confirm')).error).toContain('default profile cannot be deleted')
+  expect(await exists()).toBe(true)
+  expect(await cookies()).toEqual(['disposable'])
+  expect(await profileCli('delete', profile.name, '--confirm')).toEqual({ ok: true, result: { id: profile.id, name: 'cli-disposable' } })
+  expect(await exists()).toBe(false)
+  expect(await cookies()).toEqual([])
+})
+
 test('closing a shared window preserves full native page rendering after reload', async ({}, info) => {
   let session = (await cli('state')).model.sessions[0]
   let first = session.windows[0], tab = first.panes[0].id

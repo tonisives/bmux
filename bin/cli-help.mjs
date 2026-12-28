@@ -5,6 +5,7 @@ JSON output defaults to brief. Use --long or set BMUX_OUTPUT=long for complete r
 Host:     host (foreground browser runtime; requires a display on Linux)
 
 Profiles: profile list | profile create NAME [--background] | profile rename PROFILE NAME
+          profile delete PROFILE --confirm
 Import:   import-brave [--source BRAVE_USER_DATA_DIRECTORY]
 Sessions: new-session [-s NAME] [--profile PROFILE] [--muted] | list-sessions | rename-session -t SESSION -n NAME
           kill-session -t SESSION --confirm
