@@ -1,12 +1,12 @@
 .account { display: flex; flex-direction: column; gap: 20px; font: inherit; color: inherit; min-width: 0; width: 100%; max-width: var(--settings-row-width, 560px); }
 .account p { margin: 0; line-height: 1.5; }
-.account h3, .account h4 { margin: 0; font-size: inherit; }
-.section { display: flex; flex-direction: column; gap: 12px; padding-block: 16px; border-top: 1px solid #8884; }
+.account h3, .account h4 { margin: 0; font-size: inherit; text-transform: none; }
+.section { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: var(--radius-card, 12px); background: #1f252d; --surface-control: #2b323c; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.account button, .account input, .account select, .account textarea { color: inherit; font: inherit; border: 1px solid #8886; border-radius: var(--radius-control, 4px); background: transparent; padding: 7px 10px; }
-.account button { cursor: pointer; width: fit-content; }
-.account button:hover { background: #8882; }
+.account button, .account input, .account select, .account textarea { color: inherit; font: inherit; border: 1px solid transparent; border-radius: var(--radius-control, 4px); background: var(--surface-control, #8883); padding: 5px 12px; }
+.account button { min-height: 28px; width: fit-content; padding: 0 12px; cursor: pointer; }
+.account button:hover { background: #303944; }
 .account button:disabled { opacity: .5; cursor: default; }
 .account input, .account select, .account textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .account a { color: inherit; text-decoration: underline; }

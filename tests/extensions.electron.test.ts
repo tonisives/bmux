@@ -128,7 +128,7 @@ test('loads an extension per profile, opens its sandboxed popup, restores and re
       await expect(nameButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(rowToggle).toHaveCSS('background-color', 'rgb(167, 182, 156)')
     }
-    await extensionPanel.getByText(/^Profile: default\./).hover()
+    await extensionPanel.getByText('Profile: default', { exact: true }).hover()
     await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await extensionPanel.getByRole('button', { name: 'Fixture extension', exact: true }).click()
     await extensionPanel.getByRole('button', { name: 'Open', exact: true }).click()
@@ -284,7 +284,7 @@ test('loads an extension per profile, opens its sandboxed popup, restores and re
     await expect(details).toContainText('http://127.0.0.1/*')
     await expect(details).toContainText('bookmarks (not granted)')
     await expect(sharingPanel.locator('header').getByRole('button', { name: 'Back to extensions' })).toBeFocused()
-    await expect(details.getByRole('region', { name: 'Danger zone' }).getByRole('button', { name: 'Remove extension' })).toBeVisible()
+    await expect(details.getByRole('region', { name: 'Remove extension' }).getByRole('button', { name: 'Remove extension' })).toBeVisible()
     await sharingPanel.screenshot({ path: testInfo.outputPath('extension-details.png') })
     await details.getByRole('button', { name: 'Options', exact: true }).click()
     await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/options.html'))).toBe(true)

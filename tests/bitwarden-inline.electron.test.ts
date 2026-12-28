@@ -103,8 +103,8 @@ for (let release of ['2026.6.1', '2026.10.0']) for (let stalledFrame of [false, 
     await expect(fields.locator('html')).toHaveAttribute('data-inline-fixture', 'ready')
     await fields.locator('#username').click()
     await expect.poll(() => fields.locator('html').evaluate(html => ({ state: html.dataset.inlineFixture, error: html.dataset.inlineError || null, focused: html.dataset.inlineFocus || null }))).toEqual({ state: 'open', error: null, focused: 'true' })
-    // Each page update causes Bitwarden to collect the fields again. Nothing bmux
-    // adds to the page may make those collections exhaust its top-layer safety limit.
+    // Each page update causes Bitwarden to collect the fields again. Those
+    // collections must not exhaust its top-layer safety limit.
     for (let change = 0; change < 8; change++) {
       let collections = Number(await fields.locator('html').getAttribute('data-inline-collections'))
       await fields.locator('#layout-state').evaluate((output, change) => { output.textContent = String(change) }, change)
