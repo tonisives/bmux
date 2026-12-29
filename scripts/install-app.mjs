@@ -23,6 +23,23 @@ export let runningApp = async destination => {
   return false
 }
 
+let launchServices = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+let registeredApps = () => exec(launchServices, ['-dump', 'Bundle'], { maxBuffer: 256 * 1024 * 1024 }).then(({ stdout }) => stdout)
+let unregisterApp = app => exec(launchServices, ['-u', app])
+
+// macOS checks every registered copy when it opens a link. A deleted build on a
+// network volume can hold up each link for seconds.
+export let forgetDeletedCopies = async ({ list = registeredApps, unregister = unregisterApp } = {}) => {
+  let copies = new Set(Array.from((await list()).matchAll(/^path:\s+(\/.*\/bmux\.app)(?: \(0x[0-9a-f]+\))?$/gm), match => match[1]))
+  let forgotten = []
+  for (let copy of copies) {
+    let missing = await fs.lstat(copy).then(() => false, error => error.code === 'ENOENT')
+    if (missing) { await unregister(copy); forgotten.push(copy) }
+  }
+  return forgotten
+}
+let tidyRegistrations = () => forgetDeletedCopies().catch(error => console.warn(`Could not clear deleted bmux copies from Launch Services: ${error.message}`))
+
 let locked = async (directory, action) => {
   let lock = path.join(directory, '.bmux-install.lock'), started = Date.now(), handle
   while (!handle) {
@@ -139,7 +156,7 @@ export let installApp = async ({ source, directory, sign, running = runningApp, 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   if (process.argv[2] === '--wait-for-exit') {
     let installed = await finishPendingInstall(process.argv[3], process.argv[4])
-    if (installed) console.log(`Installed ${process.argv[4]}`)
+    if (installed) { console.log(`Installed ${process.argv[4]}`); await tidyRegistrations() }
   } else {
     let explicitSource = process.argv[2] === '--source' ? process.argv[3] : undefined
     let source = path.resolve(explicitSource ?? path.join('release', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'bmux.app'))
@@ -150,5 +167,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
     } })
     if (!explicitSource && await fs.realpath(source) !== result.destination) await fs.rm(source, { recursive: true })
     console.log(result.deferred ? `Queued ${result.destination}; installation will finish after bmux exits. Staged files: ${result.temporary}` : `Installed ${result.destination}`)
+    if (!result.deferred) await tidyRegistrations()
   }
 }

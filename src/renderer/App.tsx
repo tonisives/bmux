@@ -29,6 +29,7 @@ import { VimMode } from './VimMode'
 import { pickerRemovalFocus } from './picker-removal-focus'
 import { VimCursor } from './VimCursor'
 import { usePanelStack } from './usePanelStack'
+import { useTabStrip } from './useTabStrip'
 import { BackButton, PanelBackContext, PanelHeader, usePanelBack } from './PanelHeader'
 import type { PanelBack } from './PanelHeader'
 import { useAddressVim } from './useAddressVim'
@@ -731,35 +732,16 @@ let SessionStatus = () => {
   let downloadTitle = progressingDownloads.length
     ? `${progressingDownloads.length} download${progressingDownloads.length === 1 ? '' : 's'} in progress${downloadProgress === undefined ? '' : ` · ${downloadProgress}%`}`
     : 'Downloads'
-  useLayoutEffect(() => {
-    let list = windows.current
-    if (!list) return
-    let reveal = () => {
-      let tabs = Array.from(list.querySelectorAll<HTMLElement>('[data-window-id]'))
-      let widths = tabs.map(tab => {
-        if (tab.dataset.pinned === 'true') return tab.getBoundingClientRect().width
-        let range = document.createRange()
-        range.selectNodeContents(tab.querySelector(`.${css.windowLabel}`)!)
-        let activity = tab.querySelector('time')
-        tab.style.setProperty('--window-activity-width', `${activity ? activity.getBoundingClientRect().width + 5 : 0}px`)
-        return range.getBoundingClientRect().width + parseFloat(getComputedStyle(tab).minWidth)
-      })
-      let automaticWidth = Math.max(0, ...widths.filter((_, index) => tabs[index].dataset.automatic === 'true'))
-      list.style.setProperty('--automatic-tab-width', `${automaticWidth}px`)
-      list.dataset.compressed = String(widths.reduce((total, width) => total + width, 0) + Math.max(0, tabs.length - 1) * 3 > list.clientWidth)
-      let active = list.querySelector<HTMLElement>('[data-selected="true"]')
-      if (!active) return
-      let item = active.getBoundingClientRect(), bounds = list.getBoundingClientRect()
-      if (item.left < bounds.left) list.scrollLeft = Math.max(0, list.scrollLeft - (bounds.left - item.left) - 1)
-      else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right + 1
-    }
-    let observer = new ResizeObserver(reveal)
-    observer.observe(list); reveal()
-    return () => observer.disconnect()
-  }, [client?.windowId, session?.windows, now])
+  let { hidden, opened, countHidden, wheel, page, endHighlight } = useTabStrip(windows, session!, client!.windowId, now)
+  let pageLeft = () => page(-1)
+  let pageRight = () => page(1)
   let reclaim = () => { void run('remote.reclaim') }
   return <><button onClick={sessions} aria-label="Sessions" title={session!.name} className={css.session}><span>{session!.name}</span>{session!.private && <PrivateIcon />}</button>
-    <div ref={windows} className={css.windows} data-window-list onDragStart={startWindowDrag} onDragOver={overWindow} onDrop={dropWindow} onDragEnd={finishWindowDrag}>{session!.windows.map((window, index) => <StatusWindow key={window.id} window={window} index={window.number ?? index + 1} active={window.id === client!.windowId} now={now} />)}</div>
+    <div className={css.windowStrip} onWheel={wheel}>
+      <div ref={windows} className={css.windows} data-window-list onScroll={countHidden} onAnimationEnd={endHighlight} onDragStart={startWindowDrag} onDragOver={overWindow} onDrop={dropWindow} onDragEnd={finishWindowDrag}>{session!.windows.map((window, index) => <StatusWindow key={window.id} window={window} index={window.number ?? index + 1} active={window.id === client!.windowId} opened={opened.includes(window.id)} now={now} />)}</div>
+      {hidden.left > 0 && <MoreTabs side="left" count={hidden.left} onClick={pageLeft} />}
+      {hidden.right > 0 && <MoreTabs side="right" count={hidden.right} onClick={pageRight} />}
+    </div>
     <button type="button" onClick={newTab} className={css.newTab} disabled={!!session?.remote} aria-label="New tab" title="New tab"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg></button>
     <span className={css.drag} />
     {state.remoteControl?.[session!.id] && <button onClick={reclaim}>Reclaim control</button>}
@@ -767,6 +749,10 @@ let SessionStatus = () => {
     {unhandledDownloads.length > 0 && <button onClick={downloads} aria-label="Downloads" title={downloadTitle} className={css.downloadButton}><DownloadStatusIcon progressing={progressingDownloads.length > 0} progress={downloadProgress} />{progressingDownloads.length > 1 && <span className={css.downloadCount}>{progressingDownloads.length}</span>}</button>}
     <button onClick={commands} aria-label="Command prompt" aria-expanded={control === 'command'}>:</button><button onClick={help} aria-label="Help" title="Ctrl+B then ?">?</button>
   </>
+}
+let MoreTabs = ({ side, count, onClick }: { side: 'left' | 'right'; count: number; onClick: () => void }) => {
+  let label = `${count} more ${count === 1 ? 'tab' : 'tabs'} to the ${side}`
+  return <button type="button" className={css.moreTabs} data-side={side} onClick={onClick} aria-label={label} title={label}><svg viewBox="0 0 12 12" aria-hidden="true"><path d={side === 'left' ? 'M7.5 2.5 4 6l3.5 3.5' : 'M4.5 2.5 8 6l-3.5 3.5'} /></svg></button>
 }
 let PageIcon = ({ paneId }: { paneId?: string }) => {
   let { state } = useUI()
@@ -777,7 +763,7 @@ let PageIcon = ({ paneId }: { paneId?: string }) => {
 let WindowLockIcon = () => <svg className={css.windowLock} viewBox="0 0 16 16" role="img" aria-label="Locked"><rect x="3" y="7" width="10" height="7" rx="1" /><path d="M5 7V5a3 3 0 0 1 6 0v2" /></svg>
 let ViewportLockIcon = () => <svg className={css.windowLock} viewBox="0 0 16 16" role="img" aria-label="Viewport locked"><path d="M1.5 5.5v-4h4m5 0h4v4m0 5v4h-4m-5 0h-4v-4M5 5h6v6H5z" /></svg>
 let WindowLocks = ({ window }: { window: InternalWindow }) => <>{window.locked && <WindowLockIcon />}{window.lockedViewports && <ViewportLockIcon />}</>
-let StatusWindow = ({ window, index, active, now }: { window: InternalWindow; index: number; active: boolean; now: number }) => {
+let StatusWindow = ({ window, index, active, opened, now }: { window: InternalWindow; index: number; active: boolean; opened: boolean; now: number }) => {
   let { state, run } = useUI()
   let client = state.model.clients.find(client => client.id === state.clientId)
   let remote = !!selection(state).session?.remote
@@ -808,7 +794,7 @@ let StatusWindow = ({ window, index, active, now }: { window: InternalWindow; in
   let toggleAudio = () => { void run('window.audio.toggle', { window: window.id }) }
   let close = () => { void run('kill-window', { window: window.id, confirm: true }) }
   let menu = (event: MouseEvent<HTMLElement>) => { event.preventDefault(); if (!remote) void run('window.menu', { window: window.id }) }
-  return <span className={css.windowTab} data-window-id={window.id} data-pinned={window.pinned === true} data-locked={window.locked === true} data-viewport-locked={!!window.lockedViewports} data-automatic={window.automaticName === true && !window.pinned} data-selected={active} title={window.name} onContextMenu={menu}>
+  return <span className={css.windowTab} data-window-id={window.id} data-pinned={window.pinned === true} data-locked={window.locked === true} data-viewport-locked={!!window.lockedViewports} data-automatic={window.automaticName === true && !window.pinned} data-selected={active} data-opened={opened || undefined} title={window.name} onContextMenu={menu}>
     <button onClick={select} onMouseEnter={showTooltip} onMouseLeave={hideTooltip} onDragStart={hideTooltip} className={css.windowSelect} data-active={active} aria-pressed={active} aria-label={window.pinned ? window.name : label} title={window.name} draggable={!remote}>
       <PageIcon paneId={tabId} />
       {!window.pinned && <span className={css.windowLabel}>{label}</span>}
