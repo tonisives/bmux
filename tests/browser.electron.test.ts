@@ -3462,6 +3462,61 @@ test('status shares constrained space equally between automatic tabs and proport
   }
 })
 
+test('status compacts crowded tabs, marks hidden ones and shows a tab opened in the background', async () => {
+  let session = await cli('new-session', { name: 'crowded-tabs' })
+  let client = await cli('attach-session', { session: session.id })
+  let chrome = await rendererForClient(client.id)
+  try {
+    let nativeId = (await cli('diagnostics')).windows.find((window: { id: string }) => window.id === client.id).nativeId
+    let resize = (width: number) => application.evaluate(({ BaseWindow }, { id, width }) => BaseWindow.fromId(id)?.setBounds({ x: 90, y: 90, width, height: 700 }), { id: nativeId, width })
+    await resize(1280)
+    let list = chrome.locator('[data-window-list]'), tabs = list.locator('[data-window-id]')
+    let left = chrome.getByRole('button', { name: /more tabs? to the left$/ }), right = chrome.getByRole('button', { name: /more tabs? to the right$/ })
+    let inView = (id: string) => list.locator(`[data-window-id="${id}"]`).evaluate(element => {
+      let tab = element.getBoundingClientRect(), bounds = element.parentElement!.getBoundingClientRect()
+      return tab.left >= bounds.left && tab.right <= bounds.right
+    })
+    await cli('new-window', { session: session.id, client: client.id, name: 'second-window' })
+    await expect(tabs).toHaveCount(2)
+    await expect(list).toHaveAttribute('data-compact', 'false')
+    await expect(left).toHaveCount(0)
+    await expect(right).toHaveCount(0)
+    for (let index = 3; index <= 40; index++) await cli('new-window', { session: session.id, name: `crowded-window-${index}` })
+    await expect(tabs).toHaveCount(40)
+    await expect(list).toHaveAttribute('data-compact', 'true')
+    await cli('select-window', { client: client.id, window: session.windows[0].id })
+    await expect.poll(() => inView(session.windows[0].id)).toBe(true)
+    await expect(left).toHaveCount(0)
+    await expect(right).toBeVisible()
+
+    let added = await cli('new-window', { session: session.id, name: 'opened-behind' })
+    let tab = list.locator(`[data-window-id="${added.id}"]`)
+    await expect(tab).toHaveAttribute('data-opened', 'true')
+    await expect(tabs.last()).toHaveAttribute('data-window-id', added.id)
+    await expect(tab).toHaveAttribute('data-selected', 'false')
+    await expect.poll(() => inView(added.id)).toBe(true)
+    await expect(right).toHaveCount(0)
+    await expect(left).toBeVisible()
+    await chrome.screenshot({ path: 'artifacts/status-crowded-tabs.png' })
+    await expect(tab).not.toHaveAttribute('data-opened')
+
+    await list.hover()
+    await chrome.mouse.wheel(0, -10000)
+    await expect(left).toHaveCount(0)
+    await expect(right).toBeVisible()
+    // Page updates must not pull the list back after it was scrolled by hand.
+    await cli('rename-window', { window: added.id, name: 'renamed-behind' })
+    await expect(tab).toHaveAttribute('title', 'renamed-behind')
+    expect(await list.evaluate(element => element.scrollLeft)).toBe(0)
+    await right.click()
+    await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+    await expect(left).toBeVisible()
+  } finally {
+    await cli('detach-client', { client: client.id })
+    await cli('kill-session', { session: session.id, confirm: true })
+  }
+})
+
 test('status title tooltips are visible above native pages at the top and bottom', async ({}, info) => {
   let previousConfig = await fs.readFile(path.join(directory, 'config.yaml'), 'utf8')
   let session = await cli('new-session', { name: 'tooltip' })

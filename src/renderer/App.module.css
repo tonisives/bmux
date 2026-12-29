@@ -26,6 +26,11 @@
 .downloadCount { position: absolute; top: -3px; right: -5px; min-width: 11px; padding: 0 2px; border-radius: var(--radius-pill); background: #9ca3ad; color: #1b1f24; font: 8px/11px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
 @keyframes download-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .downloadProgressIndeterminate { animation: none; } }
+.windowStrip { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 100%; }
+.status .moreTabs { position: absolute; top: 0; bottom: 0; display: grid; align-items: center; width: 22px; border-radius: 0; color: #9ca3ad; }
+.status .moreTabs[data-side="left"] { left: 0; justify-items: start; background: linear-gradient(to right, #1b1f24 60%, transparent); }
+.status .moreTabs[data-side="right"] { right: 0; justify-items: end; background: linear-gradient(to left, #1b1f24 60%, transparent); }
+.windows[data-dragging] ~ .moreTabs { pointer-events: none; }
 .windows { display: flex; align-items: center; gap: 3px; height: 100%; min-width: 0; overflow-x: auto; flex: 0 1 auto; scrollbar-width: none; -webkit-app-region: no-drag; }
 .windows::-webkit-scrollbar { display: none; }
 .windows[data-dragging] .windowTab { transform: translateX(var(--tab-drag-offset, 0px)); transition: transform 160ms ease; }
@@ -40,6 +45,14 @@
 .windowTab:has(.windowClose) { min-width: calc(53px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
 .windowTab:has(.windowAudio) { min-width: calc(55px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
 .windowTab:has(.windowClose):has(.windowAudio) { min-width: calc(71px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
+.windows[data-compact="true"] .windowTab[data-selected="false"][data-pinned="false"] { min-width: calc(37px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
+.windows[data-compact="true"] .windowTab[data-selected="false"][data-pinned="false"]:has(.windowAudio) { min-width: calc(55px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
+.windows[data-compact="true"] .windowTab[data-selected="false"] .windowClose { display: none; }
+.windows[data-compact="true"] .windowTab[data-selected="false"] .windowActivity { width: 5px; height: 5px; border-radius: 50%; background: currentColor; font-size: 0; }
+.windows[data-compact="true"] .windowTab[data-selected="false"][data-locked="true"][data-viewport-locked="true"] { --window-lock-width: 17px; }
+.windows[data-compact="true"] .windowTab[data-selected="false"] .windowLock + .windowLock { display: none; }
+.windowTab[data-opened="true"] { animation: tab-opened 2s ease-out; }
+@keyframes tab-opened { 0%, 50% { border-color: #a7c88d; background-color: #46573f; } }
 .windowTab[data-selected="false"]:hover { background: #2b323c; }
 .status .windowTab[data-selected="false"]:hover .windowClose:not(:hover) { background: inherit; }
 .windowTab[data-selected="true"] { background: #3b4552; color: #f0f2f5; }
@@ -61,7 +74,7 @@
 .windowAudio svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .status .windowClose { display: grid; place-items: center; width: 14px; height: 18px; flex: 0 0 14px; color: #77818d; }
 .status .windowClose:hover:enabled { background: #48525f; color: #e6a69c; }
-.windowClose svg, .newTab svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.windowClose svg, .newTab svg, .moreTabs svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 @keyframes tab-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .tabSpinner { animation: none; } }
 .drag { flex: 1; min-width: 0; margin: 0 -5px; align-self: stretch; }

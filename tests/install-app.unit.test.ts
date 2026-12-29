@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-let { installApp, finishPendingInstall } = await import(pathToFileURL(path.resolve('scripts/install-app.mjs')).href)
+let { installApp, finishPendingInstall, forgetDeletedCopies } = await import(pathToFileURL(path.resolve('scripts/install-app.mjs')).href)
 let fixture = async () => {
   let directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bmux-install-test-'))
   let source = path.join(directory, 'source.app'), output = path.join(directory, 'tools'), destination = path.join(output, 'bmux.app')
@@ -100,5 +100,16 @@ test('a newer queued build supersedes an older worker without changing the runni
     expect(await finishPendingInstall(newer.temporary, current.destination, { running: async () => false })).toBe(true)
     expect(await current.read()).toBe('newest')
     expect(await fs.readdir(current.output)).toEqual(['bmux.app'])
+  } finally { await current.cleanup() }
+})
+
+test('forgets registered bmux copies only when their bundle is gone', async () => {
+  let current = await fixture()
+  try {
+    let deleted = path.join(current.output, '.bmux-install-old/bmux.app'), other = path.join(current.output, 'Deleted.app')
+    let dump = [current.destination, deleted, deleted, other].map(app => `bundle id:                  bmux (0x9e28)\npath:                       ${app} (0x1f4)\nname:                       bmux\n`).join(`${'-'.repeat(80)}\n`)
+    let removed: string[] = []
+    expect(await forgetDeletedCopies({ list: async () => dump, unregister: async (app: string) => { removed.push(app) } })).toEqual([deleted])
+    expect(removed).toEqual([deleted])
   } finally { await current.cleanup() }
 })
