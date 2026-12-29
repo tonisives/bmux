@@ -38,7 +38,6 @@ export let forgetDeletedCopies = async ({ list = registeredApps, unregister = un
   }
   return forgotten
 }
-let tidyRegistrations = () => forgetDeletedCopies().catch(error => console.warn(`Could not clear deleted bmux copies from Launch Services: ${error.message}`))
 
 let locked = async (directory, action) => {
   let lock = path.join(directory, '.bmux-install.lock'), started = Date.now(), handle
@@ -156,7 +155,10 @@ export let installApp = async ({ source, directory, sign, running = runningApp, 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   if (process.argv[2] === '--wait-for-exit') {
     let installed = await finishPendingInstall(process.argv[3], process.argv[4])
-    if (installed) { console.log(`Installed ${process.argv[4]}`); await tidyRegistrations() }
+    if (installed) console.log(`Installed ${process.argv[4]}`)
+  } else if (process.argv[2] === '--forget-deleted') {
+    // Best effort: the installed app works without this cleanup.
+    await forgetDeletedCopies().catch(error => console.warn(`Could not clear deleted bmux copies from Launch Services: ${error.message}`))
   } else {
     let explicitSource = process.argv[2] === '--source' ? process.argv[3] : undefined
     let source = path.resolve(explicitSource ?? path.join('release', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'bmux.app'))
@@ -167,6 +169,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
     } })
     if (!explicitSource && await fs.realpath(source) !== result.destination) await fs.rm(source, { recursive: true })
     console.log(result.deferred ? `Queued ${result.destination}; installation will finish after bmux exits. Staged files: ${result.temporary}` : `Installed ${result.destination}`)
-    if (!result.deferred) await tidyRegistrations()
   }
 }

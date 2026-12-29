@@ -22,8 +22,9 @@ mkdir -p "$TEST_BUNDLE"
 `, { mode: 0o755 })
     await fs.writeFile(path.join(bin, 'node'), `#!/bin/sh
 test "$1" = scripts/install-app.mjs || exit 94
-test "$2" = --source || exit 95
 test -d "$BMUX_OUTPUT_DIR/.bmux-build.lock" || exit 96
+if [ "$2" = --forget-deleted ]; then test ! -e "$TEST_BUNDLE" || exit 98; exit 0; fi
+test "$2" = --source || exit 95
 test -d "$TEST_BUNDLE" || exit 97
 exit 0
 `, { mode: 0o755 })
