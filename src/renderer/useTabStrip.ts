@@ -5,10 +5,6 @@ import css from './App.module.css'
 
 type TabSession = { id: string; windows: InternalWindow[] }
 
-// Room for the arrow that covers the edge while more tabs are hidden there.
-let EDGE = 24
-let GAP = 3
-
 export let useTabStrip = (list: RefObject<HTMLDivElement | null>, session: TabSession, selectedId: string, now: number) => {
   let [hidden, setHidden] = useState({ left: 0, right: 0 })
   let [opened, setOpened] = useState<string[]>([])
@@ -97,3 +93,7 @@ export let useTabStrip = (list: RefObject<HTMLDivElement | null>, session: TabSe
   }
   return { hidden, opened, countHidden, wheel, page, endHighlight }
 }
+
+// Room for the arrow that covers the edge while more tabs are hidden there.
+let EDGE = 24
+let GAP = 3
