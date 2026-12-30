@@ -45,6 +45,8 @@ let launch = async () => {
     let address = chrome.getByRole('textbox', { name: 'URL or search', exact: true })
     await address.fill(url); await address.press('Enter')
     let page = await findPage(current => current === url)
+    // The page can be there a moment before the main process reports its address.
+    await expect.poll(() => application.evaluate(({ webContents }, url) => webContents.getAllWebContents().some(contents => contents.getURL() === url), url)).toBe(true)
     let webauthn = (method: string, params: Record<string, unknown> = {}) => application.evaluate(({ webContents }, { url, method, params }) =>
       webContents.getAllWebContents().find(contents => contents.getURL() === url)!.debugger.sendCommand(`WebAuthn.${method}`, params), { url, method, params })
     await webauthn('enable')
