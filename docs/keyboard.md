@@ -343,6 +343,8 @@ the edge of the page.
 The cursor hovers what it rests on, so link effects, tooltips and buttons that show on
 hover appear as with a mouse. Moving the mouse takes over until the next key.
 
+`j`, `k` and scrolling keep the cursor's place across the window, also where letters
+have different widths, and stay in the same column of a table.
 While the page scrolls, the cursor stays on its text, then moves along at the edge
 of the window.
 
