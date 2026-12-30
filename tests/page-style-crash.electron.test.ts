@@ -36,10 +36,11 @@ test('a page reading styles inside skipped size containers does not crash', asyn
     await expect.poll(() => application!.context().pages().some(page => page.url().endsWith('/renderer/index.html'))).toBe(true)
     let chrome = application.context().pages().find(page => page.url().endsWith('/renderer/index.html'))!
     let pane = (await chrome.evaluate(() => (window as any).bmux.state())).model.sessions[0].windows[0].panes[0].id
-    await chrome.evaluate(({ pane, url }) => (window as any).bmux.command({ method: 'navigate', args: { tab: pane, url } }), { pane, url })
+    // A crash also rejects the navigation. The page state below names the cause.
+    await chrome.evaluate(({ pane, url }) => (window as any).bmux.command({ method: 'navigate', args: { tab: pane, url } }).catch(() => undefined), { pane, url })
     await expect.poll(() => application!.evaluate(({ webContents }, url) => {
-      let contents = webContents.getAllWebContents().find(contents => contents.getURL() === url)
-      return contents?.isCrashed() ? 'crashed' : contents?.getTitle()
+      if (webContents.getAllWebContents().some(contents => contents.isCrashed())) return 'crashed'
+      return webContents.getAllWebContents().find(contents => contents.getURL() === url)?.getTitle()
     }, url), { timeout: 15000 }).toBe('survived')
   } finally {
     await closeTestApplication(application)
