@@ -3523,9 +3523,9 @@ test('status compacts crowded tabs, marks hidden ones and shows a tab opened in 
     let width = (await tab.boundingBox())!.width
     await tab.hover()
     await expect(close).toBeVisible()
-    let item = (await tab.boundingBox())!, button = (await close.boundingBox())!
+    let item = (await tab.boundingBox())!, button = (await close.boundingBox())!, icon = (await tab.locator('button[data-active] > *').first().boundingBox())!
     expect(item.width).toBe(width)
-    expect(button.x).toBeGreaterThan(item.x + item.width / 2)
+    expect(button.x).toBeGreaterThanOrEqual(icon.x + icon.width)
     expect(button.x + button.width).toBeLessThanOrEqual(item.x + item.width)
     await chrome.screenshot({ path: 'artifacts/status-crowded-close.png' })
     await close.click()
