@@ -5,9 +5,10 @@ import { prepareIceAnswer } from '../../src/shared/remote-ice'
 import type { RemoteHost } from '../../src/shared/remote-sessions'
 import type { RemoteCapabilities, RemoteQualityMode, RemoteNetwork } from '../../src/shared/remote-management'
 import type { RemoteAttentionStatus } from '../../src/shared/remote-attention'
+import type { PaneNavigation } from './navigation'
 export type Host = RemoteHost & { generation: string; key: JsonWebKey }
 export type Session = { id: string; name: string; revision?: string; windows: { panes: { id: string; title: string; url: string; lastActivityAt?: number }[] }[] }
-export type State = { capabilities?: RemoteCapabilities; workspace?: RemoteWorkspaceSnapshot; viewports: Record<string, { width: number; height: number; generation: number }>; pane: string; sessions: Session[]; controls: Record<string, { owner: string; generation: number }>; attention?: { pane: string; session: string; episode: string; reason: string; revision?: number; status?: RemoteAttentionStatus }[] }
+export type State = { navigation?: Record<string, PaneNavigation>; capabilities?: RemoteCapabilities; workspace?: RemoteWorkspaceSnapshot; viewports: Record<string, { width: number; height: number; generation: number }>; pane: string; sessions: Session[]; controls: Record<string, { owner: string; generation: number }>; attention?: { pane: string; session: string; episode: string; reason: string; revision?: number; status?: RemoteAttentionStatus }[] }
 export type ViewerIdentity = {
   publicKey: JsonWebKey
   fingerprint: (key: JsonWebKey) => Promise<string>
@@ -195,11 +196,11 @@ export let createViewer = async (events: ViewerEvents, options: ViewerOptions = 
   }
   return {
     id, publicKey, send,
-    request: <T,>(message: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
+    request: <T,>(message: Record<string, unknown>, timeout = 15000) => new Promise<T>((resolve, reject) => {
       if (channel?.readyState !== 'open') { reject(new Error('Disconnected')); return }
       let request = typeof message.request === 'string' ? message.request : uuid()
       if (operations.has(request)) { reject(new Error('Request already pending')); return }
-      let timer = setTimeout(() => { operations.delete(request); reject(new Error('Operation timed out')) }, 15000)
+      let timer = setTimeout(() => { operations.delete(request); reject(new Error('Operation timed out')) }, timeout)
       operations.set(request, { resolve: result => resolve(result as T), reject, timer })
       if (!send({ ...message, request })) { clearTimeout(timer); operations.delete(request); reject(new Error('Connection unavailable')) }
     }),

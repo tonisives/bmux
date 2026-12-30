@@ -13,6 +13,9 @@ import { DemoWorkspace } from './DemoWorkspace'
 import { WorkspaceHeader, WorkspaceNavigation, WorkspaceViewContext } from './WorkspaceChrome'
 import { useGoogleLogin } from './useGoogleLogin'
 import type { RemoteResumeAcknowledgement } from '../../src/shared/remote-attention'
+import { webUrl } from '../../src/shared/web-url'
+import { addressView, navigationFailure } from './navigation'
+import type { SentAddress } from './navigation'
 let visitBilling = (url: string) => { let target = new URL(url); if (target.protocol !== 'https:' || !['checkout.stripe.com','billing.stripe.com'].includes(target.hostname)) throw new Error('Invalid checkout URL'); location.assign(target.href) }
 
 type Viewer = Awaited<ReturnType<typeof createViewer>>
@@ -55,18 +58,17 @@ let BrowserAction = ({ icon, label, onClick }: { icon: IconName; label: string; 
   </div>
 }
 
-let BrowserAddress = ({ url, navigate }: { url: string; navigate: (url: string) => void }) => {
+let BrowserAddress = ({ url, navigate }: { url: string; navigate: (input: string) => boolean }) => {
   let [draft, setDraft] = useState<string>()
   let address = draft ?? url
   let submit = (event: FormEvent) => {
     event.preventDefault()
-    if (address.trim()) navigate(address.trim())
-    setDraft(undefined)
+    if (address.trim() && navigate(address)) setDraft(undefined)
   }
   return <form className={styles.browserAddress} onSubmit={submit} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setDraft(undefined)
   }}>
-    <input aria-label="Address" type="url" value={address} placeholder="Enter URL" autoComplete="off" spellCheck={false}
+    <input aria-label="Address" type="text" inputMode="url" enterKeyHint="go" value={address} placeholder="Enter URL" autoCapitalize="none" autoComplete="off" autoCorrect="off" spellCheck={false}
       onChange={event => setDraft(event.target.value)}
       onKeyDown={event => { if (event.key === 'Escape') setDraft(undefined) }} />
     <button type="submit" disabled={!address.trim()}>Go</button>
@@ -101,6 +103,10 @@ export let RemoteApp = () => {
   let viewport = state && state.viewports[state.pane]
   let session = state?.sessions.find(session => session.windows.some(window => window.panes.some(pane => pane.id === state.pane)))
   let pane = session?.windows.flatMap(window => window.panes).find(pane => pane.id === state?.pane)
+  let [sent, setSent] = useState<SentAddress>(), latestSent = useRef<SentAddress | undefined>(undefined)
+  let navigation = state?.navigation?.[state.pane]
+  let { address, loading, leaving } = addressView(pane?.url ?? '', navigation, sent?.pane === state?.pane ? sent : undefined)
+  let notice = error || (navigation?.error ? navigationFailure(address, navigation.error) : '')
   let lease = session && state?.controls[session.id], controlling = !!viewer && !!lease && lease.owner === viewer.id
   let report = (error: unknown) => setError(error instanceof Error ? error.message : 'Operation failed')
   let signOut = async () => {
@@ -142,6 +148,8 @@ export let RemoteApp = () => {
     let timer = setInterval(() => { void api('/api/usage').then(setUsage).catch(() => undefined) }, 15000)
     return () => clearInterval(timer)
   }, [viewer])
+  useEffect(() => { latestSent.current = undefined; setSent(undefined) }, [state?.pane])
+  useEffect(() => { setSent(current => current?.failed ? undefined : current) }, [pane?.url, navigation?.url])
   let watch = (host: Host, session: Host['sessions'][number], updateUrl = true, preferredPane?: string) => {
     let pane = preferredPane ?? (selectedId === `${host.id}:${session.id}` && state ? state.pane : session.panes[0]?.id)
     if (!viewer || !pane) return
@@ -201,8 +209,24 @@ export let RemoteApp = () => {
     }).catch(report).finally(()=>setResuming(false))
   }
   let command = (method: string, args: Record<string, unknown> = {}) => { if (controlling && state) viewer?.send({ type: 'command', generation: lease?.generation, command: { method, args: { tab: state.pane, ...args } } }) }
-  let navigate = (url: string) => command('navigate', { url })
-  let back = () => command('back'), forward = () => command('forward'), reload = () => command('reload')
+  let send = (next?: SentAddress) => { latestSent.current = next; setSent(next) }
+  let navigate = (input: string) => {
+    if (!controlling || !viewer || !state) return false
+    let url: string
+    try { url = webUrl(input) } catch (error) { report(error); return false }
+    let next: SentAddress = { pane: state.pane, url }
+    setError(''); send(next)
+    // Older hosts reply once the page has loaded, so allow for a slow page.
+    void viewer.request({ type: 'command', generation: lease?.generation, command: { method: 'navigate', args: { tab: state.pane, url } } }, 60000).then(() => {
+      if (latestSent.current === next) send()
+    }).catch(error => {
+      if (latestSent.current !== next) return
+      send({ ...next, failed: true }); setError(navigationFailure(url, error instanceof Error ? error.message : 'Remote operation failed'))
+    })
+    return true
+  }
+  let navigateHistory = (method: string) => { setError(''); send(); command(method) }
+  let back = () => navigateHistory('back'), forward = () => navigateHistory('forward'), reload = () => navigateHistory('reload')
   let choosePane = (event: ChangeEvent<HTMLSelectElement>) => viewer?.send({ type: 'switch', pane: event.target.value })
   let pointer = (event: PointerEvent<HTMLVideoElement> | WheelEvent<HTMLVideoElement>, type: string) => {
     if (!controlling || !video.current) return
@@ -256,7 +280,7 @@ export let RemoteApp = () => {
     <div className={styles.usage}><h3>Usage <span>LAST 30 DAYS</span></h3>{usage.length ? <div className={styles.tableScroll}><table><thead><tr><th>Service</th><th>Started</th><th>Succeeded</th><th>Failed</th><th>Active minutes</th></tr></thead><tbody>{usage.map(item => <tr key={item.service}><td>{item.service}</td><td>{item.started}</td><td>{item.succeeded}</td><td>{item.failed}</td><td>{Math.round(item.browser_ms / 60000)}</td></tr>)}</tbody></table></div> : <p>No usage in the last 30 days.</p>}</div></>}</section>
   return <main className={styles.main} hidden={!visible}>
     <WorkspaceHeader demo={auth === 'signed-out' || pro === false} checking={auth === 'checking' || auth === 'connecting'} home={showSessions} signIn={auth === 'signed-out' ? signIn : undefined} ready={googleReady} account={(viewer || knownAccount) ? <button className={styles.avatar} onClick={() => { if (!viewer) return; setRent(false); setView(view === 'service' && !rent ? 'sessions' : 'service') }} aria-label="Account" title="Account" disabled={!viewer} aria-busy={auth !== 'ready'}><Icon name="user" />{auth !== 'ready' && <span className={styles.avatarSpinner} />}</button> : undefined} />
-    {error && <p role="status" className={styles.error}>{error}</p>}
+    {notice && <p role="status" className={styles.error}>{notice}</p>}
 
     {(auth === 'signed-out' || pro === false) && <DemoWorkspace buy={buyRelay} panel={auth !== 'signed-out' && view === 'service' ? service : undefined} open={() => setView('sessions')} />}
     {auth !== 'signed-out' && pro !== false && <div className={`${styles.workspace} ${view === 'sessions' && (selected || machine) ? styles.workspaceActive : ''}`}><aside className={styles.library} aria-label="Sessions"><WorkspaceNavigation active="nodes" onActive={expandNodes} nodes={pro && <><div className={styles.sectionHeading}><h1>Sessions</h1><span>{hostsLoaded ? listed.length : '…'}</span></div><div className={styles.libraryActions}><button onClick={connectRelay}>Relay</button><button onClick={addBox}>Add box</button></div>{hostsLoaded && listed.length === 0 && <p>No sessions available</p>}
@@ -276,7 +300,7 @@ export let RemoteApp = () => {
           <BrowserAction icon="forward" label="Forward" onClick={forward} />
           <BrowserAction icon="reload" label="Reload" onClick={reload} />
         </div>
-        <BrowserAddress key={state?.pane} url={pane?.url ?? ''} navigate={navigate} />
+        <BrowserAddress key={state?.pane} url={address} navigate={navigate} />
         <div className={styles.controlGroup}>
           <BrowserAction icon="keyboard" label="Type into page" onClick={openInput} />
           <BrowserAction icon="enter" label="Press Enter" onClick={enter} />
@@ -285,7 +309,8 @@ export let RemoteApp = () => {
       </div>}
       {viewer && state && session && selected.host.owner && selected.host.capabilities?.fingerprints && <SessionFingerprints key={`${selected.host.id}:${state.pane}`} viewer={viewer} session={session.id} pane={state.pane} lease={controlling ? lease?.generation : undefined} />}
       {help && <div className={styles.attention}><span>{help.status==='verifying' ? 'Verifying' : help.reason === 'help' ? 'Agent needs your help. Resolve the issue, then resume.' : 'Automation paused for verification. Resolve the issue, then resume.'}</span>{controlling && help.status!=='verifying' && <button onClick={resume} disabled={resuming}>Resume automation</button>}</div>}
-      <video ref={video} className={styles.video} muted autoPlay playsInline tabIndex={0} data-viewport-width={viewport?.width} data-viewport-height={viewport?.height} onPointerDown={down} onPointerUp={up} onPointerMove={move} onWheel={scroll} onKeyDown={keyboard} onKeyUp={keyboard} aria-label="Remote browser" />
+      {loading && <div className={styles.progress} role="progressbar" aria-label="Loading page" />}
+      <video ref={video} className={styles.video} data-leaving={leaving || undefined} muted autoPlay playsInline tabIndex={0} data-viewport-width={viewport?.width} data-viewport-height={viewport?.height} onPointerDown={down} onPointerUp={up} onPointerMove={move} onWheel={scroll} onKeyDown={keyboard} onKeyUp={keyboard} aria-label="Remote browser" />
     </section> : !machine && <section className={styles.emptyViewer} aria-label="Session preview"><p>Select a session.</p></section>}</>}</div>}
     <dialog ref={inputDialog} className={styles.dialog} aria-label="Type into page">
       <form onSubmit={sendText}>

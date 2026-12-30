@@ -338,6 +338,44 @@ test('the cursor stays in a feed while it scrolls, and the next key does not jum
   await page.screenshot({ path: info.outputPath('page-feed.png') })
 })
 
+test('moving by lines keeps the place across the page, and the column in a table', async ({ desktop }, info) => {
+  await launch(desktop, true)
+  await page.evaluate(() => {
+    let rows = [['Path', 'Docs', 'Code'], ['/api/public/v1/*', '60 to <b>25</b>', '600'], ['/api/v2/*', '20', '21'], ['/api/recent-launches', '-', '90 (<a href="/next">#764</a>)'], ['/api/x', '', 'none'], ['/api/launch', '240', '12 in 10 min']]
+    for (let index = 0; index < 80; index++) rows.push([`/${'a'.repeat(index % 9 * 2)}`, index % 3 ? `${index}` : '-', 'none'])
+    document.body.innerHTML = `<h1>Limits</h1><p>${'i'.repeat(80)}</p><p>Short</p><p>${'W'.repeat(25)}</p><table>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</table><p>after the table</p>`
+    for (let text of document.querySelectorAll('p')) text.style.fontFamily = 'Helvetica, sans-serif'
+    for (let cell of document.querySelectorAll('td')) cell.style.padding = '4px 12px'
+  })
+  await start()
+  // The number and text of the cell under the cursor.
+  let cell = () => page.evaluate(() => {
+    let box = document.querySelector('[data-bmux-vim-page]')?.shadowRoot?.querySelector('.cursor')?.getBoundingClientRect(), found = box && document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)?.closest('td')
+    return found ? `${found.cellIndex} ${found.textContent}` : ''
+  })
+  let across = async () => (await overlay().locator('.cursor').boundingBox())!.x, column = (index: number) => expect(overlay()).toHaveAttribute('data-column', String(index))
+  await page.keyboard.type('j50l'); await line(1); await column(50); let place = await across()
+  await page.keyboard.press('j'); await line(2); await column(4)
+  await page.keyboard.press('j'); await line(3); expect(Math.abs(await across() - place)).toBeLessThan(9)
+  await page.keyboard.type('2k'); await line(1); await column(50)
+  await page.keyboard.type('$j'); await line(2); await column(4); await page.keyboard.press('j'); await line(3); await column(24)
+  // Shorter cells and a dash hold the cursor. A row without text there gives it back to the next one.
+  await find('25'); await line(5); await expect.poll(cell).toBe('1 60 to 25')
+  await page.keyboard.press('j'); await line(6); await expect.poll(cell).toBe('1 20')
+  await page.keyboard.press('j'); await line(7); await expect.poll(cell).toBe('1 -')
+  await page.keyboard.type('jj'); await line(9); await expect.poll(cell).toBe('1 240')
+  await page.keyboard.type('2k'); await line(7); await expect.poll(cell).toBe('1 -')
+  await page.keyboard.type('vj'); await line(8); await page.keyboard.press('j'); await line(9); await expect.poll(cell).toBe('1 240')
+  await page.keyboard.press('Escape'); await page.keyboard.type('2k0W'); await line(7); await expect.poll(cell).toBe('1 -')
+  await page.screenshot({ path: info.outputPath('page-table.png') })
+  await page.keyboard.press('Control+d'); await expect.poll(async () => Number(await overlay().getAttribute('data-line'))).toBeGreaterThan(9); await expect.poll(cell).toMatch(/^1 /)
+  let before = Number(await overlay().getAttribute('data-line'))
+  await page.mouse.move(300, 300); await page.mouse.wheel(0, 1200)
+  await expect.poll(async () => Number(await overlay().getAttribute('data-line'))).toBeGreaterThan(before); await expect.poll(cell).toMatch(/^1 /)
+  // The last line has nowhere to go.
+  await page.keyboard.type('G03l'); await line(90); await column(3); await page.keyboard.type('jl'); await column(4)
+})
+
 for (let panel of [false, true]) test(`gg, G and Ctrl+U reach the ends of ${panel ? 'a panel' : 'a page'} with sticky bars`, async ({ desktop }) => {
   await launch(desktop, true)
   await page.evaluate(panel => {

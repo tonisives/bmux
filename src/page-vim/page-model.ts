@@ -426,6 +426,26 @@ export let buildPage = (root: Element, keep?: Node): PageModel => {
 
 export let runAt = (line: PageLine, ch: number) => line.runs.findLast(run => run.ch <= ch) ?? line.runs[0]
 
+let cells = 'td,th,[role="cell"],[role="gridcell"],[role="columnheader"],[role="rowheader"]'
+// The character of a line that starts closest to `x` in the window. In a table it is in the column there, unless that has no text.
+export let columnAt = (line: PageLine, x: number) => {
+  if (x === Infinity) return Math.max(0, line.text.length - 1)
+  let away = ({ left, right }: Box) => Math.max(left - x, x + 1 - right, 0)
+  let runs = line.runs.flatMap(run => { let boxes = boxesFor(line, run.ch, run.ch + Math.max(1, run.text.length)); return boxes.length ? [{ run, distance: away(boxes.reduce(union)) }] : [] })
+  let column = runs.filter(({ run }) => { let cell = closestAcross(run.element, cells); return cell && away(cell.getBoundingClientRect()) < .5 })
+  let run = (column.length ? column : runs).reduce<typeof runs[number] | undefined>((a, b) => a && a.distance <= b.distance ? a : b, undefined)?.run
+  if (!run?.node || run.blank) return run?.ch ?? 0
+  let last = run.text.length - 1, low = 0, high = last
+  let start = (at: number) => { for (; at <= last; at++) { let box = boxesFor(line, run.ch + at, run.ch + at + 1)[0]; if (box) return box.left } }
+  let distance = (at: number) => Math.abs((start(at) ?? Infinity) - x), backwards = (start(last) ?? x) < (start(0) ?? x)
+  while (low < high) {
+    let middle = Math.ceil((low + high) / 2), left = start(middle)
+    if (left !== undefined && (backwards ? left >= x : left <= x)) low = middle
+    else high = middle - 1
+  }
+  return run.ch + (low < last && distance(low + 1) < distance(low) ? low + 1 : low)
+}
+
 let boxRange: Range | undefined
 // Where the cursor stands on an empty line of a field.
 let blankBox = ({ element, node, offsets }: Pick<Run, 'element' | 'node' | 'offsets'>): Box | undefined => {

@@ -46,8 +46,8 @@ let setup = (request?: string, open = true, streamPermits = false) => {
     signalOffer()
     return pending
   })
-  let navigated = new Set<() => void>()
-  let runtime = { accounts: { proxyStatus: () => ({}), proxies: { configure: vi.fn(), disconnect: vi.fn() }, mobility: { publicKey: () => undefined }, jobs: { receipts: async () => [] }, actions: () => [] }, activity:{events:()=>[],acknowledge:vi.fn(),subscribe:()=>()=>undefined}, state: () => ({ automationAgents: { definitions: {} } }), model: { sessions: [{ id: 'session', name: 'main', windows: [{ lastVisitedAt: 123456, panes: [{ id: 'pane', title: 'fixture' }] }] }] }, remote: { onNavigate: (listener: () => void) => { navigated.add(listener); return () => { navigated.delete(listener) } }, fingerprints: { bind:vi.fn(), disconnect:vi.fn(), synchronize:vi.fn(async () => undefined) }, inspectFingerprint:vi.fn(() => ({ needsLock:false })), applyFingerprint:vi.fn(async () => undefined), capabilities: { management: 1, streamQuality: 1 }, sessionRevision: () => 'fixture-revision', rpc: vi.fn(async (_owner: string, _request: unknown) => ({ profiles: [] })), attentions: vi.fn((): AttentionTarget[] => []), attentionHistory: vi.fn((): AttentionTarget[] => []), capture, manage: vi.fn(async (_options: unknown) => peer), workspace: vi.fn(() => ({ selection: { paneId: 'pane' }, session: { id: 'session', windows: [] }, profiles: [] })), state: vi.fn(() => ({ sessions: [], controls: {}, viewports: {} })), acquire: vi.fn(), renew: vi.fn(), release: vi.fn(), enablePreviews: vi.fn(), previews: vi.fn(async () => ({ pane: { image: 'data:image/jpeg;base64,Zmlyc3Q=', capturedAt: 123456 } })), disconnect: vi.fn(), closeSession: vi.fn(async (_session: string): Promise<{ closed?: string; cancelled?: string }> => ({ closed: 'session' })), closePage: vi.fn(async (_session: string, _pane: string): Promise<{ closed?: string; cancelled?: string }> => ({ closed: 'pane' })) } }
+  let navigated = new Set<(loadingPane?: string) => void>()
+  let runtime = { accounts: { proxyStatus: () => ({}), proxies: { configure: vi.fn(), disconnect: vi.fn() }, mobility: { publicKey: () => undefined }, jobs: { receipts: async () => [] }, actions: () => [] }, activity:{events:()=>[],acknowledge:vi.fn(),subscribe:()=>()=>undefined}, state: () => ({ automationAgents: { definitions: {} } }), model: { sessions: [{ id: 'session', name: 'main', windows: [{ lastVisitedAt: 123456, panes: [{ id: 'pane', title: 'fixture' }] }] }] }, remote: { onNavigate: (listener: (loadingPane?: string) => void) => { navigated.add(listener); return () => { navigated.delete(listener) } }, fingerprints: { bind:vi.fn(), disconnect:vi.fn(), synchronize:vi.fn(async () => undefined) }, inspectFingerprint:vi.fn(() => ({ needsLock:false })), applyFingerprint:vi.fn(async () => undefined), capabilities: { management: 1, streamQuality: 1 }, sessionRevision: () => 'fixture-revision', rpc: vi.fn(async (_owner: string, _request: unknown) => ({ profiles: [] })), attentions: vi.fn((): AttentionTarget[] => []), attentionHistory: vi.fn((): AttentionTarget[] => []), capture, manage: vi.fn(async (_options: unknown) => peer), workspace: vi.fn(() => ({ selection: { paneId: 'pane' }, session: { id: 'session', windows: [] }, profiles: [] })), state: vi.fn(() => ({ sessions: [], controls: {}, viewports: {} })), acquire: vi.fn(), renew: vi.fn(), release: vi.fn(), enablePreviews: vi.fn(), previews: vi.fn(async () => ({ pane: { image: 'data:image/jpeg;base64,Zmlyc3Q=', capturedAt: 123456 } })), disconnect: vi.fn(), closeSession: vi.fn(async (_session: string): Promise<{ closed?: string; cancelled?: string }> => ({ closed: 'session' })), closePage: vi.fn(async (_session: string, _pane: string): Promise<{ closed?: string; cancelled?: string }> => ({ closed: 'pane' })) } }
   host = startRemoteHost(runtime as unknown as Parameters<typeof startRemoteHost>[0], directory, path.join(directory, 'remote.json'))
   let viewer = remoteIdentity(path.join(directory, 'viewer.pem'))
   let socket = sockets[0]
@@ -69,6 +69,28 @@ it('sends viewers the new address as soon as a page navigates', async () => {
   expect(JSON.parse(peer.send.mock.calls[0][0])).toMatchObject({ type: 'state', pane: 'pane' })
   host!.close(); host = undefined
   expect(navigated.size).toBe(0)
+})
+
+it('sends loading changes only to viewers of that page', async () => {
+  let { resolveCapture, peer, offers, navigated } = setup()
+  resolveCapture(peer)
+  await vi.waitFor(() => expect(offers()).toHaveLength(1), { interval: 1 })
+  peer.send.mockClear()
+  for (let listener of navigated) listener('another-pane')
+  expect(peer.send).not.toHaveBeenCalled()
+  for (let listener of navigated) listener('pane')
+  expect(peer.send).toHaveBeenCalledOnce()
+})
+
+it('starts a viewer navigation without waiting for the page', async () => {
+  let { resolveCapture, peer, capture, offers, runtime } = setup()
+  resolveCapture(peer)
+  await vi.waitFor(() => expect(offers()).toHaveLength(1), { interval: 1 })
+  let command = vi.fn(async (..._args: unknown[]) => ({ loading: true }))
+  Object.assign(runtime.remote, { command })
+  capture.mock.calls[0][1].data(JSON.stringify({ type: 'command', generation: 1, command: { method: 'navigate', args: { tab: 'pane', url: 'https://x.com/' } } }))
+  await vi.waitFor(() => expect(command).toHaveBeenCalledOnce(), { interval: 1 })
+  expect(command.mock.calls[0][2]).toEqual({ method: 'navigate', args: { tab: 'pane', url: 'https://x.com/', waitUntil: 'none' } })
 })
 
 it('renews TURN credentials on a running host without interrupting its live stream', async () => {

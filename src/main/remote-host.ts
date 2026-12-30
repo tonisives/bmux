@@ -238,7 +238,11 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
           else if (message.type === 'renew') result = runtime.remote.renew(String(message.session), id, Number(message.generation))
           else if (message.type === 'release') { runtime.remote.release(String(message.session), id); result = { released: true } }
           else if (message.type === 'resume') { if (!selected) throw new Error('LIVE_VIEW_REQUIRED'); result = await runtime.remote.resume(id,Number(message.generation),selected,typeof message.episode === 'string' ? message.episode : undefined,correlation,Number(message.revision)); reportAttention() }
-          else if (message.type === 'command') result = await runtime.remote.command(id, Number(message.generation), message.command)
+          else if (message.type === 'command') {
+            // Messages run in order. Waiting for a page would hold back input and lease renewal.
+            let command = message.command?.method === 'navigate' ? { ...message.command, args: { ...message.command.args, tab: message.command.args?.tab ?? message.command.args?.pane, waitUntil: 'none' } } : message.command
+            result = await runtime.remote.command(id, Number(message.generation), command)
+          }
           else if (message.type === 'text') { if (!selected) throw new Error('LIVE_VIEW_REQUIRED'); await runtime.remote.text(id, Number(message.generation), selected, message.text) }
           else if (message.type === 'resize') { if (!selected) throw new Error('LIVE_VIEW_REQUIRED'); result = await runtime.remote.resize(id, Number(message.generation), selected, message.width, message.height) }
           else if (message.type === 'input') {
@@ -427,10 +431,10 @@ export let startRemoteHost = (runtime: ReturnType<typeof createRuntime>, directo
   }, 5000)
   let close = () => { fingerprintSync?.close(); runtime.remote.fingerprints.disconnect(); accountRelay?.close(); opening.clear(); usage(); stopped = true; clearInterval(timer); clearTimeout(retry); for (let id of streams.keys()) disconnect(id); socket?.close() }
   let unsubscribeActivity = runtime.activity.subscribe(reportActivity)
-  // A command's reply precedes its navigation. Send the new address when it lands.
-  let unsubscribeNavigation = runtime.remote.onNavigate(() => {
+  // A command's reply precedes its navigation. Send loading changes and the new address as they land.
+  let unsubscribeNavigation = runtime.remote.onNavigate(loadingPane => {
     for (let [id, stream] of streams) {
-      if (!allowed(stream.owner)) continue
+      if (!allowed(stream.owner) || loadingPane && !stream.metadata && stream.pane !== loadingPane) continue
       try { state(id) } catch { disconnect(id) }
     }
   })
