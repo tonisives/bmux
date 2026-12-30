@@ -8,7 +8,7 @@ import { findExtension } from './extension-lookup'
 import { extensionDetails, extensionIconPath } from '../shared/extension-details'
 import type { ExtensionToolbarItem } from '../shared/extension-details'
 import { prepareBitwardenPackage } from './bitwarden-extension'
-import { bitwardenAccountsScript, bitwardenCopyScript, bitwardenName, bitwardenSignedInAt, bitwardenSignInValues, bitwardenStoragePage } from './bitwarden-sign-in'
+import { bitwardenAccountsScript, bitwardenCopyScript, bitwardenName, bitwardenSignedInAt, bitwardenSignedOutScript, bitwardenSignInValues, bitwardenStoragePage } from './bitwarden-sign-in'
 import type { BitwardenAccounts } from './bitwarden-sign-in'
 
 type Entry = { profile: string; path: string; id?: string; name?: string; version?: string; worker?: string; enabled?: boolean; shareSignIn?: boolean; toolbar?: boolean; error?: string }
@@ -132,7 +132,10 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     let manifest = extension.manifest as Manifest
     return { ...extensionDetails(manifest), id: extension.id, name: extension.name, version: extension.version, path: extension.path, enabled: true, hasPopup: !!popupPage(extension), hasOptions: !!(manifest.options_ui?.page ?? manifest.options_page) }
   }
-  let signInSetting = (entry: Entry) => entry.name === bitwardenName ? { shareSignIn: entry.shareSignIn !== false } : {}
+  // Sharing is one setting for all profiles. Every Bitwarden entry stores it, so
+  // one entry that has it off turns it off everywhere.
+  let sharingOff = () => entries.some(entry => entry.shareSignIn === false)
+  let signInSetting = (entry: Entry) => entry.name === bitwardenName ? { shareSignIn: !sharingOff() } : {}
   let list = async (profile: string) => {
     let session = await getSession(profile)
     let extensions = await Promise.all(entries.filter(entry => entry.profile === profile).map(async entry => {
@@ -229,7 +232,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       if (extension) return describe(extension)
     }
     let { extension, worker } = await loadInstalled(session, canonical, previous)
-    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, worker, enabled: true, ...(previous?.toolbar ? { toolbar: true } : {}) }
+    let entry: Entry = { profile, path: canonical, id: extension.id, name: extension.name, version: extension.version, worker, enabled: true, ...(extension.name === bitwardenName && sharingOff() ? { shareSignIn: false } : {}), ...(previous?.toolbar ? { toolbar: true } : {}) }
     let before = entries.slice()
     entries = entries.filter(item => item !== previous)
     entries.push(entry)
@@ -264,10 +267,11 @@ export let createExtensions = (directory: string, options: (profile: string) => 
   // signed in again by bmux.
   let hadAccount = new Set<string>()
   let shareSignIn = async () => {
+    if (sharingOff()) return
     let copies = (await Promise.all(entries.map(async entry => {
       let session = sessions.get(entry.profile)
       let extension = entry.id ? session?.extensions.getExtension(entry.id) : undefined
-      if (!session || !extension || entry.name !== bitwardenName || entry.enabled === false || entry.shareSignIn === false || !attached.has(entry.profile)) return []
+      if (!session || !extension || entry.name !== bitwardenName || entry.enabled === false || !attached.has(entry.profile)) return []
       if (!await fs.access(path.join(entry.path, bitwardenStoragePage)).then(() => true, () => false)) return []
       return [{ entry, session, extension, key: `${entry.profile}\n${extension.id}` }]
     }))).flat()
@@ -298,7 +302,7 @@ export let createExtensions = (directory: string, options: (profile: string) => 
       // Write and restart between registry changes, which can remove the target.
       await serial(async () => {
         let { entry, session, extension } = target
-        if (!entries.includes(entry) || entry.enabled === false || entry.shareSignIn === false || !session.extensions.getExtension(extension.id)) return
+        if (!entries.includes(entry) || entry.enabled === false || sharingOff() || !session.extensions.getExtension(extension.id)) return
         let copied = await inExtension<boolean>(session, extension.id, bitwardenCopyScript(values))
         hadAccount.add(target.key)
         if (!copied) return
@@ -317,17 +321,55 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     shareQueued = true
     sharing = sharing.then(() => { shareQueued = false; return shareSignIn() }).catch(error => console.warn('bmux: Could not share the Bitwarden sign-in', error))
   }
-  let setShareSignIn = (profile: string, id: string, enabled: boolean) => serial(async () => {
-    await getSession(profile)
-    if (registryError) throw new Error(registryError)
-    let entry = await installedEntry(profile, id)
-    if (entry.name !== bitwardenName) throw new Error('Only Bitwarden can share its sign-in')
-    let before = entry.shareSignIn
-    if (enabled) delete entry.shareSignIn; else entry.shareSignIn = false
-    try { await persist() } catch (error) { if (before === undefined) delete entry.shareSignIn; else entry.shareSignIn = before; throw error }
-    if (enabled) requestSignInShare()
-    return { id: entry.id ?? entry.path, shareSignIn: enabled }
-  })
+  let removeSignIn = async (entry: Entry) => {
+    if (!entry.id) return
+    let session = sessions.get(entry.profile)
+    // Bitwarden has not run in this profile since bmux started, so nothing has
+    // its storage open.
+    if (!session) return fs.rm(path.join(directory, 'Partitions', entry.profile, 'Local Extension Settings', entry.id), { recursive: true, force: true })
+    if (!attached.has(entry.profile)) throw new Error('Profile is still starting')
+    if (!session.extensions.getExtension(entry.id)) {
+      ensureCompatibility(entry.profile, session)
+      await session.extensions.loadExtension(entry.path)
+    }
+    try { await inExtension(session, entry.id, 'chrome.storage.local.clear()') }
+    // Unloading also drops the vault that a running Bitwarden holds in memory.
+    finally {
+      unload(session, entry)
+      if (entry.enabled !== false) entry.id = (await session.extensions.loadExtension(entry.path)).id
+    }
+    if (entry.enabled !== false && !await inExtension<boolean>(session, entry.id, bitwardenSignedOutScript)) throw new Error('Bitwarden saved its sign-in again')
+    hadAccount.delete(`${entry.profile}\n${entry.id}`)
+  }
+  let bitwardenProfiles = async () => {
+    await ready
+    return entries.filter(entry => entry.name === bitwardenName).map(entry => entry.profile)
+  }
+  let setShareSignIn = async (enabled: boolean, signOut: string[] = []) => {
+    if (enabled && signOut.length) throw new Error('Turn off sign-in sharing to remove sign-ins')
+    // Starting a profile can queue registry changes, so wait for it outside the queue.
+    await Promise.all([ready, ...signOut.map(profile => pending.get(profile))])
+    return serial(async () => {
+      if (registryError) throw new Error(registryError)
+      let copies = entries.filter(entry => entry.name === bitwardenName)
+      if (!copies.length) throw new Error('Bitwarden is not installed')
+      let before = copies.map(entry => entry.shareSignIn)
+      for (let entry of copies) { if (enabled) delete entry.shareSignIn; else entry.shareSignIn = false }
+      try { await persist() } catch (error) {
+        copies.forEach((entry, index) => { if (before[index] === undefined) delete entry.shareSignIn; else entry.shareSignIn = before[index] })
+        throw error
+      }
+      if (enabled) requestSignInShare()
+      let failed: string[] = []
+      for (let entry of copies.filter(entry => signOut.includes(entry.profile))) {
+        try { await removeSignIn(entry) } catch (error) {
+          console.warn('bmux: Could not remove a Bitwarden sign-in', error)
+          failed.push(entry.profile)
+        }
+      }
+      return { shareSignIn: enabled, failed }
+    })
+  }
   let setToolbar = (profile: string, id: string, enabled: boolean) => serial(async () => {
     let session = await getSession(profile)
     if (registryError) throw new Error(registryError)
@@ -443,5 +485,5 @@ export let createExtensions = (directory: string, options: (profile: string) => 
     for (let host of compatibility.values()) host.dispose()
     compatibility.clear()
   }
-  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track, setShareSignIn, setToolbar, toolbar: () => toolbar }
+  return { migrateTweetTrace, attach, attachPrivate, list, listPrivate, load, enable, enablePrivate, disable, disablePrivate, remove, open, close, closePrivate, track, bitwardenProfiles, setShareSignIn, setToolbar, toolbar: () => toolbar }
 }

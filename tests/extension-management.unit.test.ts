@@ -22,7 +22,8 @@ vi.mock('electron', () => {
           let values = storage.get(webPreferences.session)![new URL(this.url).hostname]
           let get = async (keys: string | string[] | null) => structuredClone(keys === null ? values : Object.fromEntries([keys].flat().filter(key => key in values).map(key => [key, values[key]])))
           let set = async (items: Record<string, unknown>) => { Object.assign(values, structuredClone(items)) }
-          return new Function('chrome', `return ${script}`)({ storage: { local: { get, set } } })
+          let clear = async () => { for (let key of Object.keys(values)) delete values[key] }
+          return new Function('chrome', `return ${script}`)({ storage: { local: { get, set, clear } } })
         },
       }
     }
@@ -155,35 +156,35 @@ it('reloads an extension once after bmux changes its worker', async () => {
   expect(browser.extensions.removeExtension).not.toHaveBeenCalled()
 })
 
+let bitwarden = async (directory: string, version: string) => {
+  let location = path.join(directory, `bitwarden-${version}`)
+  await fs.mkdir(location)
+  await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Bitwarden Password Manager', version }))
+  await fs.writeFile(path.join(location, 'sidepanel-disabled.html'), '')
+  return fs.realpath(location)
+}
+let saved = (value: unknown) => ({ __json__: true, value: JSON.stringify(value) })
+let signedIn = (user: string, lastSync: string) => ({
+  stateVersion: 70,
+  global_applicationId_appId: saved(`app-${user}`),
+  global_account_accounts: saved({ [user]: { email: `${user}@example.test` } }),
+  global_account_activeAccountId: saved(user),
+  [`user_${user}_token_accessToken`]: saved(`token-${user}`),
+  [`user_${user}_sync_lastSync`]: saved(lastSync),
+})
+
 it('copies the latest Bitwarden sign-in only into copies that have never been signed in', async () => {
   let { directory } = await fixture()
-  let bitwarden = async (version: string) => {
-    let location = path.join(directory, `bitwarden-${version}`)
-    await fs.mkdir(location)
-    await fs.writeFile(path.join(location, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Bitwarden Password Manager', version }))
-    await fs.writeFile(path.join(location, 'sidepanel-disabled.html'), '')
-    return fs.realpath(location)
-  }
-  let stable = await bitwarden('2026.6.1'), preview = await bitwarden('2026.10.0')
-  let saved = (value: unknown) => ({ __json__: true, value: JSON.stringify(value) })
-  let signedIn = (user: string, lastSync: string) => ({
-    stateVersion: 70,
-    global_applicationId_appId: saved(`app-${user}`),
-    global_account_accounts: saved({ [user]: { email: `${user}@example.test` } }),
-    global_account_activeAccountId: saved(user),
-    [`user_${user}_token_accessToken`]: saved(`token-${user}`),
-    [`user_${user}_sync_lastSync`]: saved(lastSync),
-  })
-  let profiles: Record<string, { path: string; values: Record<string, unknown>; shareSignIn?: false }> = {
+  let stable = await bitwarden(directory, '2026.6.1'), preview = await bitwarden(directory, '2026.10.0')
+  let profiles: Record<string, { path: string; values: Record<string, unknown> }> = {
     older: { path: stable, values: signedIn('older', '2026-12-01T00:00:00.000Z') },
     latest: { path: stable, values: { ...signedIn('latest', '2026-12-15T00:00:00.000Z'), session_user_latest_ciphersMemory_decryptedCiphers: 'encrypted with the running session key' } },
     // Becomes ready after the share has started waiting for it.
     fresh: { path: stable, values: { global_applicationId_appId: 'fresh-app' } },
     signedOut: { path: stable, values: { stateVersion: 70, global_account_accounts: saved({}) } },
-    excluded: { path: stable, values: { stateVersion: 70 }, shareSignIn: false },
     otherVersion: { path: preview, values: { stateVersion: 71 } },
   }
-  await fs.writeFile(path.join(directory, 'extensions.json'), JSON.stringify(Object.entries(profiles).map(([profile, { path, shareSignIn }]) => ({ profile, path, ...(shareSignIn === false ? { shareSignIn } : {}) }))))
+  await fs.writeFile(path.join(directory, 'extensions.json'), JSON.stringify(Object.entries(profiles).map(([profile, { path }]) => ({ profile, path }))))
   let manager = createExtensions(directory, () => ({}))
   let sessions = Object.fromEntries(Object.entries(profiles).map(([profile, { values }]) => {
     let browser = session()
@@ -201,18 +202,50 @@ it('copies the latest Bitwarden sign-in only into copies that have never been si
   let shared = Object.fromEntries(Object.entries(profiles.latest.values).filter(([key]) => !key.startsWith('session_')))
   expect(values('fresh')).toEqual(shared)
   expect(sessions.fresh.extensions.removeExtension).toHaveBeenCalledTimes(1)
-  for (let profile of ['older', 'latest', 'signedOut', 'excluded', 'otherVersion']) {
+  for (let profile of ['older', 'latest', 'signedOut', 'otherVersion']) {
     expect(values(profile)).toEqual(profiles[profile].values)
     expect(sessions[profile].extensions.removeExtension).not.toHaveBeenCalled()
   }
-  expect((await manager.list('excluded')).extensions).toMatchObject([{ shareSignIn: false }])
   expect((await manager.list('fresh')).extensions).toMatchObject([{ shareSignIn: true }])
+})
 
-  await manager.setShareSignIn('excluded', 'Bitwarden', true)
-  await vi.waitFor(() => expect(values('excluded')).toMatchObject({ global_account_activeAccountId: saved('latest') }))
-  expect(JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8')).some((entry: { shareSignIn?: boolean }) => 'shareSignIn' in entry)).toBe(false)
-  await manager.setShareSignIn('excluded', 'Bitwarden', false)
-  expect(JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8')).find((entry: { profile: string }) => entry.profile === 'excluded')).toMatchObject({ shareSignIn: false })
+it('turns sign-in sharing off for all profiles and signs out of the chosen ones', async () => {
+  let { directory } = await fixture()
+  let location = await bitwarden(directory, '2026.6.1')
+  let registry = async () => JSON.parse(await fs.readFile(path.join(directory, 'extensions.json'), 'utf8')) as { profile: string; shareSignIn?: boolean }[]
+  let entry = (profile: string) => ({ profile, path: location, id: 'fixture-id', name: 'Bitwarden Password Manager', version: '2026.6.1' })
+  await fs.writeFile(path.join(directory, 'extensions.json'), JSON.stringify(['main', 'work', 'closed', 'closedKept'].map(entry)))
+  // Profiles that have not started keep their Bitwarden data only on disk.
+  let data = (profile: string) => path.join(directory, 'Partitions', profile, 'Local Extension Settings', 'fixture-id')
+  for (let profile of ['closed', 'closedKept']) { await fs.mkdir(data(profile), { recursive: true }); await fs.writeFile(path.join(data(profile), 'CURRENT'), '') }
+  let manager = createExtensions(directory, () => ({}))
+  let account = signedIn('user', '2026-12-15T00:00:00.000Z')
+  let sessions = { main: session(), work: session(), added: session() }
+  storage.set(sessions.main, { 'fixture-id': structuredClone(account) })
+  storage.set(sessions.work, { 'fixture-id': { stateVersion: 70 } })
+  storage.set(sessions.added, { 'fixture-id': { stateVersion: 70 } })
+  let values = (profile: keyof typeof sessions) => storage.get(sessions[profile])!['fixture-id']
+  await manager.attach('main', sessions.main); await manager.attach('work', sessions.work); await manager.attach('added', sessions.added)
+  await vi.waitFor(() => expect(values('work')).toEqual(account))
+  expect(await manager.bitwardenProfiles()).toEqual(['main', 'work', 'closed', 'closedKept'])
+
+  await expect(manager.setShareSignIn(true, ['work'])).rejects.toThrow('Turn off sign-in sharing')
+  expect(await manager.setShareSignIn(false, ['work', 'closed'])).toEqual({ shareSignIn: false, failed: [] })
+  expect(values('work')).toEqual({})
+  expect(sessions.work.extensions.getAllExtensions()).toHaveLength(1)
+  expect(values('main')).toEqual(account)
+  expect(sessions.main.extensions.removeExtension).not.toHaveBeenCalled()
+  await expect(fs.access(data('closed'))).rejects.toThrow()
+  await fs.access(data('closedKept'))
+  values('work').stateVersion = 70
+  await manager.load('added', location)
+  for (let profile of ['main', 'work', 'added']) expect((await manager.list(profile)).extensions).toMatchObject([{ shareSignIn: false }])
+  expect((await registry()).map(entry => entry.shareSignIn)).toEqual([false, false, false, false, false])
+  expect(values('added')).toEqual({ stateVersion: 70 })
+
+  await manager.setShareSignIn(true)
+  await vi.waitFor(() => { expect(values('work')).toEqual(account); expect(values('added')).toEqual(account) })
+  expect((await registry()).some(entry => 'shareSignIn' in entry)).toBe(false)
 })
 
 it('offers the sign-in setting only for Bitwarden', async () => {
@@ -220,5 +253,5 @@ it('offers the sign-in setting only for Bitwarden', async () => {
   let manager = createExtensions(directory, () => ({}))
   await manager.attach('first', session()); await manager.load('first', location)
   expect((await manager.list('first')).extensions[0]).not.toHaveProperty('shareSignIn')
-  await expect(manager.setShareSignIn('first', 'Fixture', false)).rejects.toThrow('Only Bitwarden')
+  await expect(manager.setShareSignIn(false)).rejects.toThrow('Bitwarden is not installed')
 })

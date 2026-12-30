@@ -34,7 +34,7 @@ import { app, BaseWindow, BrowserWindow, View, WebContentsView, session as elect
 import type { DownloadItem, WebContents } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { Bounds, Client, Command, DialogPrompt, MessageDialogOptions, DevicePersona, Download, FindResult, InternalWindow, MediaDevice, Model, Pane, Permission, PublicState, Snapshot, WorkspaceSession } from '../shared/types'
+import type { Bounds, Client, Command, DialogPrompt, MessageDialogOptions, DevicePersona, Download, FindResult, InternalWindow, MediaDevice, Model, Pane, Permission, Profile, PublicState, Snapshot, WorkspaceSession } from '../shared/types'
 import { cloneWindow, id, mapLayout, newPane, newSession, newWindow, paneById, paneInDirection, reassignConflictingPaneIds, removeSession, repairClientSelections, resolve, resolveWindow, selectClientWindow, splitLayout, tabById, updateAutomaticWindowName, walkPanes } from './model'
 import { bookmarksPath, readModel, writeAtomic, writeModel } from './store'
 import { importBrave, braveDirectory } from './brave'
@@ -3557,6 +3557,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let privateOwner = typeof args.session === 'string' ? model.sessions.find(item => item.id === args.session && item.private) : tab?.session.private ? tab.session : undefined
       let owner = resolve(model.profiles, args.profile ?? tab?.pane.profileId, 'Profile')
       let profile = connectionProfile(model, tab?.pane.profileId === owner.id ? paneConnectionId(tab.pane) : defaultConnectionId(owner))
+      let connectionIds = (item: Profile) => [item.id, ...(item.connections ?? []).map(connection => connection.id)]
       let extensionKey = privateOwner ? `private:${privateOwner.id}:${profile.id}` : profile.id
       browserSession(profile.id, privateOwner?.id)
       await profileNetworkReady.get(extensionKey)
@@ -3565,7 +3566,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
         if (method === 'extension.load' || method === 'extension.enable') return extensions.enablePrivate(extensionKey, required(args, method === 'extension.load' ? 'path' : 'id'))
         if (method === 'extension.disable' || method === 'extension.remove') return extensions.disablePrivate(extensionKey, required(args, 'id'))
         if (method === 'extension.install-bitwarden') throw new Error('Install extensions in a regular profile before enabling them privately')
-        if (method === 'extension.share-sign-in') throw new Error('Private sessions do not share extension sign-ins')
+        if (method === 'extension.share-sign-in' || method === 'extension.sign-ins') throw new Error('Private sessions do not share extension sign-ins')
         if (method === 'extension.toolbar') throw new Error('Private sessions do not show extensions next to the URL bar')
       }
       if (method === 'extension.list') return extensions.list(profile.id)
@@ -3582,7 +3583,15 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (method === 'extension.remove') return extensions.remove(profile.id, required(args, 'id'))
       if (method === 'extension.share-sign-in') {
         if (typeof args.enabled !== 'boolean') throw new Error('enabled must be true or false')
-        return extensions.setShareSignIn(profile.id, required(args, 'id'), args.enabled)
+        let signOut = args.signOut ?? []
+        if (!Array.isArray(signOut)) throw new Error('signOut must be a list of profiles')
+        let owners = signOut.map(id => resolve(model.profiles, id, 'Profile'))
+        let { shareSignIn, failed } = await extensions.setShareSignIn(args.enabled, owners.flatMap(connectionIds))
+        return { shareSignIn, failed: owners.filter(owner => connectionIds(owner).some(id => failed.includes(id))).map(owner => owner.name) }
+      }
+      if (method === 'extension.sign-ins') {
+        let copies = await extensions.bitwardenProfiles()
+        return model.profiles.filter(owner => connectionIds(owner).some(id => copies.includes(id))).map(({ id, name }) => ({ id, name }))
       }
       if (method === 'extension.toolbar') {
         if (typeof args.enabled !== 'boolean') throw new Error('enabled must be true or false')
