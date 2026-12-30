@@ -199,7 +199,7 @@ keyboard:
 
 Set `showBuildId: true` to show a compact UTC build date (`261023.0652`) at the right of the status bar. Click it to open General settings with the version, commit, and full ISO 8601 build timestamp. It reloads live and defaults to off.
 
-Set `showTabCloseButtons: true` when you want close buttons on the internal-window labels.
+Set `showTabCloseButtons: true` when you want close buttons on the internal-window labels. When the labels run out of room, only the selected one keeps its button; hover over another to show it.
 
 Set `sound: ask` to mute every website until you allow it. While a muted site plays, its window label shows a muted speaker; click it to allow sound for that site. You can also use Site information > Permissions > Sound. There is no prompt. Choices are saved per site and profile, and a blocked site stays muted when `sound` is `allow`.
 
