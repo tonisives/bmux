@@ -255,7 +255,7 @@ test('settings tabs change preferences without editing YAML', async () => {
   await expect(panel.getByRole('region', { name: 'Plugin summary' })).toHaveCount(0)
   await expect(panel.getByRole('tabpanel', { name: 'General' })).not.toContainText('Lets screen readers')
   await expect(panel.getByRole('checkbox', { name: 'Allow page inspection', exact: true })).toHaveAccessibleDescription(/^Lets screen readers/)
-  await expect(panel.getByTitle(/^Lets screen readers/)).toBeVisible()
+  await expect(panel.locator('[data-help^="Lets screen readers"]')).toBeVisible()
   let normalSearch = panel.getByRole('combobox', { name: 'Normal session search app', exact: true })
   expect(await normalSearch.evaluate(element => element.closest('label')!.getBoundingClientRect().width)).toBeLessThanOrEqual(560)
   expect(await normalSearch.evaluate(element => Number.parseFloat(getComputedStyle(element).paddingRight))).toBeGreaterThanOrEqual(32)
