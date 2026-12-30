@@ -199,7 +199,7 @@ keyboard:
 
 Set `showBuildId: true` to show a compact UTC build date (`261023.0652`) at the right of the status bar. Click it to open General settings with the version, commit, and full ISO 8601 build timestamp. It reloads live and defaults to off.
 
-Set `showTabCloseButtons: true` when you want close buttons on the internal-window labels.
+Set `showTabCloseButtons: true` when you want close buttons on the internal-window labels. When the labels run out of room, only the selected one keeps its button; hover over another to show it.
 
 Set `sound: ask` to mute every website until you allow it. While a muted site plays, its window label shows a muted speaker; click it to allow sound for that site. You can also use Site information > Permissions > Sound. There is no prompt. Choices are saved per site and profile, and a blocked site stays muted when `sound` is `allow`.
 
@@ -343,6 +343,8 @@ the edge of the page.
 The cursor hovers what it rests on, so link effects, tooltips and buttons that show on
 hover appear as with a mouse. Moving the mouse takes over until the next key.
 
+`j`, `k` and scrolling keep the cursor's place across the window, also where letters
+have different widths, and stay in the same column of a table.
 While the page scrolls, the cursor stays on its text, then moves along at the edge
 of the window.
 

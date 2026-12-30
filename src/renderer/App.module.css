@@ -48,6 +48,9 @@
 .windows[data-compact="true"] .windowTab[data-selected="false"][data-pinned="false"] { min-width: calc(37px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
 .windows[data-compact="true"] .windowTab[data-selected="false"][data-pinned="false"]:has(.windowAudio) { min-width: calc(55px + var(--window-lock-width) + var(--window-activity-width, 0px)); }
 .windows[data-compact="true"] .windowTab[data-selected="false"] .windowClose { display: none; }
+.windows[data-compact="true"] .windowTab[data-selected="false"]:hover .windowClose:enabled { position: absolute; top: 0; bottom: 0; right: 1px; display: grid; margin: auto 0; }
+.windows[data-compact="true"] .windowTab[data-selected="false"]:hover .windowAudio + .windowClose:enabled { right: 20px; }
+.windows[data-compact="true"] .windowTab[data-selected="false"]:hover:has(.windowClose:enabled) :is(.windowActivity, .windowLock) { visibility: hidden; }
 .windows[data-compact="true"] .windowTab[data-selected="false"] .windowActivity { width: 5px; height: 5px; border-radius: 50%; background: currentColor; font-size: 0; }
 .windows[data-compact="true"] .windowTab[data-selected="false"][data-locked="true"][data-viewport-locked="true"] { --window-lock-width: 17px; }
 .windows[data-compact="true"] .windowTab[data-selected="false"] .windowLock + .windowLock { display: none; }
