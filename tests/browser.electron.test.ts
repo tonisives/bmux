@@ -3511,7 +3511,29 @@ test('status compacts crowded tabs, marks hidden ones and shows a tab opened in 
     await right.click()
     await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
     await expect(left).toBeVisible()
+
+    await fs.writeFile(path.join(directory, 'config.yaml'), 'showTabCloseButtons: true\nkeyboard: {}\n')
+    await expect.poll(async () => (await cli('state')).showTabCloseButtons).toBe(true)
+    await list.hover()
+    await chrome.mouse.wheel(0, 10000)
+    await expect(right).toHaveCount(0)
+    let close = tab.locator('button[aria-label^="Close "]')
+    await expect(close).toHaveCount(1)
+    await expect(close).toBeHidden()
+    let width = (await tab.boundingBox())!.width
+    await tab.hover()
+    await expect(close).toBeVisible()
+    let item = (await tab.boundingBox())!, button = (await close.boundingBox())!
+    expect(item.width).toBe(width)
+    expect(button.x).toBeGreaterThan(item.x + item.width / 2)
+    expect(button.x + button.width).toBeLessThanOrEqual(item.x + item.width)
+    await chrome.screenshot({ path: 'artifacts/status-crowded-close.png' })
+    await close.click()
+    await expect(tab).toHaveCount(0)
+    await expect(tabs).toHaveCount(40)
   } finally {
+    await fs.writeFile(path.join(directory, 'config.yaml'), 'showTabCloseButtons: false\nkeyboard: {}\n')
+    await expect.poll(async () => (await cli('state')).showTabCloseButtons).toBe(false)
     await cli('detach-client', { client: client.id })
     await cli('kill-session', { session: session.id, confirm: true })
   }
