@@ -24,8 +24,10 @@ test('discovers a host, watches its live page, coordinates control, and revokes 
   let pool = new Pool({ connectionString: process.env.BMUX_TEST_DATABASE_URL, max: 2, connectionTimeoutMillis: 5000, query_timeout: 5000 })
   let origin = 'http://127.0.0.1:18889', owner = randomBytes(12).toString('hex'), service = `test-${owner}`, token = randomBytes(32).toString('hex'), cookie = randomBytes(32).toString('hex')
   let digest = (value: string) => createHash('sha256').update(value).digest('hex')
+  let finishSlowPage: (() => void) | undefined
   let fixture = http.createServer((request, response) => {
     if (request.url === '/ip') { response.setHeader('Content-Type','application/json'); response.end('{"ip":"203.0.113.12"}'); return }
+    if (request.url === '/?slow=1' && !finishSlowPage) { finishSlowPage = () => { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>Slow fixture</title>') }; return }
     response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>Remote fixture</title><a href="?linked=1" style="position:absolute;left:40px;top:40px;width:120px;height:40px">Open link</a><input autofocus aria-label="Fixture input" style="position:absolute;top:120px"><div id="tick"></div><script>window.memory="retained";document.addEventListener("keydown",event=>document.body.dataset.key=event.key);document.addEventListener("pointerdown",event=>document.body.dataset.pointer=event.clientX+","+event.clientY);document.addEventListener("wheel",event=>document.body.dataset.wheel=String(event.deltaY));setInterval(()=>document.querySelector("#tick").textContent=Date.now(),100)</script>')
   })
   await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve))
@@ -38,7 +40,7 @@ test('discovers a host, watches its live page, coordinates control, and revokes 
   let savedModel = initialModel(), previousUse = Date.now() - 86400000
   savedModel.sessions[0].lastActivityAt = previousUse
   await fs.writeFile(path.join(directory, 'state.json'), JSON.stringify(savedModel))
-  await fs.writeFile(path.join(directory,'config.yaml'),'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\n')
+  await fs.writeFile(path.join(directory,'config.yaml'),'keyboard: {}\nbrowser:\n  autoUpdateFilters: false\nautomation:\n  groups:\n    fixture: {profiles: [profile_default], hosts: [policy.test], maxConcurrent: 1}\n')
   let server = spawn(process.execPath,['--import','tsx','remote/server.ts'],{env:{...process.env,DATABASE_URL:process.env.BMUX_TEST_DATABASE_URL,PGAPPNAME:service,PORT:'18889',BMUX_PUBLIC_ORIGIN:origin,BMUX_GOOGLE_CLIENT_ID:'fixture',BMUX_TURN_SECRET:'fixture',BMUX_TURN_URLS:'turn:127.0.0.1:3478'},stdio:'ignore'})
   let application: Awaited<ReturnType<typeof electron.launch>> | undefined
   let applicationProcess: ChildProcess | undefined
@@ -331,6 +333,26 @@ test('discovers a host, watches its live page, coordinates control, and revokes 
     await expect(reloadTooltip).toBeVisible()
     await viewer.keyboard.press('Escape')
     await expect(reloadTooltip).toBeHidden()
+    let progress = viewer.getByRole('progressbar', { name: 'Loading page' })
+    await test.step('Keep the new address and show progress while a page loads', async () => {
+      await address.fill(`${new URL(fixtureUrl).host}/?slow=1`)
+      await address.press('Enter')
+      await expect.poll(() => !!finishSlowPage).toBe(true)
+      await expect(address).toHaveValue(`${fixtureUrl}/?slow=1`)
+      await expect(progress).toBeVisible()
+      await expect(viewer.getByLabel('Remote browser')).toHaveAttribute('data-leaving', 'true')
+      finishSlowPage!()
+      await expect(progress).toHaveCount(0)
+      await expect(address).toHaveValue(`${fixtureUrl}/?slow=1`)
+    })
+    await test.step('A person in control can open a site reserved for leased automation', async () => {
+      await address.fill('policy.test')
+      await address.press('Enter')
+      // The fixture hostname does not resolve. A policy refusal would have no network error.
+      await expect(viewer.getByText(/^Could not load policy\.test \(ERR_/)).toBeVisible({ timeout: 25000 })
+      await expect(address).toHaveValue('https://policy.test/')
+      await expect(progress).toHaveCount(0)
+    })
     let typedUrl = `${fixtureUrl}/?address=1`
     await address.fill(typedUrl)
     await address.press('Enter')
