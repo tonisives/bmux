@@ -1105,7 +1105,8 @@ export let createPageMode = (options: Options) => {
     }
   }
   for (let type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, event => { event.stopPropagation(); schedule() })
-  root.addEventListener('focusout', () => queueMicrotask(() => { if (on) { reveal(); schedule() } }))
+  // The search prompt has moved the cursor by itself.
+  root.addEventListener('focusout', () => queueMicrotask(() => { if (on) { reveal(); sit(); schedule() } }))
 
   return {
     get on() { return on },
