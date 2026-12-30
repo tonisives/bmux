@@ -1,7 +1,7 @@
 import { Annotation, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { getCM, vim, Vim } from '@replit/codemirror-vim'
-import { boxesFor, buildPage, closestAcross, copyLines, createClips, gutters as lineNumbers, overlap, parentOf, runAt, typingField } from './page-model'
+import { boxesFor, buildPage, closestAcross, columnAt, copyLines, createClips, gutters as lineNumbers, overlap, parentOf, runAt, typingField } from './page-model'
 import type { Box, PageLine, PageModel } from './page-model'
 import { editsField, pageKey, sectionKeys } from './page-keys'
 import { cutOff, fieldCaret, holdLine, missing, partlyRendered, plainField, readField, readRange, richOffset, richPoint, setCaret, textField, trackSpot } from './field'
@@ -106,8 +106,9 @@ export let createPageMode = (options: Options) => {
   let home = 0, regions: Region[] = [], bands: Band[][] = [], origin = { x: 0, y: 0 }, open: Box = { left: 0, right: 0, top: 0, bottom: 0 }, pageBox: Box = { left: 0, right: 0, top: 0, bottom: 0 }, asked: Element | undefined, reachable = '', queued: string | undefined, opened: Element | null | undefined, queueTimer: ReturnType<typeof setTimeout> | undefined
   let copied: { from: number; to: number }[] = [], copyTimer: ReturnType<typeof setTimeout> | undefined
   let frame = 0, settleTimer: ReturnType<typeof setTimeout> | undefined, rebuildTimer: ReturnType<typeof setTimeout> | undefined, cost = 0
-  // The cursor's place and column after the last key, and how far its surroundings have scrolled since.
-  let seat = { top: 0, ch: 0 }, drift = 0, lastY = 0, drifting = false
+  // The cursor's height after the last key, and how far its surroundings have scrolled since.
+  // Moving by lines aims for one place across the window; `aside` is how far from the cursor that is.
+  let seat = { top: 0, aside: 0 }, drift = 0, lastY = 0, drifting = false
   // Until a key is pressed on a page that just opened, the cursor waits for its content.
   let route = '', arriving = false, arrival = 0, restartTimer: ReturnType<typeof setTimeout> | undefined
   let rings = new CSSStyleSheet()
@@ -167,7 +168,7 @@ export let createPageMode = (options: Options) => {
     let spot = on && !typing() ? spotAt(head()) : undefined
     if (spot && cutOff(spot.field, spot.at) && performance.now() < until) {
       arrivals ??= []
-      soon(() => { if (on && !typing()) { rebuild(); reveal(); sit(); schedule() } steady(until) })
+      soon(() => { if (on && !typing()) { rebuild(); reveal(); sit(seat.aside); schedule() } steady(until) })
       return
     }
     let typed = arrivals ?? []
@@ -259,6 +260,15 @@ export let createPageMode = (options: Options) => {
     return before && { ...before, top: before.top, bottom: before.bottom, left: before.right, right: before.right + 6 }
   }
   let viewportBox = (line: PageLine): Box => ({ left: line.box.left - scrollX, right: line.box.right - scrollX, top: line.box.top - scrollY, bottom: line.box.bottom - scrollY })
+  let leftOf = ({ line, ch }: { line: number; ch: number }) => (cursorBox(model.lines[line], ch) ?? viewportBox(model.lines[line])).left
+  // Moves along the current line to a place across the window. Returns how far away that still is.
+  let align = (x: number) => {
+    let { line, ch } = head(), column = columnAt(model.lines[line], x)
+    home = model.lines[line].section
+    if (x === Infinity) send(['$'])
+    else if (column !== ch) send(['0', ...(column ? [...String(column), 'l'] : [])])
+    return x - leftOf(head())
+  }
   let shown = (run: PageLine['runs'][number], box: Box, clip = createClips(true)) => {
     let area = overlap(box, clip(run.element))
     if (area.right <= area.left || area.bottom - area.top < (box.bottom - box.top) / 2) return false
@@ -551,7 +561,7 @@ export let createPageMode = (options: Options) => {
     }
     return { low: low - 2, high: high + 2 }
   }
-  let sit = (ch = head().ch) => { let { line, ch: at } = head(), box = model.lines[line] && cursorBox(model.lines[line], at); seat = { top: box?.top ?? 0, ch }; drift = 0; lastY = scrollY }
+  let sit = (aside = 0) => { let { line, ch } = head(), box = model.lines[line] && cursorBox(model.lines[line], ch); seat = { top: box?.top ?? 0, aside }; drift = 0; lastY = scrollY }
   // While the page scrolls the cursor stays on its text, and moves along once that text leaves the room.
   let follow = (lines: Shown[]) => {
     drifting = false
@@ -575,7 +585,8 @@ export let createPageMode = (options: Options) => {
     let options = roomy.length || here ? roomy : same
     if (!options.length) return
     let target = options.reduce((a, b) => Math.abs(b.box.top - box.top) < Math.abs(a.box.top - box.top) ? b : a)
-    place(target.index, Math.min(seat.ch, target.line.text.length - 1)); sit(seat.ch)
+    let x = box.left + seat.aside
+    place(target.index, columnAt(target.line, x)); sit(x - leftOf(head()))
   }
   // Scrolls by about a line, like Ctrl+E and Ctrl+Y.
   let nudge = (amount: number) => {
@@ -858,7 +869,8 @@ export let createPageMode = (options: Options) => {
     arriving = false; arrival = 0; pointing = true; tip = ''
     if (scrollY !== lastY) { drift += scrollY - lastY; lastY = scrollY; drifting = true }
     if (drifting) follow(visible())
-    let started = head().line
+    let was = head(), started = was.line, plain = action === 'motion' && prefix() !== 'other', toLineEnd = plain && /^(\$|End)$/.test(event.key)
+    let across = (action === 'scroll' || plain && /^(j|k|ArrowDown|ArrowUp)$/.test(event.key)) && !state().visualBlock ? leftOf(was) + seat.aside : undefined
     // '' and `a jump across sections, as searches do.
     home = model.lines[head().line]?.section ?? 0
     let typed = state().inputState.keyBuffer.join('')
@@ -946,9 +958,10 @@ export let createPageMode = (options: Options) => {
     }
     inField = undefined
     if (!on) return
+    let now = head(), aside = across !== undefined ? align(across) : toLineEnd ? Infinity : now.line === started && now.ch === was.ch ? seat.aside : 0
     if (model.truncated && [0, model.lines.length - 1].includes(head().line)) rebuild()
     if (!((ends || action === 'scroll') && settleSticky())) reveal(block, head().line === started)
-    sit(); schedule(); steady()
+    sit(aside); schedule(); steady()
   }
   let released = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && asked === model.root) return
