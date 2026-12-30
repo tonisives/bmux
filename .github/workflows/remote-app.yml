@@ -37,8 +37,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12.27.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -86,8 +84,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12.27.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -129,8 +125,6 @@ jobs:
         with:
           xcode-version: '27.1'
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12.27.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
