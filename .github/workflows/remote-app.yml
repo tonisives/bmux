@@ -130,8 +130,6 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: remote-app/pnpm-lock.yaml
-      - name: Prewarm iOS 27 simulator
-        run: node scripts/ios-launch-smoke.mjs prepare
       - run: pnpm install --frozen-lockfile --child-concurrency=4
       - run: pnpm exec expo prebuild --clean --platform ios --no-install
       - run: pnpm verify:ios
@@ -142,6 +140,8 @@ jobs:
       - run: pod install --project-directory=ios
       - id: ios-build
         run: xcodebuild -workspace ios/bmuxremote.xcworkspace -scheme bmuxremote -configuration ${{ matrix.configuration }} -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build > ios-build.log 2>&1
+      - name: Start iOS 27 simulator
+        run: node scripts/ios-launch-smoke.mjs prepare
       - run: pnpm smoke:ios
       - run: pnpm smoke:ios:launcher
         if: matrix.configuration == 'Debug'
