@@ -222,8 +222,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (!current || current.width !== bounds.width || current.height !== bounds.height) { current = { width: bounds.width, height: bounds.height, generation: ++viewportSequence }; remoteViewports.set(pane, current) }
     return current
   }
-  let remoteNavigationListeners = new Set<() => void>()
-  let remotePageNavigated = () => { for (let listener of remoteNavigationListeners) listener() }
+  let remoteNavigationListeners = new Set<(loadingPane?: string) => void>()
+  let remotePageNavigated = (loadingPane?: string) => { for (let listener of remoteNavigationListeners) listener(loadingPane) }
   let clearRemoteSizes = () => {
     let changed = false
     for (let [pane, size] of remoteSizes) {
@@ -259,6 +259,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     return remoteActor.run(job.actor, operation)
   }
   let humanInput = new AsyncLocalStorage<boolean>()
+  // Account jobs borrow a remote lease but run unattended, so site policy still applies to them.
+  let remotePerson = (owner?: string) => !!owner && !owner.startsWith('account-job:')
   let isAutomationCommand = (sourceClientId?: string) => !sourceClientId && !remoteActor.getStore() && !humanInput.getStore()
   let controlObservation = new Set(['state', 'status', 'list-sessions', 'list-clients', 'list-windows', 'list-panes', 'profile.list', 'browser.status', 'automation.status', 'dom', 'screenshot', 'remote.attention-wait', 'client.tooltip'])
   let checkControl = (method: string, args: Record<string, unknown>, sourceClientId?: string) => {
@@ -408,15 +410,17 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let snapshots = previewCache.snapshots
   let previewOwners = () => walkPanes(model).map(({ session, window, pane }) => ({ paneId: pane.id, windowId: window.id, profileId: pane.profileId, persistent: !session.private && !session.ephemeral }))
   let crashes: Record<string, string> = {}
+  let failedUrls: Record<string, string> = {}
   let navigationProxyHints = createNavigationProxyHints(() => publish())
   let setNavigationError = (tabId: string, error: string, url?: string) => {
     crashes[tabId] = error
     let pane = walkPanes(model).find(item => item.pane.id === tabId)?.pane
     let connection = pane && paneConnectionId(pane), proxied = !!connection && !!(hostProxy ?? connectionProfile(model, connection).proxy)
-    navigationProxyHints.record(tabId, error, url ?? pane?.url ?? '', proxied, !!hostProxy)
+    failedUrls[tabId] = url ?? pane?.url ?? ''
+    navigationProxyHints.record(tabId, error, failedUrls[tabId], proxied, !!hostProxy)
     if (pane && connection) proxyNavigationRecovery.record(tabId, connection, url ?? pane.url, error, proxied)
   }
-  let clearNavigationError = (tabId: string) => { delete crashes[tabId]; navigationProxyHints.clear(tabId); proxyNavigationRecovery.clear(tabId) }
+  let clearNavigationError = (tabId: string) => { delete crashes[tabId]; delete failedUrls[tabId]; navigationProxyHints.clear(tabId); proxyNavigationRecovery.clear(tabId) }
   let loading: Record<string, boolean> = {}
   let audio: PublicState['audio'] = {}
   let favicons: Record<string, string> = {}
@@ -1848,7 +1852,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     })
     let lastCountedUrl = initialUrl, requestedHistoryUrl: string | undefined
     let route = (url: string) => { try { let parsed = new URL(url); return `${parsed.origin}${parsed.pathname}${parsed.search}` } catch { return url } }
-    let manualTab = () => [...clients].some(([clientId, owner]) => clientId === focusedClientId && owner.window.isFocused() && model.clients.find(client => client.id === clientId)?.paneId === pane.id && pane.id === tabId)
+    let manualTab = () => remotePerson(controls.get(session.id)?.owner) || [...clients].some(([clientId, owner]) => clientId === focusedClientId && owner.window.isFocused() && model.clients.find(client => client.id === clientId)?.paneId === pane.id && pane.id === tabId)
     if (interactiveOnly) {
       let restrictNavigation = (event: Electron.Event, url: string) => { if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) event.preventDefault() }
       contents.on('will-navigate',restrictNavigation)
@@ -1893,7 +1897,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       else delete favicons[tabId]
       faviconRevisions.set(tabId, (faviconRevisions.get(tabId) ?? 0) + 1)
       if (crashes[tabId]) { clearNavigationError(tabId); void scheduleVisuals() }
-      publish()
+      publish(); remotePageNavigated(tabId)
     })
     contents.on('found-in-page', (_event, result) => {
       let current = findResults[tabId]
@@ -1982,8 +1986,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       save()
       void scheduleVisuals()
     }
-    contents.on('did-start-loading', () => { loading[tabId] = true; publish() })
-    contents.on('did-stop-loading', () => { delete loading[tabId]; live.pendingUrl = undefined; publish(); queueWarningRecheck(); setTimeout(() => requestPreview(tabId, live), 250).unref() })
+    contents.on('did-start-loading', () => { loading[tabId] = true; publish(); remotePageNavigated(tabId) })
+    contents.on('did-stop-loading', () => { delete loading[tabId]; live.pendingUrl = undefined; publish(); remotePageNavigated(tabId); queueWarningRecheck(); setTimeout(() => requestPreview(tabId, live), 250).unref() })
     contents.on('page-favicon-updated', (_event, urls) => {
       let iconUrl = urls.find(url => /^https?:\/\//i.test(url) || /^data:image\//i.test(url))
       if (!iconUrl) return
@@ -2048,8 +2052,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     })
     // Chromium finishes its internal error document too; a new navigation clears the failure.
     contents.on('did-finish-load', () => { navigationCrashMarker.clear(tabId); update(); if (!session.private) void maintainCache(pane.profileId).catch(reportError) })
-    contents.on('render-process-gone', (_event, details) => { navigationCrashMarker.clear(tabId); setNavigationError(tabId, `Page process ${details.reason}. Reload to recover.`); publish(); void scheduleVisuals() })
-    contents.on('did-fail-load', (_event, code, description, failedUrl, mainFrame) => { if (mainFrame) navigationCrashMarker.clear(tabId, failedUrl); if (mainFrame && code !== -3) { setNavigationError(tabId, description, failedUrl); publish(); void scheduleVisuals() } })
+    contents.on('render-process-gone', (_event, details) => { navigationCrashMarker.clear(tabId); setNavigationError(tabId, `Page process ${details.reason}. Reload to recover.`); publish(); remotePageNavigated(tabId); void scheduleVisuals() })
+    contents.on('did-fail-load', (_event, code, description, failedUrl, mainFrame) => { if (mainFrame) navigationCrashMarker.clear(tabId, failedUrl); if (mainFrame && code !== -3) { setNavigationError(tabId, description, failedUrl); publish(); remotePageNavigated(tabId); void scheduleVisuals() } })
     let openLinkWindow = (url: string, activate: boolean, options?: Electron.BrowserWindowConstructorOptions & { webContents?: WebContents }, loadOptions?: Electron.LoadURLOptions, backToOpener = false) => {
       let created = newWindow(`window-${session.windows.length + 1}`, pane.profileId, true, model)
       let added = created.panes[0]
@@ -3460,7 +3464,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       tabs.get(args.tab)?.inputLock?.showCommand(agentCommandLabel(method, args))
       if (['navigate', 'back', 'forward', 'reload', 'hard-reload', 'history.go-to'].includes(method) || method === 'cdp' && ['Page.navigate', 'Page.reload', 'Page.navigateToHistoryEntry'].includes(String(args.method))) showAutomationPointer(args.tab)
     }
-    if (!sourceClientId && !humanInput.getStore() && automation && automatedMethods.has(method) && typeof args.tab === 'string') {
+    if (!sourceClientId && !humanInput.getStore() && !remotePerson(remoteActor.getStore()?.owner) && automation && automatedMethods.has(method) && typeof args.tab === 'string') {
       let { pane, tab, session } = tabById(model, args.tab)
       let url = method === 'navigate' ? normalizeUrl(required(args, 'url'), searchAppForSession(session)) : tabs.get(args.tab)?.contents.getURL() || tab.url
       let token = typeof args._automationLease === 'string' ? args._automationLease : undefined
@@ -4984,15 +4988,15 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       live.pendingNavigation = navigation
       live.pendingUrl = url
       clearNavigationError(tabId); security[tabId] = initialSecurity(url, true); loading[tabId] = true
-      save(); void scheduleVisuals()
+      save(); void scheduleVisuals(); remotePageNavigated(tabId)
       // did-navigate owns the committed URL; do not overwrite it with a pending request.
       // did-fail-load reports failures, including failures before a navigation commits.
       let actor = isAutomationCommand(sourceClientId) ? trackAutomatedNavigation(tabId) : undefined
       void live.ready.then(async () => { checkControl(method, args); if (isLiveTabOpen(live) && live.pendingNavigation === navigation) { await interruptHistoryRestore(live); if (isLiveTabOpen(live) && live.pendingNavigation === navigation) return guardedLoad(live, url).then(() => { navigationCrashMarker.clear(tabId, url) }) } }).catch(error => { if (!live.disposed && live.pendingNavigation === navigation && !navigationAborted(error)) { setNavigationError(tabId, errorText(error), url); publish() } }).finally(() => {
         if (live.pendingNavigation !== navigation) return
         live.pendingNavigation = undefined
-        if (live.pendingUrl === url && (live.disposed || live.contents.isDestroyed() || !live.contents.isLoading())) live.pendingUrl = undefined
-        publish()
+        if (live.disposed || live.contents.isDestroyed() || !live.contents.isLoading()) { delete loading[tabId]; if (live.pendingUrl === url) live.pendingUrl = undefined }
+        publish(); remotePageNavigated(tabId)
         if (!live.disposed) void scheduleVisuals()
       })
       return { id: tabId, url, loading: true }
@@ -5329,12 +5333,16 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     changed,
     reopen:async pane => { disposeTab(pane); await scheduleVisuals() },
   })
+  let remoteNavigation = () => Object.fromEntries([...new Set([...Object.keys(loading), ...Object.keys(crashes)])].map(pane => {
+    let error = crashes[pane], url = error ? failedUrls[pane] : tabs.get(pane)?.pendingUrl
+    return [pane, { ...(loading[pane] ? { loading: true } : {}), ...(url ? { url } : {}), ...(error ? { error } : {}) }]
+  }))
   let remoteSessionState = (session: WorkspaceSession) => ({ ...session, windows:session.windows.map(window => ({
     ...window,
     panes:window.panes.map(({ fingerprint: _fingerprint,...pane }) => pane),
   })) })
   let remote = {
-    onNavigate: (listener: () => void) => { remoteNavigationListeners.add(listener); return () => { remoteNavigationListeners.delete(listener) } },
+    onNavigate: (listener: (loadingPane?: string) => void) => { remoteNavigationListeners.add(listener); return () => { remoteNavigationListeners.delete(listener) } },
     accountConfiguration: (platform: string, profileId: string, operation?: Parameters<NonNullable<typeof plugins>['accountConfiguration']>[2]) => {
       if (!model.profiles.some(profile => profile.id === profileId) || !plugins) throw new Error('Browsing profile unavailable')
       return plugins.accountConfiguration(platform, profileId, operation)
@@ -5422,7 +5430,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       controls.release(session.id)
       return await execute({ method: 'kill-pane', args: { pane: paneId, confirm: true } }) as { closed?: string; cancelled?: string }
     },
-    state: () => { clearRemoteSizes(); let sessions = model.sessions.filter(session => !session.ephemeral).map(session => ({ ...remoteSessionState(session), revision: management.sessionRevision(session.id) })); return { activity: activity.episodes(), capabilities: management.capabilities, sessions, viewports: Object.fromEntries([...tabs.keys()].filter(pane => !remotePages.has(pane)).map(pane => [pane, remoteViewport(pane)])), controls: Object.fromEntries(sessions.map(session => [session.id, controls.get(session.id)])), attention: remote.attentions() } },
+    state: () => { clearRemoteSizes(); let sessions = model.sessions.filter(session => !session.ephemeral).map(session => ({ ...remoteSessionState(session), revision: management.sessionRevision(session.id) })); return { activity: activity.episodes(), capabilities: management.capabilities, sessions, navigation: remoteNavigation(), viewports: Object.fromEntries([...tabs.keys()].filter(pane => !remotePages.has(pane)).map(pane => [pane, remoteViewport(pane)])), controls: Object.fromEntries(sessions.map(session => [session.id, controls.get(session.id)])), attention: remote.attentions() } },
     workspace: (sessionId: string) => {
       let session = model.sessions.find(session => session.id === sessionId && !session.ephemeral)
       if (!session) return undefined
