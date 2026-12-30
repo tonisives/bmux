@@ -99,8 +99,12 @@ Each profile and proxy connection has its own Bitwarden storage. If Bitwarden ha
 never been signed in there, bmux copies the sign-in from the Bitwarden of the same
 version that synced most recently. It starts locked; unlock it and reload the page.
 Copies stay separate afterwards: locking or signing out in one leaves the others as
-they are, and bmux does not sign a copy in again once it has had an account. Turn off **Share sign-in** in Bitwarden's extension details to
-keep a profile out, both as a source and as a target. Private sessions never share.
+they are, and bmux does not sign a copy in again once it has had an account.
+
+**Share sign-in with all profiles** in Bitwarden's extension details is one setting
+for every profile. When you turn it off, choose the profiles that stay signed in;
+bmux deletes Bitwarden's data from the others, including their proxy connections.
+Turning it on again shares the sign-in with them. Private sessions never share.
 
 After you sign in, Bitwarden shows its icon in login fields. To hide it, use
 Bitwarden's **Settings → Autofill**. The icon does not appear while Bitwarden is

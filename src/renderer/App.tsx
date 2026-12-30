@@ -1715,7 +1715,40 @@ let ExtensionsContent = ({ browsingPrompt = false }: { browsingPrompt?: boolean 
     <div role="tabpanel" aria-label={showingExtensions ? 'Chrome extensions' : 'Plugins'}>{showingExtensions ? <ExtensionManager /> : <PluginList compact browsingPrompt={browsingPrompt} />}</div>
   </>
 }
-let shareSignInHelp = 'If Bitwarden has never been signed in here, copy the sign-in from another profile.'
+let shareSignInHelp = 'Profiles where Bitwarden was never signed in get the sign-in from another profile, locked.'
+let keepSignInHelp = 'Bitwarden data is deleted from the other profiles on this computer. Your Bitwarden account stays as it is.'
+let ShareSignIn = ({ enabled, busy, change }: { enabled: boolean; busy: boolean; change: (enabled: boolean, signOut?: string[]) => Promise<void> }) => {
+  let { state, run } = useUI()
+  let { profile } = selection(state)
+  let [profiles, setProfiles] = useState<{ id: string; name: string }[] | null>(null)
+  let [signOut, setSignOut] = useState<string[]>([])
+  let close = () => setProfiles(null)
+  let toggle = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.currentTarget.checked) return change(true)
+    if (profiles) return close()
+    let found = await run('extension.sign-ins', { profile: profile!.id })
+    if (!found) return
+    setSignOut([]); setProfiles(found as { id: string; name: string }[])
+  }
+  let keep = (event: ChangeEvent<HTMLInputElement>) => {
+    let { value, checked } = event.currentTarget
+    setSignOut(current => checked ? current.filter(id => id !== value) : [...current, value])
+  }
+  let toggleAll = () => setSignOut(signOut.length ? [] : profiles!.map(({ id }) => id))
+  let submit = async (event: FormEvent) => { event.preventDefault(); await change(false, signOut); close() }
+  return <>
+    <label className={css.settingsRow}><span>Share sign-in with all profiles<SettingHelp text={shareSignInHelp} /></span><input type="checkbox" role="switch" name="share-sign-in" aria-description={shareSignInHelp} checked={enabled} onChange={toggle} disabled={busy} /></label>
+    {profiles && <form className={css.signInProfiles} aria-label="Turn off Share sign-in" onSubmit={submit}>
+      <h3>Keep Bitwarden signed in<SettingHelp text={keepSignInHelp} /></h3>
+      {profiles.map(({ id, name }) => <label key={id} className={css.settingsRow}><span>{name}</span><input type="checkbox" value={id} checked={!signOut.includes(id)} onChange={keep} disabled={busy} /></label>)}
+      <div className={css.settingsActions}>
+        <button type="submit" className={signOut.length ? css.dangerAction : undefined} disabled={busy}>{signOut.length ? `Turn off and sign out of ${signOut.length}` : 'Turn off'}</button>
+        <button type="button" onClick={toggleAll} disabled={busy}>{signOut.length ? 'Select all' : 'Select none'}</button>
+        <button type="button" onClick={close} disabled={busy}>Cancel</button>
+      </div>
+    </form>}
+  </>
+}
 let ExtensionPermissions = ({ extension }: { extension: BrowserExtension }) => {
   if (!extension.manifestAvailable) return <SettingValue label="Permissions">Unavailable</SettingValue>
   let facts = [
@@ -1735,8 +1768,8 @@ let ExtensionFacts = ({ extension }: { extension: BrowserExtension }) => {
     {extension.manifestVersion && <><dt>Manifest version</dt><dd>{extension.manifestVersion}</dd></>}
   </dl>
 }
-type ExtensionDetailsViewProps = { extension: BrowserExtension; busy: boolean; notice: string; action: (event: MouseEvent<HTMLButtonElement>) => void; toggleSetting: (event: ChangeEvent<HTMLInputElement>) => void }
-let ExtensionDetailsView = ({ extension, busy, notice, action, toggleSetting }: ExtensionDetailsViewProps) => {
+type ExtensionDetailsViewProps = { extension: BrowserExtension; busy: boolean; notice: string; action: (event: MouseEvent<HTMLButtonElement>) => void; toggleSetting: (event: ChangeEvent<HTMLInputElement>) => void; shareSignIn: (enabled: boolean, signOut?: string[]) => Promise<void> }
+let ExtensionDetailsView = ({ extension, busy, notice, action, toggleSetting, shareSignIn }: ExtensionDetailsViewProps) => {
   let { state } = useUI()
   let { session } = selection(state)
   let owner = session?.private ? 'this private session' : 'this profile'
@@ -1748,7 +1781,7 @@ let ExtensionDetailsView = ({ extension, busy, notice, action, toggleSetting }: 
     {extension.error && <p className={css.error}>{extension.error}</p>}
     {(extension.toolbar !== undefined || extension.shareSignIn !== undefined) && <section className={css.settingsGroup} aria-label="Extension settings">
       {extension.toolbar !== undefined && <label className={css.settingsRow}><span>Show next to URL bar</span><input type="checkbox" role="switch" name="toolbar" checked={extension.toolbar} onChange={toggleSetting} disabled={busy} /></label>}
-      {extension.shareSignIn !== undefined && <label className={css.settingsRow}><span>Share sign-in<SettingHelp text={shareSignInHelp} /></span><input type="checkbox" role="switch" name="share-sign-in" aria-description={shareSignInHelp} checked={extension.shareSignIn} onChange={toggleSetting} disabled={busy} /></label>}
+      {extension.shareSignIn !== undefined && <ShareSignIn enabled={extension.shareSignIn} busy={busy} change={shareSignIn} />}
     </section>}
     <section className={css.settingsGroup} aria-label="About extension"><h3>About</h3>
       <SettingValue label="Version">{extension.version || 'Unavailable'}</SettingValue>
@@ -1818,18 +1851,24 @@ let ExtensionManager = () => {
     void perform('open', extension.id)
   }
   let sameName = (name: string) => listing!.extensions.filter(extension => extension.name === name).length > 1
-  let toggleSetting = async (event: ChangeEvent<HTMLInputElement>) => {
-    if (!profile || !selected || busy) return
-    let profileId = profile.id, enabled = event.currentTarget.checked, setting = event.currentTarget.name
+  let changeSetting = async (setting: string, args: Record<string, unknown>) => {
+    if (!profile || busy) return
+    let profileId = profile.id
     setBusy(true)
     try {
-      let result = await run(`extension.${setting}`, { profile: profileId, id: selected.id, enabled })
+      let result = await run(`extension.${setting}`, { profile: profileId, ...args })
       if (!result || currentProfile.current !== profileId) return
       let updated = await run('extension.list', { profile: profileId })
       if (updated && currentProfile.current === profileId) setListing(updated as ExtensionList)
+      return result
     } finally { setBusy(false) }
   }
-  let details = selected && <ExtensionDetailsView extension={selected} busy={busy} notice={notice} action={action} toggleSetting={toggleSetting} />
+  let toggleSetting = (event: ChangeEvent<HTMLInputElement>) => { void changeSetting(event.currentTarget.name, { id: selected!.id, enabled: event.currentTarget.checked }) }
+  let shareSignIn = async (enabled: boolean, signOut: string[] = []) => {
+    let result = await changeSetting('share-sign-in', { enabled, signOut }) as { failed: string[] } | undefined
+    if (result) setNotice(result.failed.length ? `Could not sign out of ${result.failed.join(', ')}. Log out in Bitwarden there.` : signOut.length ? 'Reload open pages to apply extension changes.' : '')
+  }
+  let details = selected && <ExtensionDetailsView extension={selected} busy={busy} notice={notice} action={action} toggleSetting={toggleSetting} shareSignIn={shareSignIn} />
   return <div className={css.extensionWorkspace} data-details-open={!!selected} onKeyDown={rowKeys}>
     <section aria-label="Profile extensions" className={css.extensionList} ref={listRef} tabIndex={-1}><p>{session?.private ? `Private session: ${session.name}` : `Profile: ${profile?.name ?? 'No selected pane'}`}<SettingHelp text={session?.private ? 'Extension choices and data last only for this session.' : 'Changes apply only to this profile.'} /></p>
     {!listing && <p>Loading extensions…</p>}
@@ -4100,17 +4139,22 @@ let BookmarkRow = ({ bookmark, profileId, parentId }: { bookmark: Bookmark; prof
 }
 let BookmarkDepthContext = createContext(0)
 let BookmarkOpenIcon = ({ sameTab = false }: { sameTab?: boolean }) => <svg viewBox="0 0 16 16" aria-hidden="true">{sameTab ? <path d="M3 8h10m-4-4 4 4-4 4" /> : <><path d="M9 3h4v4m0-4-7 7" /><path d="M7 3H3v10h10V9" /></>}</svg>
+let HoverHint = ({ id, anchor, align, children }: { id?: string; anchor: RefObject<HTMLElement | null>; align: 'left' | 'right'; children: string }) => {
+  let hint = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    if (!anchor.current || !hint.current) return
+    let bounds = anchor.current.getBoundingClientRect(), size = hint.current.getBoundingClientRect()
+    let left = align === 'left' ? bounds.left : bounds.right - size.width
+    hint.current.style.left = `${Math.max(8, Math.min(left, innerWidth - size.width - 8))}px`
+    hint.current.style.top = `${Math.max(8, bounds.top - size.height - 4)}px`
+  }, [anchor, align, children])
+  return createPortal(<span ref={hint} id={id} className={css.hoverHint} role="tooltip">{children}</span>, document.body)
+}
 let BookmarkOpenButton = ({ label, tooltip, disabled = false, sameTab = false, onClick }: { label: string; tooltip: string; disabled?: boolean; sameTab?: boolean; onClick: () => void }) => {
-  let tooltipId = useId(), button = useRef<HTMLButtonElement>(null), hint = useRef<HTMLSpanElement>(null)
+  let tooltipId = useId(), button = useRef<HTMLButtonElement>(null)
   let [visible, setVisible] = useState(false)
   let show = () => setVisible(true), hide = () => setVisible(false)
-  useLayoutEffect(() => {
-    if (!visible || !button.current || !hint.current) return
-    let bounds = button.current.getBoundingClientRect(), size = hint.current.getBoundingClientRect()
-    hint.current.style.left = `${Math.max(8, Math.min(bounds.right - size.width, innerWidth - size.width - 8))}px`
-    hint.current.style.top = `${Math.max(8, bounds.top - size.height - 4)}px`
-  }, [visible, tooltip])
-  return <><button ref={button} type="button" data-picker-action className={css.bookmarkOpen} aria-label={label} aria-describedby={visible ? tooltipId : undefined} disabled={disabled} onClick={onClick} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}><BookmarkOpenIcon sameTab={sameTab} /></button>{visible && createPortal(<span ref={hint} id={tooltipId} className={css.bookmarkOpenTooltip} role="tooltip">{tooltip}</span>, document.body)}</>
+  return <><button ref={button} type="button" data-picker-action className={css.bookmarkOpen} aria-label={label} aria-describedby={visible ? tooltipId : undefined} disabled={disabled} onClick={onClick} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}><BookmarkOpenIcon sameTab={sameTab} /></button>{visible && <HoverHint id={tooltipId} anchor={button} align="right">{tooltip}</HoverHint>}</>
 }
 let BookmarkOpenButtons = ({ bookmark, profileId, sameTabEnabled, open }: { bookmark: Bookmark; profileId: string; sameTabEnabled: boolean; open?: (sameTab: boolean) => void }) => {
   let { activate } = useContext(BookmarkExpansionContext)!
@@ -4399,7 +4443,14 @@ let idleUnloadHelp = 'Unloads hidden, inactive pages. Unsaved page state can be 
 let backgroundPagesHelp = 'Older hidden pages unload first and reload when used. Active tasks, edited forms and Keep Page Loaded pages stay loaded.'
 let SettingValue = ({ label, help, children }: { label: string; help?: string; children: ReactNode }) => <div className={css.settingsRow}><span>{label}{help && <SettingHelp text={help} />}</span><span className={css.settingValue}>{children}</span></div>
 let SettingsDisclosure = ({ title, children }: { title: string; children: ReactNode }) => <details className={css.settingsDisclosure}><summary>{title}</summary><div className={css.settingsDisclosureBody}>{children}</div></details>
-let SettingHelp = ({ text }: { text: string }) => <span className={css.settingHelp} title={text} aria-hidden="true" />
+let SettingHelp = ({ text }: { text: string }) => {
+  let mark = useRef<HTMLSpanElement>(null)
+  let [visible, setVisible] = useState(false)
+  let show = () => setVisible(true), hide = () => setVisible(false)
+  // The mark sits inside setting labels. Clicking it must not change the setting.
+  let click = (event: MouseEvent<HTMLSpanElement>) => { event.preventDefault(); show() }
+  return <><span ref={mark} className={css.settingHelp} data-help={text} aria-hidden="true" onMouseEnter={show} onMouseLeave={hide} onClick={click} />{visible && <HoverHint anchor={mark} align="left">{text}</HoverHint>}</>
+}
 let GeneralSettings = ({ changeSetting, makeDefault, matches }: { changeSetting: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; makeDefault: () => void; matches?: Set<string> }) => {
   let { state } = useUI()
   let prepareMedia = useMediaPreparation()

@@ -1161,7 +1161,7 @@ test('agent identity is optional by default, typed context can focus its termina
     await expect(settings.locator('header').getByRole('button', { name: 'Back', exact: true }).locator('svg')).toBeVisible()
     let inactive = await chrome.evaluate(() => (window as any).bmux.command({ method: 'profile.create', args: { name: 'Inactive profile' } }))
     let selectedPane = await chrome.evaluate(async () => { let state = await (window as any).bmux.state(); return state.model.clients.find((client: any) => client.id === state.clientId).paneId })
-    await expect(settings.getByRole('region', { name: 'Profile limits' }).getByTitle('Each website has its own session timer.')).toBeVisible()
+    await expect(settings.getByRole('region', { name: 'Profile limits' }).locator('[data-help="Each website has its own session timer."]')).toBeVisible()
     await settings.getByRole('button', { name: 'Inactive profile', exact: true }).click()
     await expect(settings.getByRole('heading', { name: 'Inactive profile', exact: true })).toBeVisible()
     await expect(settings.getByRole('switch', { name: 'Enable Bot protection for this pane', exact: true })).toHaveCount(0)

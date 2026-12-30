@@ -355,12 +355,35 @@ for (let release of ['2026.6.1', '2026.10.0']) test(`Bitwarden ${release} copies
     await panel.getByRole('tab', { name: 'Chrome extensions', exact: true }).click()
     await panel.getByRole('button', { name: 'Bitwarden Password Manager', exact: true }).click()
     let details = panel.getByRole('region', { name: 'Extension details' })
-    let share = details.getByRole('switch', { name: 'Share sign-in' })
+    let share = details.getByRole('switch', { name: 'Share sign-in with all profiles' })
     await expect(share).toBeChecked()
-    await details.screenshot({ path: testInfo.outputPath('share-sign-in-setting.png') })
+    let help = details.locator('[data-help^="Profiles where Bitwarden"]')
+    await help.click()
+    await expect(chrome.getByRole('tooltip')).toHaveText(/get the sign-in from another profile/)
+    await expect(share).toBeChecked()
+    await chrome.screenshot({ path: testInfo.outputPath('share-sign-in-help.png') })
+    let hasAccount = (profile: string) => application!.evaluate(async ({ BrowserWindow, session }, profile) => {
+      let browser = session.fromPartition(`persist:${profile}`), id = browser.extensions.getAllExtensions().find(extension => extension.name === 'Bitwarden Password Manager')!.id
+      let window = new BrowserWindow({ show: false, webPreferences: { session: browser } })
+      try {
+        await window.loadURL(`chrome-extension://${id}/sidepanel-disabled.html`)
+        return await window.webContents.executeJavaScript("chrome.storage.local.get('global_account_accounts').then(saved => saved.global_account_accounts !== undefined)") as boolean
+      } finally { window.destroy() }
+    }, profile)
+    expect(await hasAccount('profile_default')).toBe(true)
+
     await share.click()
-    await expect(share).not.toBeChecked()
-    expect(await rpc('extension.list', { profile: 'profile_default' })).toMatchObject({ extensions: [{ shareSignIn: false }] })
+    let choices = details.getByRole('form', { name: 'Turn off Share sign-in' })
+    await expect(share).toBeChecked()
+    await expect(choices.getByRole('checkbox', { name: 'Signed in', exact: true })).toBeChecked()
+    await choices.getByRole('checkbox', { name: 'default', exact: true }).uncheck()
+    await chrome.screenshot({ path: testInfo.outputPath('share-sign-in-profiles.png') })
+    await choices.getByRole('button', { name: 'Turn off and sign out of 1', exact: true }).click()
+    await expect(share).not.toBeChecked({ timeout: 20000 })
+    await expect(choices).toHaveCount(0)
+    for (let profile of ['profile_default', signedIn.id]) expect(await rpc('extension.list', { profile })).toMatchObject({ extensions: [{ shareSignIn: false }] })
+    expect(await hasAccount('profile_default')).toBe(false)
+    expect(await hasAccount(signedIn.id)).toBe(true)
   } finally {
     await closeTestApplication(application)
     await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() })

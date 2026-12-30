@@ -332,7 +332,7 @@
 .panel .bookmarkOpen { display: grid; place-items: center; flex: 0 0 30px; color: #8e98a4; cursor: pointer; }
 .panel .bookmarkOpen:is(:hover, :focus-visible):not(:disabled) { color: #f0f2f5; background: #485461; }
 .panel .bookmarkOpen:disabled { opacity: .35; cursor: default; }
-.bookmarkOpenTooltip { position: fixed; z-index: 110; width: max-content; max-width: min(240px, calc(100vw - 16px)); padding: 4px 8px; border: 1px solid #2b323c; border-radius: var(--radius-control); background: #11161c; color: #eceef2; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: normal; text-align: left; pointer-events: none; }
+.hoverHint { position: fixed; z-index: 110; width: max-content; max-width: min(240px, calc(100vw - 16px)); padding: 4px 8px; border: 1px solid #2b323c; border-radius: var(--radius-control); background: #11161c; color: #eceef2; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: normal; text-align: left; pointer-events: none; }
 .bookmarkOpen svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .bookmarkParameters { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px; border-radius: var(--radius-card); background: #1f252d; --surface-control: #2b323c; }
 .bookmarkParameters > * { flex-shrink: 0; }
@@ -442,6 +442,7 @@ input + .historyEntry { margin-top: 8px; }
 .settingHelp { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: var(--radius-pill); background: var(--surface-control); color: #aab4bf; font-size: 10px; cursor: help; }
 .settingHelp::before { content: '?'; }
 .settingHelp:hover { color: #eceef2; }
+.signInProfiles { margin-top: 20px; }
 /* Neighbouring rows join into one card. */
 .settingsRow, .settingsDisclosure, .settingsFacts { box-sizing: border-box; max-width: var(--settings-row-width); border-radius: var(--radius-card); background: #1f252d; --surface-control: #2b323c; }
 .settingsRow { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 4px 6px 4px 14px; }

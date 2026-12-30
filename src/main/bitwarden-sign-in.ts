@@ -40,3 +40,5 @@ export let bitwardenSignInValues = (values: Record<string, unknown>) => Object.f
 
 // Writes only while the target still has never been signed in.
 export let bitwardenCopyScript = (values: Record<string, unknown>) => `chrome.storage.local.get('global_account_accounts').then(saved => saved.global_account_accounts === undefined && chrome.storage.local.set(${JSON.stringify(values)}).then(() => true))`
+
+export let bitwardenSignedOutScript = `chrome.storage.local.get('global_account_accounts').then(saved => saved.global_account_accounts === undefined)`
