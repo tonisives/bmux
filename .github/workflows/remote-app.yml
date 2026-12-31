@@ -136,7 +136,9 @@ jobs:
       - name: Prepare native launcher tests with CocoaPods Ruby
         if: matrix.configuration == 'Debug'
         shell: bash
-        run: ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
+        run: |
+          mkdir -p ios-smoke
+          ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
       - run: pod install --project-directory=ios
       - id: ios-build
         run: xcodebuild -workspace ios/bmuxremote.xcworkspace -scheme bmuxremote -configuration ${{ matrix.configuration }} -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build > ios-build.log 2>&1
