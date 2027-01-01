@@ -427,6 +427,8 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let faviconCache = createFaviconCache(dataDirectory)
   let faviconRevisions = new Map<string, number>()
   let findResults: Record<string, FindResult & { clientId?: string }> = {}
+  // The page whose Vim motions opened Find, and its latest text.
+  let vimFind: { tabId: string; key: string; turn: number } | undefined
   let permissions = new Map<string, PendingPermission>()
   let permissionGrants = new Map<string, boolean>()
   let mediaTabs = new Set<string>()
@@ -1430,14 +1432,20 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (!contents || !configuration?.labs.pageMotions || agentInputLocked(tabId)) return undefined
     let current = () => findResults[tabId]?.text === text ? findResults[tabId] : undefined
     for (let tries = 0; tries < 40 && !current()?.activeMatchOrdinal && !current()?.finalUpdate; tries++) await sleep(25)
-    if (!current()?.activeMatchOrdinal || contents.isDestroyed()) return undefined
+    if (contents.isDestroyed()) return undefined
+    let start = (found: { matched?: boolean; selected?: boolean }) => `!window.dispatchEvent(new CustomEvent('bmux:vim-search', { detail: ${JSON.stringify({ text, key: vimFind?.tabId === tabId ? vimFind.key : undefined, ...found })}, cancelable: true }))`
+    // Only a frame where Vim asked for the search takes it without a selection.
+    let finish = async (matched: boolean) => (await pageTools?.frameContexts(tabId, start({ matched })).catch(() => []) ?? []).some(({ value }) => value === true)
+    if (!current()?.activeMatchOrdinal) return await finish(false) || undefined
     contents.stopFindInPage('keepSelection')
     let plain = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
     // The match is selected a moment later, in the frame that has it. Find also matches accents and quotes loosely.
     for (let tries = 0; tries < 20; tries++) {
       let frames = await pageTools?.frameContexts(tabId, `getSelection()?.toString() ?? ''`).catch(() => []) ?? []
       let frame = frames.find(({ value }) => plain(value) === plain(text)) ?? (tries > 4 ? frames.find(({ value }) => plain(value)) : undefined)
-      if (frame) return await frame.evaluate(`!window.dispatchEvent(new CustomEvent('bmux:vim-search', { detail: ${JSON.stringify(text)}, cancelable: true }))`).catch(() => false) === true
+      if (frame) return await frame.evaluate(start({ selected: true })).catch(() => false) === true
+      // A match in hidden text reads as empty.
+      if (tries === 4 && await finish(true)) return true
       await sleep(25)
     }
     return false
@@ -1459,6 +1467,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let pane = client.paneId ? paneById(model, client.paneId).pane : undefined
     let tab = pane?.id
     let control = (name: string) => {
+      if (name === 'find') vimFind = undefined
       pointerTarget = undefined
       let frame = pane && !client.zoomedPaneId ? focused.floats.get(pane.id) : undefined
       let chrome = frame && ['address', 'find'].includes(name) ? frame : focused.chrome
@@ -1510,6 +1519,14 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       if (command.method === 'select-pane-direction' || command.method === 'cycle-pane') command.args = { ...command.args, movePointer: true }
       invoke(command)
     } catch (error) { onError(error) }
+  }
+  // Page motions ask for the text of / and ? here.
+  let openFind = (tabId: string, key: string) => {
+    let client = model.clients.find(client => client.id === focusedClientId), live = tabs.get(tabId)
+    if (!client || client.paneId !== tabId || client.readOnly || overlays.has(client.id) || !live || automatedContents.has(live.contents.id) || !clients.get(client.id)?.window.isFocused()) return false
+    dispatchShortcut('find')
+    vimFind = { tabId, key, turn: 0 }
+    return true
   }
   let dispatchBinding = (binding: Shortcut, key?: string) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding, key)
   let closeFocusedWindow = () => {
@@ -4862,13 +4879,17 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     if (method === 'quit') { setTimeout(() => app.quit(), 100); return { quitting: true } }
     if (method === 'find') {
       let tabId = required(args, 'tab'); tabById(model, tabId)
-      let text = String(args.text ?? '')
+      let text = String(args.text ?? ''), vim = args.next !== true && args.accept !== true && vimFind?.tabId === tabId ? vimFind : undefined, turn = vim && ++vim.turn
       if (!text) { clearFind(tabId); publish(); return { text } }
       if (args.accept === true) {
         let vim = await startVimAtMatch(tabId, text)
         if (vim !== false) return { text, vim: vim === true }
       }
       let contents = (await ensureLiveTab(tabId)).contents
+      if (vim) {
+        await pageTools?.frameContexts(tabId, `window.dispatchEvent(new CustomEvent('bmux:vim-aim', { detail: ${JSON.stringify(text)} }))`).catch(() => [])
+        if (vim.turn !== turn || contents.isDestroyed()) return { text }
+      }
       let current = findResults[tabId], repeat = args.next === true && current?.text === text
       // Electron's findNext option starts a new session when true.
       let requestId = contents.findInPage(text, { findNext: !repeat, forward: args.forward !== false })
@@ -5173,7 +5194,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
       let url = entry[1].pendingUrl ?? entry[1].contents.getURL()
       return { tabId: entry[0], adblock: tabById(model, entry[0]).pane.adblock, url: pageOrigin(url) ? url : tabById(model, entry[0]).tab.url }
     } })
-    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), hover: hoverPage, mediaControl: promptMediaControl, securityKey: securityKeyPrompts.attach, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
+    pageTools = createPageTools({ clipboard: textClipboard, openLink: tabId => activateClickMode(focusedClientId, tabId), openFind, hover: hoverPage, mediaControl: promptMediaControl, securityKey: securityKeyPrompts.attach, keyboard: () => configuration!.keyboard, vimEditing: () => configuration!.vimEditing, pageMotions: () => configuration!.labs.pageMotions, adblock: contentsId => {
       let entry = [...tabs].find(([, live]) => !live.contents.isDestroyed() && live.contents.id === contentsId)
       return entry ? tabById(model, entry[0]).pane.adblock : undefined
     }, visible: contentsId => [...tabs.values()].some(live => !live.contents.isDestroyed() && live.contents.id === contentsId && !live.parent.isDestroyed() && live.parent.isVisible()), directory: path.dirname(configuration.path), settings: browserSettings, changed: publish, styles: (url, ids, classes) => filters!.styles(url, ids, classes) })

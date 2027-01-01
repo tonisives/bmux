@@ -11,6 +11,7 @@ type Options = {
   focusSource?: string
   clipboard?: (text?: string) => Promise<string>
   openLink?: () => Promise<boolean>
+  openFind?: (key: string) => boolean
   hover?: (point: { x: number; y: number }) => void
   motions?: () => boolean
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<any>
@@ -179,8 +180,8 @@ export let createFrameCosmetics = (options: Options) => {
           else if (Number.isFinite(point.x) && Number.isFinite(point.y)) void framePoint(session, frameId, point.x, point.y).then(point => options.hover?.(point)).catch(() => undefined)
           return
         }
-        if (!Number.isSafeInteger(request.id) || !['read', 'write', 'link'].includes(request.operation) || (request.operation === 'write' && typeof request.text !== 'string')) return
-        let answer = request.operation === 'link' ? (options.openLink?.() ?? Promise.resolve(false)).then(shown => shown ? 'shown' : '', () => '') : options.clipboard(request.operation === 'write' ? request.text : undefined)
+        if (!Number.isSafeInteger(request.id) || !['read', 'write', 'link', 'find'].includes(request.operation) || (['write', 'find'].includes(request.operation) && typeof request.text !== 'string')) return
+        let answer = request.operation === 'find' ? Promise.resolve(options.openFind?.(request.text) ? 'shown' : '') : request.operation === 'link' ? (options.openLink?.() ?? Promise.resolve(false)).then(shown => shown ? 'shown' : '', () => '') : options.clipboard(request.operation === 'write' ? request.text : undefined)
         void answer.then(text => options.send('Runtime.evaluate', { contextId: params.executionContextId, expression: `globalThis.bmuxVimClipboardResolve(${request.id}, ${JSON.stringify(text)})`, timeout: 1000 }, session.id)).catch(() => undefined)
       } catch { /* Ignore malformed or expired editor requests. */ }
     } else if (method === 'Target.detachedFromTarget') remove(params.sessionId)

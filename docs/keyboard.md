@@ -82,6 +82,7 @@ Command+F, Control+F and the [Vim-style `/` shortcut](#two-letter-sequences).
 When `n/N` appears, press `n` for the next match or `N` for the previous one.
 Both wrap around. Click the read-only query or use Find again to edit it.
 Escape closes Find and clears the highlights.
+Up and Down step through previous searches. Searches in private sessions are not saved.
 With [Vim motions on pages](#vim-motions-on-pages-labs), Enter starts Normal mode
 on the match instead, so `v` selects from there and `n/N` move between matches.
 The shortcuts `find-next` and `find-previous` only
@@ -323,7 +324,7 @@ from a link starts with it.
 | `h j k l`, `w b e`, `0 ^ $`, `f F t T ; ,`, `gg G`, `{ }`, `H M L`, counts | Move |
 | `y` + motion, `yy`, `yip` | Copy to the clipboard |
 | `v`, `V` | Select, then `y` to copy |
-| `*`, `#`, `/`, `?`, `n`, `N` | Search the whole page and highlight matches |
+| `*`, `#`, `/`, `?`, `n`, `N` | Search the whole page and highlight matches. `/` and `?` use the Find bar |
 | `Ctrl+H`, `Ctrl+J`, `Ctrl+K`, `Ctrl+L` | Move to the section on that side |
 | `Ctrl+D`, `Ctrl+U`, `Ctrl+F`, `Ctrl+B`, `Ctrl+E`, `Ctrl+Y`, `zz`, `zt`, `zb` | Scroll. `Ctrl+E` starts and leaves the mode by default; bind `vim-editor` to another key to scroll with it |
 | `i`, `a`, `I`, `A`, `o`, `O` | Type in the field under the cursor, or open the search a button leads to. Escape returns to Normal mode |
