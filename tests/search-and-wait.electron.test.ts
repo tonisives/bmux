@@ -2246,6 +2246,22 @@ test('find accepts slash and Command+F searches with Enter and repeats with n an
   }
 })
 
+test('Up and Down step through previous find searches', async () => {
+  let input = chrome.getByRole('textbox', { name: 'Find in page', exact: true }), counts = chrome.getByRole('status', { name: 'Find results', exact: true })
+  for (let text of ['fixture', 'lantern']) {
+    await openFind(); await input.fill(text); await expect(counts).toHaveText(/^1 \/ \d+$/)
+    await input.press('Enter'); await expect(input).not.toBeEditable()
+    await expect.poll(async () => (await focusedFindContents()).url).toBe(`${url}/fixture`)
+    await sendNativeKeys(application, [{ keyCode: 'Escape' }]); await expect(input).toHaveCount(0)
+  }
+  await openFind(); await input.fill('draft')
+  await input.press('ArrowUp'); await expect(input).toHaveValue('lantern'); await expect(counts).toHaveText('1 / 3')
+  await chrome.screenshot({ path: path.resolve('artifacts/find-history.png') })
+  await input.press('ArrowUp'); await expect(input).toHaveValue('fixture')
+  await input.press('ArrowDown'); await input.press('ArrowDown'); await expect(input).toHaveValue('draft')
+  await input.press('Escape'); await expect(input).toHaveCount(0)
+})
+
 test('find results stay scoped to each tab and refresh after navigation', async () => {
   let other = notesWindow.panes[0].id
   await rpc('pane.keep-alive', { pane: other, enabled: true })

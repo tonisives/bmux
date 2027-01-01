@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react'
 import type { Bridge, PublicState } from '../shared/types'
 import { CloseButton } from './CloseButton'
+import { readFinds, saveFind } from './find-history'
 import { VimMode } from './VimMode'
 import css from './FindPrompt.module.css'
 
@@ -10,7 +11,7 @@ type FindPromptProps = { state: PublicState; paneId: string; dismiss: () => void
 export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
   let [text, setText] = useState(''), [message, setMessage] = useState('')
   let [navigating, setNavigating] = useState(false)
-  let ref = useRef<HTMLInputElement>(null)
+  let ref = useRef<HTMLInputElement>(null), draft = useRef(''), back = useRef(0)
   let result = state.findResults?.[paneId]
   let current = result?.text === text ? result : undefined
   let loading = !!state.loading[paneId], searching = !!current
@@ -29,22 +30,32 @@ export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
     void bridge.command({ method: 'find', args: { tab: paneId, text: '' } }).catch(() => undefined)
   }, [paneId])
   let edit = () => { setNavigating(false); ref.current?.select() }
-  let change = (event: ChangeEvent<HTMLInputElement>) => { setMessage(''); setText(event.target.value) }
+  let isPrivate = state.model.sessions.some(session => session.private && session.windows.some(window => window.panes.some(pane => pane.id === paneId)))
+  let save = () => { back.current = 0; if (!isPrivate) saveFind(text) }
+  let recall = (step: number) => {
+    if (!back.current) draft.current = text
+    let finds = readFinds().filter(item => item !== draft.current)
+    back.current = Math.max(0, Math.min(finds.length, back.current + step))
+    setMessage(''); setText(back.current ? finds[finds.length - back.current] : draft.current)
+  }
+  let change = (event: ChangeEvent<HTMLInputElement>) => { back.current = 0; setMessage(''); setText(event.target.value) }
   let focusPage = () => { void bridge.command({ method: 'focus-page', args: { client: state.clientId } }).catch(error) }
   let search = (forward = true) => {
-    if (text) void bridge.command({ method: 'find', args: { tab: paneId, text, next: searching, forward } }).catch(error)
+    if (text) { save(); void bridge.command({ method: 'find', args: { tab: paneId, text, next: searching, forward } }).catch(error) }
     if (navigating) focusPage()
     else ref.current?.focus()
   }
   let next = () => search(), previous = () => search(false)
   let accept = async () => {
     if (!text) return
-    ref.current?.blur()
-    focusPage()
+    save()
+    // Without a match there is nothing to step through, so the text stays editable.
+    let missing = !!state.labs?.pageMotions && !!current?.finalUpdate && !current.matches
+    if (!missing) { ref.current?.blur(); focusPage() }
     // With Vim motions on pages, the match becomes the cursor and the page takes n and N.
     let result = state.labs?.pageMotions ? await bridge.command({ method: 'find', args: { tab: paneId, text, accept: true } }).catch(error) : undefined
     if ((result as { vim?: boolean } | undefined)?.vim) dismiss()
-    else setNavigating(true)
+    else if (!missing) setNavigating(true)
   }
   let submit = (event: FormEvent) => {
     event.preventDefault()
@@ -54,6 +65,7 @@ export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); void accept() }
     else if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); search(false) }
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); recall(event.key === 'ArrowUp' ? 1 : -1) }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss() }
   }
   let summary = current?.matches ? `${current.activeMatchOrdinal || 1} / ${current.matches}${current.finalUpdate ? '' : '…'}` : current?.finalUpdate ? 'No matches' : 'Searching…'
@@ -69,5 +81,5 @@ export let FindPrompt = ({ state, paneId, dismiss }: FindPromptProps) => {
   </form>
 }
 
-let help = 'Enter to confirm · n next · N previous · Esc to close'
+let help = 'Enter to confirm · ↑ previous searches · n next · N previous · Esc to close'
 let bridge = (window as unknown as { bmux: Bridge }).bmux

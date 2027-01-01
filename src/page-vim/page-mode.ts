@@ -14,11 +14,13 @@ import type { Band, Direction, Region } from './page-sections'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './page.css?inline'
 
-type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean>; hover: (point?: Point) => void }
+type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean>; find: () => Promise<boolean>; hover: (point?: Point) => void }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 type Place = { node: Node; offset: number; text: string; line: number; ch: number }
 type Shown = { index: number; line: PageLine; box: Box }
 type Point = { x: number; y: number }
+// A search whose text is typed in Find. `quiet` completes an operator or count, `plain` only moves the cursor.
+type Search = { accept: (query: string) => void; quiet: boolean; plain: boolean; open: boolean }
 let rebuilt = Annotation.define<boolean>()
 
 let deepActive = () => {
@@ -126,6 +128,7 @@ export let createPageMode = (options: Options) => {
     rendered ||= records.some(({ target }) => !!(target instanceof Element ? target : target.parentElement)?.closest('.cm-content'))
     scheduleRebuild()
   })
+  let searching: Search | undefined
   let state = () => Vim.maybeInitVimState_(cm)
   let prompt = () => root.querySelector<HTMLInputElement>('.cm-panels input')
   let typing = () => { let active = deepActive(); return !fields.busy() && ( options.editing() || !!active && !root.contains(active) && !!typingField(active)) }
@@ -825,6 +828,21 @@ export let createPageMode = (options: Options) => {
     return true
   }
 
+  let abandonSearch = () => {
+    if (!searching) return
+    searching = undefined
+    Object.assign(state().inputState, { operator: null, operatorArgs: null, prefixRepeat: [], motionRepeat: [], registerName: undefined })
+  }
+  let askFind = (accept: (query: string) => void, back: boolean) => {
+    let quiet = pending(), request: Search = { accept, quiet, plain: !quiet && !back && !state().visualMode, open: false }
+    searching = request
+    matches = false
+    // Find starts at the caret, so its first match is the next one after the cursor.
+    let { line, ch } = head(), spot = runAt(model.lines[line], ch)?.field ? undefined : placeAt({ line, ch })
+    if (spot?.node instanceof Text) getSelection()?.collapse(spot.node, Math.min(spot.node.length, spot.offset + 1))
+    void options.find().then(open => { if (searching === request) { if (open) request.open = true; else abandonSearch() } })
+  }
+
   let handle = (event: KeyboardEvent) => {
     if (!on || !event.isTrusted) return
     // A key right after Escape is for the page, not for the field.
@@ -853,6 +871,11 @@ export let createPageMode = (options: Options) => {
       return
     }
     if (prompt() && root.activeElement === prompt()) { if (event.key === 'Escape') matches = false; return }
+    if (searching) {
+      // Keys typed while Find opens would run as commands.
+      if (!searching.open) { if (!event.metaKey) { event.preventDefault(); event.stopImmediatePropagation() } return }
+      abandonSearch()
+    }
     if (rendered) rebuild()
     let waiting = pending(), action = pageKey(event, { visual: state().visualMode, pending: waiting })
     if (!waiting) keys = []
@@ -936,7 +959,7 @@ export let createPageMode = (options: Options) => {
       let key = Vim.vimKeyFromEvent(event, state())
       if (!key) return
       keys.push(key)
-      if ('*#/?nN'.includes(key) && !waiting) matches = true
+      if ('*#nN'.includes(key) && !waiting) matches = true
       let vertical = !waiting && !state().visualMode ? ({ j: 'down', '<Down>': 'down', k: 'up', '<Up>': 'up' } as Record<string, Direction>)[key] : undefined
       if (vertical && !visible().length) {
         // Between pictures there may be no text in view. Go on from here, not from the text left behind.
@@ -1023,12 +1046,18 @@ export let createPageMode = (options: Options) => {
     })
     cm = getCM(view)!
     // Every page line is one editor line, so vertical motions need no editor layout.
-    let option = cm.getOption.bind(cm)
+    let option = cm.getOption.bind(cm), dialog = cm.openDialog.bind(cm)
     Object.assign(cm, {
       firstLine: () => bounds().from, lastLine: () => bounds().to,
       getOption: (name: string) => name === 'firstLineNumber' ? 1 - bounds().from : option(name),
       findPosV: (start: { line: number; ch: number }, amount: number) => ({ line: Math.max(bounds().from, Math.min(bounds().to, start.line + amount)), ch: start.ch }),
       charCoords: () => ({ left: 0, top: 0, bottom: 0 }),
+      openDialog: (...[template, done, settings]: Parameters<typeof dialog>) => {
+        let kind = template.textContent?.[0]
+        if (!done || kind !== '/' && kind !== '?') return dialog(template, done, settings)
+        askFind(query => done(query), kind === '?')
+        return () => undefined
+      },
     })
     on = true; keys = []; settling = false; matches = false; screenKey = false; everywhere = true; queued = undefined; reachable = ''; route = address(); arriving = false; arrival = 0; drifting = false; pointing = true
     measure()
@@ -1058,7 +1087,7 @@ export let createPageMode = (options: Options) => {
     let spot = placeAt(head()), selection = getSelection(), active = deepActive()
     if (spot) left.set(address(), { place: spot, selection: [selection?.focusNode ?? null, selection?.focusOffset ?? 0] })
     unhover()
-    on = false; asked = undefined; delete host.dataset.link; rings.replaceSync(areaRings)
+    on = false; asked = undefined; searching = undefined; delete host.dataset.link; rings.replaceSync(areaRings)
     if (active instanceof HTMLElement && active !== document.body && !typing()) active.blur()
     for (let [type, listener] of listeners) window.removeEventListener(type, listener as EventListener, true)
     observer.disconnect(); clearCopy()
@@ -1079,8 +1108,24 @@ export let createPageMode = (options: Options) => {
     schedule()
   }
   // Takes over from Find: the cursor goes to its match, and n and N go on from there.
-  let search = (text: string) => {
-    let active = deepActive(), field = active && typingField(active)
+  let search = (text: string, matched: boolean) => {
+    let active = deepActive(), field = active && typingField(active), literal = text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), request = on ? searching : undefined
+    // Find skips some text that is on the page here, such as placeholders.
+    if (!matched && !(request && new RegExp(literal, 'i').test(model.text))) return false
+    if (request) {
+      let owner = field ? textField(field) : undefined, at = owner && fieldCaret(owner, true)
+      if (field) { field.blur(); options.changed(true) }
+      rebuild()
+      let match = field ? undefined : getSelection()?.getComposedRanges({ shadowRoots: model.roots })[0]
+      let shown = !matched ? undefined : owner && at !== undefined ? findSpot(owner, at) : match && model.find(match.startContainer, match.startOffset)
+      searching = undefined; everywhere = true
+      request.accept(`${literal}/i`)
+      if (request.plain && shown) place(shown.line, shown.ch)
+      matches = !request.quiet
+      getSelection()?.removeAllRanges()
+      reveal(); sit(); schedule()
+      return true
+    }
     if (on) exit()
     if (field) {
       let owner = textField(field), at = owner && fieldCaret(owner, true)
@@ -1090,7 +1135,7 @@ export let createPageMode = (options: Options) => {
     } else enter(true)
     if (!on) return false
     getSelection()?.removeAllRanges()
-    Object.assign(Vim.getVimGlobalState_(), { query: new RegExp(text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'im'), isReversed: false })
+    Object.assign(Vim.getVimGlobalState_(), { query: new RegExp(literal, 'im'), isReversed: false })
     matches = true; schedule()
     return true
   }

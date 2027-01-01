@@ -69,11 +69,12 @@ let start = async () => {
   await page.keyboard.press('g'); await page.keyboard.press('g')
   await expect(overlay()).toHaveAttribute('data-line', '0')
 }
-let find = async (text: string) => {
-  await page.keyboard.press('/')
-  await expect(overlay().locator('.cm-panels input')).toBeFocused()
-  await page.keyboard.type(text); await page.keyboard.press('Enter')
-  await expect(overlay().locator('.cm-panels input')).toHaveCount(0)
+let findInput = () => chrome.getByRole('textbox', { name: 'Find in page', exact: true })
+let find = async (text: string, key = '/') => {
+  await page.keyboard.press(key)
+  await expect(findInput()).toBeFocused(); await findInput().fill(text)
+  await expect(chrome.getByRole('status', { name: 'Find results', exact: true })).toHaveText(/^(\d+ \/ \d+|No matches)$/)
+  await findInput().press('Enter'); await expect(findInput()).toHaveCount(0)
 }
 
 test('page motions stay off until enabled in Labs', async ({ desktop }, info) => {
@@ -159,6 +160,28 @@ test('Enter in Find starts the mode on the match, and selecting and n go on from
   await page.locator('#comment').fill('a ledger note'); await page.locator('h1').click()
   await search('ledger'); await expect(overlay()).toHaveAttribute('data-column', '2')
   await expect(overlay().locator('.editable')).toHaveCount(1)
+})
+
+test('slash searches in the top bar every time, and finishes selections and copies', async ({ desktop }, info) => {
+  await launch(desktop, true); await start()
+  let column = (index: number) => expect(overlay()).toHaveAttribute('data-column', String(index))
+  await find('journal'); await line(1); await column(4)
+  // The next search starts after the cursor, and never opens a prompt in the page.
+  await page.keyboard.press('/'); await expect(findInput()).toBeFocused()
+  await expect(overlay().locator('.cm-panels input')).toHaveCount(0)
+  await chrome.screenshot({ path: info.outputPath('find-again.png') })
+  await findInput().press('ArrowUp'); await expect(findInput()).toHaveValue('journal')
+  await expect(chrome.getByRole('status', { name: 'Find results', exact: true })).toHaveText(/^2 \/ \d+$/)
+  await findInput().press('Enter'); await expect(findInput()).toHaveCount(0); await column(24)
+  await find('second', '?'); await line(4); await column(0)
+  await page.keyboard.type('v'); await find('with'); await expect(overlay()).toHaveAttribute('data-mode', 'VISUAL')
+  await page.keyboard.type('y'); await expect.poll(copied).toBe('second paragraph w')
+  await page.keyboard.type('0y'); await find('with'); await expect.poll(copied).toBe('second paragraph ')
+  // Closing Find drops the operator and keeps the mode.
+  await page.keyboard.type('y'); await page.keyboard.press('/'); await expect(findInput()).toBeFocused()
+  await findInput().press('Escape'); await expect(findInput()).toHaveCount(0)
+  await page.keyboard.type('j'); await line(5); await expect(overlay()).toHaveAttribute('data-mode', 'NORMAL')
+  expect(await copied()).toBe('second paragraph ')
 })
 
 test('insert keys edit fields and return to the page, without exposing passwords', async ({ desktop }) => {
