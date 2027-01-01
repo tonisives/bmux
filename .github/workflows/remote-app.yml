@@ -133,15 +133,56 @@ jobs:
       - run: pnpm install --frozen-lockfile --child-concurrency=4
       - run: pnpm exec expo prebuild --clean --platform ios --no-install
       - run: pnpm verify:ios
+      - run: pod install --project-directory=ios
+      - id: ios-build
+        run: xcodebuild -workspace ios/bmuxremote.xcworkspace -scheme bmuxremote -configuration ${{ matrix.configuration }} -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build > ios-build.log 2>&1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: remote-app-ios-${{ matrix.configuration }}-build-log
+          path: remote-app/ios-build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.configuration == 'Debug' && 'remote-app-ios-development-simulator' || 'remote-app-ios-simulator' }}
+          path: remote-app/ios/build/Build/Products/${{ matrix.configuration }}-iphonesimulator/*.app/
+  # A fresh runner: after the app build, starting a simulator can freeze the one that built it.
+  ios-launch:
+    needs: ios
+    if: ${{ !inputs.retained_app_run && !inputs.web_only && inputs.native_platform != 'android' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: ${{ fromJSON(inputs.ios_configuration == 'Debug' && '["Debug"]' || inputs.ios_configuration == 'Release' && '["Release"]' || '["Release","Debug"]') }}
+    env:
+      BMUX_IOS_BUILD_CONFIGURATION: ${{ matrix.configuration }}
+    defaults:
+      run:
+        working-directory: remote-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.1'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: remote-app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --child-concurrency=4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.configuration == 'Debug' && 'remote-app-ios-development-simulator' || 'remote-app-ios-simulator' }}
+          path: remote-app/ios/build/Build/Products/${{ matrix.configuration }}-iphonesimulator
+      - run: chmod +x ios/build/Build/Products/${{ matrix.configuration }}-iphonesimulator/bmuxremote.app/bmuxremote
       - name: Prepare native launcher tests with CocoaPods Ruby
         if: matrix.configuration == 'Debug'
         shell: bash
         run: |
           mkdir -p ios-smoke
           ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
-      - run: pod install --project-directory=ios
-      - id: ios-build
-        run: xcodebuild -workspace ios/bmuxremote.xcworkspace -scheme bmuxremote -configuration ${{ matrix.configuration }} -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build > ios-build.log 2>&1
       # A simulator's first boot keeps the runner's three cores busy for about four minutes.
       - name: Start iOS 27 simulator
         run: |
@@ -169,16 +210,6 @@ jobs:
         with:
           name: ${{ matrix.configuration == 'Debug' && 'remote-app-ios-dev-launcher' || 'remote-app-ios-launch' }}
           path: remote-app/ios-smoke/
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: remote-app-ios-${{ matrix.configuration }}-build-log
-          path: remote-app/ios-build.log
-      - uses: actions/upload-artifact@v4
-        if: always() && steps.ios-build.outcome == 'success'
-        with:
-          name: ${{ matrix.configuration == 'Debug' && 'remote-app-ios-development-simulator' || 'remote-app-ios-simulator' }}
-          path: remote-app/ios/build/Build/Products/${{ matrix.configuration }}-iphonesimulator/*.app/
   chooser:
     if: ${{ inputs.retained_app_run != '' }}
     permissions:

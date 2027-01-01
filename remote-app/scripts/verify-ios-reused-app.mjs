@@ -87,7 +87,7 @@ let main = async () => {
   let job = jobs.find(value => value.name === 'ios (Debug)')
   assert.equal(job?.status, 'completed')
   let compile = job.steps.find(step => step.name.startsWith('Run xcodebuild -workspace ios/bmuxremote.xcworkspace -scheme bmuxremote -configuration Debug '))
-  let startup = job.steps.find(step => step.name === 'Run pnpm smoke:ios')
+  let startup = jobs.find(value => value.name === 'ios-launch (Debug)')?.steps.find(step => step.name === 'Run pnpm smoke:ios')
   assert.equal(compile?.conclusion, 'success')
   assert.equal(startup?.conclusion, 'success')
   let { artifacts } = await api(`actions/runs/${runId}/artifacts?per_page=100`)
