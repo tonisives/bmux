@@ -20,8 +20,10 @@ type Place = { node: Node; offset: number; text: string; line: number; ch: numbe
 type Shown = { index: number; line: PageLine; box: Box }
 type Point = { x: number; y: number }
 // A search whose text is typed in Find. `quiet` completes an operator or count, `plain` only moves the cursor.
-type Search = { accept: (query: string) => void; quiet: boolean; plain: boolean; open: boolean }
+type Search = { accept: (query: string) => void; back: boolean; quiet: boolean; plain: boolean; open: boolean }
 let rebuilt = Annotation.define<boolean>()
+
+let escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
 let deepActive = () => {
   let element = document.activeElement
@@ -834,13 +836,23 @@ export let createPageMode = (options: Options) => {
     Object.assign(state().inputState, { operator: null, operatorArgs: null, prefixRepeat: [], motionRepeat: [], registerName: undefined })
   }
   let askFind = (accept: (query: string) => void, back: boolean) => {
-    let quiet = pending(), request: Search = { accept, quiet, plain: !quiet && !back && !state().visualMode, open: false }
+    let quiet = pending(), request: Search = { accept, back, quiet, plain: !quiet && !state().visualMode, open: false }
     searching = request
     matches = false
-    // Find starts at the caret, so its first match is the next one after the cursor.
-    let { line, ch } = head(), spot = runAt(model.lines[line], ch)?.field ? undefined : placeAt({ line, ch })
-    if (spot?.node instanceof Text) getSelection()?.collapse(spot.node, Math.min(spot.node.length, spot.offset + 1))
     void options.find().then(open => { if (searching === request) { if (open) request.open = true; else abandonSearch() } })
+  }
+
+  // Find starts at the caret, so it goes to the match that Vim will choose.
+  let aimFind = (text: string) => {
+    if (!on || !searching) return
+    let { line, ch } = head(), from = offsetOf(line, ch), starts = [...model.text.matchAll(new RegExp(escaped(text), 'gi'))].map(match => match.index), selection = getSelection()
+    let start = searching.back ? starts.findLast(start => start < from) ?? starts.at(-1) : starts.find(start => start > from) ?? starts[0]
+    selection?.removeAllRanges()
+    if (start === undefined) return
+    let target = position(start), field = runAt(model.lines[target.line], target.ch)?.field, spot = placeAt(target), range = document.createRange()
+    if (field) range.setStartBefore(field)
+    else if (spot) range.setStart(spot.node, spot.offset)
+    selection?.collapse(range.startContainer, range.startOffset)
   }
 
   let handle = (event: KeyboardEvent) => {
@@ -1108,16 +1120,16 @@ export let createPageMode = (options: Options) => {
     schedule()
   }
   // Takes over from Find: the cursor goes to its match, and n and N go on from there.
-  let search = (text: string, matched: boolean) => {
-    let active = deepActive(), field = active && typingField(active), literal = text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), request = on ? searching : undefined
+  let search = (text: string, { matched, selected }: { matched: boolean; selected: boolean }) => {
+    let active = deepActive(), field = active && typingField(active), literal = escaped(text), request = on ? searching : undefined
     // Find skips some text that is on the page here, such as placeholders.
-    if (!matched && !(request && new RegExp(literal, 'i').test(model.text))) return false
+    if (!selected && !(request && (matched || new RegExp(literal, 'i').test(model.text)))) return false
     if (request) {
       let owner = field ? textField(field) : undefined, at = owner && fieldCaret(owner, true)
       if (field) { field.blur(); options.changed(true) }
       rebuild()
       let match = field ? undefined : getSelection()?.getComposedRanges({ shadowRoots: model.roots })[0]
-      let shown = !matched ? undefined : owner && at !== undefined ? findSpot(owner, at) : match && model.find(match.startContainer, match.startOffset)
+      let shown = !selected ? undefined : owner && at !== undefined ? findSpot(owner, at) : match && model.find(match.startContainer, match.startOffset)
       searching = undefined; everywhere = true
       request.accept(`${literal}/i`)
       if (request.plain && shown) place(shown.line, shown.ch)
@@ -1167,6 +1179,7 @@ export let createPageMode = (options: Options) => {
     restart: () => restart(),
     resume,
     search,
+    aimFind,
     copy: (linewise: boolean) => {
       let ranges = view.state.selection.ranges.map(({ from, to }) => {
         if (!linewise) return { from, to }

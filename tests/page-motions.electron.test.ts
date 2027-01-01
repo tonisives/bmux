@@ -173,6 +173,9 @@ test('slash searches in the top bar every time, and finishes selections and copi
   await findInput().press('ArrowUp'); await expect(findInput()).toHaveValue('journal')
   await expect(chrome.getByRole('status', { name: 'Find results', exact: true })).toHaveText(/^2 \/ \d+$/)
   await findInput().press('Enter'); await expect(findInput()).toHaveCount(0); await column(24)
+  // A match above the cursor wraps around, and ? goes back to the one before it.
+  await find('review'); await line(0); await column(0)
+  await find('journal', '?'); await expect(overlay()).toHaveAttribute('data-line', /^[1-9]\d$/)
   await find('second', '?'); await line(4); await column(0)
   await page.keyboard.type('v'); await find('with'); await expect(overlay()).toHaveAttribute('data-mode', 'VISUAL')
   await page.keyboard.type('y'); await expect.poll(copied).toBe('second paragraph w')

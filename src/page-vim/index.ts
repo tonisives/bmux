@@ -286,10 +286,12 @@ let install = (): PageVim => {
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
     shortcut(element)
   })
+  // Find announces each text before it searches for it.
+  window.addEventListener('bmux:vim-aim', event => motions.aimFind(String((event as CustomEvent).detail)))
   // Find asks for this on Enter. A cancelled event tells it that the mode has started.
   window.addEventListener('bmux:vim-search', event => {
-    let { text, matched } = (event as CustomEvent).detail ?? {}
-    if (pageMotions && !active && typeof text === 'string' && text && motions.search(text, matched === true)) event.preventDefault()
+    let { text, matched, selected } = (event as CustomEvent).detail ?? {}
+    if (pageMotions && !active && typeof text === 'string' && text && motions.search(text, { matched: matched === true, selected: selected === true })) event.preventDefault()
   })
   return { configure: (value, bindings, os, pages) => {
     enabled = value; shortcuts = bindings; platform = os; pageMotions = pages
