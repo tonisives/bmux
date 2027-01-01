@@ -20,7 +20,7 @@ concurrency:
 jobs:
   ios:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       BMUX_IOS_BUILD_CONFIGURATION: Debug
       BMUX_RETAINED_APP_RUN: ${{ inputs.source_run }}
@@ -41,12 +41,17 @@ jobs:
           cache-dependency-path: remote-app/pnpm-lock.yaml
       - name: Verify and restore retained native app
         run: node scripts/verify-ios-reused-app.mjs
-      - name: Prewarm iOS 27 simulator
-        run: node scripts/ios-launch-smoke.mjs prepare
       - run: pnpm install --frozen-lockfile --child-concurrency=4
       - name: Prepare standalone native launcher tests
         shell: bash
-        run: ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
+        run: |
+          mkdir -p ios-smoke
+          ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
+      # The simulator overloads GitHub's current image (actions/runner-images#15553), so compile before it starts.
+      - name: Start iOS 27 simulator
+        run: |
+          node scripts/ios-launch-smoke.mjs prepare
+          sleep 240
       - run: pnpm smoke:ios
       - run: pnpm smoke:ios:launcher
       - name: Launch retained app on iPhone Duo
@@ -55,6 +60,7 @@ jobs:
         run: |
           node scripts/ios-launch-smoke.mjs cleanup
           node scripts/ios-launch-smoke.mjs prepare
+          sleep 240
           pnpm smoke:ios
       - name: Clean up iOS simulator
         if: always()
