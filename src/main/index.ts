@@ -16,6 +16,7 @@ import { controlSocketPath, prepareControlSocket, listenSocket, removeSocket } f
 import { startRemoteHost } from './remote-host'
 import { createLocalRemote } from './remote-client'
 import { installUpdateMenu } from './update-menu'
+import { ignorePageBadges } from './dock-badge'
 import { socketAgent } from './socket-agent'
 import { randomUUID } from 'node:crypto'
 
@@ -26,6 +27,7 @@ if (!configuredDataDirectory && !fs.existsSync(defaultDataDirectory) && legacyDa
 let dataDirectory = runtimeDataDirectory(process.platform, os.homedir(), process.env)
 let background = process.env.BMUX_BACKGROUND === '1' || process.env.BROWMUX_BACKGROUND === '1' || process.argv.includes('--background')
 app.setName('bmux')
+ignorePageBadges()
 app.userAgentFallback = desktopUserAgent(app.userAgentFallback)
 let pauseOnQuit = true
 for (let signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => { pauseOnQuit = false; app.quit() })
