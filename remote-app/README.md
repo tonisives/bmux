@@ -101,19 +101,19 @@ checks the actual native server chooser, editable URL, a connection to a
 disposable Metro server, and saved history after reopening. Shared browser changes
 additionally require Check and Portable hosts on the final commit.
 
-The workflow runs `node scripts/ios-launch-smoke.mjs prepare` before dependencies
-and native compilation. `pnpm smoke:ios` requires that prepared simulator;
-`node scripts/ios-launch-smoke.mjs cleanup` runs even if setup or compilation
-fails. The `remote-app-ios-launch` artifact includes the screenshot, runtime
+The `ios` job compiles the app, and the `ios-launch` job downloads and launches it
+on a fresh machine. `node scripts/ios-launch-smoke.mjs prepare` starts the newest
+iOS 27 simulator that supports the device. `pnpm smoke:ios` requires that prepared
+simulator; `node scripts/ios-launch-smoke.mjs cleanup` runs even if a check fails. The `remote-app-ios-launch` artifact includes the screenshot, runtime
 inventory, command timings and boot/install diagnostics.
 The `remote-app-ios-dev-launcher` artifact includes the Debug launcher screenshot,
 native UI test screenshots and hierarchy, Metro log and test result. The Swift
 bootstrap check covers upgrade migration, preserving manually saved servers and
 launch preferences, duplicate entries and restoring an expired default entry.
 
-Before compiling Debug, the workflow uses the CocoaPods Ruby environment to run
-`ruby scripts/add-ios-launcher-tests.rb`. `pnpm smoke:ios:launcher` requires that
-test target, the built Debug app and the prepared simulator. Its Metro server
+Before starting the simulator for Debug, the workflow uses the CocoaPods Ruby
+environment to run `ruby scripts/add-ios-launcher-tests.rb`, which creates and
+compiles the launcher test. `pnpm smoke:ios:launcher` requires that compiled test, the built Debug app and the prepared simulator. Its Metro server
 runs only for that check and stops when the check finishes. The simulator app is
 uploaded after a successful compile even if a later launch or UI check fails.
 
