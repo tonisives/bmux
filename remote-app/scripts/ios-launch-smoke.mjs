@@ -38,9 +38,13 @@ if (process.argv[2] === 'prepare') {
   await writeFile(path.join(output, 'runtimes.txt'), await simctl('runtime', 'list'))
   let { runtimes } = JSON.parse(await simctl('list', 'runtimes', '--json'))
   let deviceType = process.env.BMUX_IOS_SMOKE_DEVICE ?? 'iPhone-17'
-  let runtime = runtimes.find(value => value.isAvailable && value.identifier.includes('.iOS-') && value.version.startsWith('27.') && (deviceType !== 'iPhone-Duo' || Number(value.version.split('.')[1]) >= 1))
+  let minor = value => Number(value.version.split('.')[1])
+  let supportsDevice = value => value.supportedDeviceTypes.some(type => type.identifier === `com.apple.CoreSimulator.SimDeviceType.${deviceType}`)
+  let [runtime] = runtimes
+    .filter(value => value.isAvailable && value.identifier.includes('.iOS-') && value.version.startsWith('27.') && supportsDevice(value))
+    .sort((a, b) => minor(b) - minor(a))
   assert.ok(runtime, 'The startup regression must run on an iOS 27 simulator')
-  if (deviceType === 'iPhone-Duo') assert.ok(Number(runtime.version.split('.')[1]) >= 1, 'Duo requires iOS 27.1 or newer')
+  if (deviceType === 'iPhone-Duo') assert.ok(minor(runtime) >= 1, 'Duo requires iOS 27.1 or newer')
   let device = await simctl('create', `bmux-launch-${process.pid}`, `com.apple.CoreSimulator.SimDeviceType.${deviceType}`, runtime.identifier)
   await writeFile(stateFile, JSON.stringify({ device, deviceType, runtime: runtime.version, bundle, startedAt: new Date().toISOString() }))
   await simctl('boot', device)

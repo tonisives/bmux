@@ -26,7 +26,7 @@ let result = { device, phase: 'metro', metroURL }
 metro.once('exit', (code, signal) => { result.metroExit = { code, signal, at: new Date().toISOString() } })
 try {
   await new Promise((resolve, reject) => { metro.once('spawn', resolve); metro.once('error', reject) })
-  let deadline = Date.now() + 120_000
+  let deadline = Date.now() + 300_000
   while (true) {
     let ready = await fetch(`${metroURL}/status`, { signal: AbortSignal.timeout(2000) }).then(response => response.text()).then(text => text.includes('packager-status:running')).catch(() => false)
     if (ready) break
@@ -65,7 +65,7 @@ try {
     }
   })()
   try {
-    let test = spawn('xcodebuild', ['test', '-project', 'ios/launcher/BMUXLauncherTests.xcodeproj', '-scheme', 'BMUXLauncherTests', '-configuration', 'Debug', '-sdk', 'iphonesimulator', '-destination', `platform=iOS Simulator,id=${device}`, '-derivedDataPath', 'ios/launcher-build', '-resultBundlePath', testResults, '-jobs', '4', '-parallel-testing-enabled', 'NO', 'CODE_SIGNING_ALLOWED=NO'], { stdio: ['ignore', log.fd, log.fd], timeout: 480_000 })
+    let test = spawn('xcodebuild', ['test-without-building', '-project', 'ios/launcher/BMUXLauncherTests.xcodeproj', '-scheme', 'BMUXLauncherTests', '-configuration', 'Debug', '-sdk', 'iphonesimulator', '-destination', `platform=iOS Simulator,id=${device}`, '-derivedDataPath', 'ios/launcher-build', '-resultBundlePath', testResults, '-parallel-testing-enabled', 'NO'], { stdio: ['ignore', log.fd, log.fd], timeout: 480_000 })
     let startedAt = Date.now()
     result.nativeTestProcess = await new Promise((resolve, reject) => { test.once('error', reject); test.once('exit', (code, signal) => resolve({ code, signal, elapsedMs: Date.now() - startedAt })) })
     let summary = await execute('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', testResults]).then(({ stdout }) => JSON.parse(stdout)).catch(error => { result.summaryError = error.message })

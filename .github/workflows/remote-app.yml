@@ -150,7 +150,7 @@ jobs:
     needs: ios
     if: ${{ !inputs.retained_app_run && !inputs.web_only && inputs.native_platform != 'android' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -183,7 +183,7 @@ jobs:
         run: |
           mkdir -p ios-smoke
           ruby scripts/add-ios-launcher-tests.rb 2>&1 | tee ios-smoke/launcher-prepare.log
-      # A simulator's first boot keeps the runner's three cores busy for about four minutes.
+      # The simulator overloads GitHub's current image (actions/runner-images#15553), so compile before it starts.
       - name: Start iOS 27 simulator
         run: |
           node scripts/ios-launch-smoke.mjs prepare
@@ -192,7 +192,7 @@ jobs:
         timeout-minutes: 10
       - run: pnpm smoke:ios:launcher
         if: matrix.configuration == 'Debug'
-        timeout-minutes: 10
+        timeout-minutes: 15
       - name: Launch on iPhone Duo
         timeout-minutes: 15
         env:

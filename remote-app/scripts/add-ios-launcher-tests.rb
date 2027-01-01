@@ -23,3 +23,8 @@ scheme = Xcodeproj::XCScheme.new
 scheme.add_build_target(tests)
 scheme.add_test_target(tests)
 scheme.save_as(project_path, 'BMUXLauncherTests')
+
+# Compiling takes minutes once the simulator is running, so it happens here.
+system('xcodebuild', 'build-for-testing', '-project', project_path, '-scheme', 'BMUXLauncherTests', '-configuration', 'Debug',
+  '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', 'ios/launcher-build', '-jobs', '4',
+  'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO', exception: true)
