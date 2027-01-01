@@ -258,7 +258,7 @@ let install = (): PageVim => {
     authorize, editing: () => !!active,
     changed: on => { scope.bmuxVimEditing = on || !!active; scope.bmuxVimPage = on; scope.bmuxKeyboardFocusReport?.() },
     link: async () => await clipboard('link') === 'shown',
-    find: async () => await clipboard('find') === 'shown',
+    find: async key => await clipboard('find', key) === 'shown',
     hover: point => clipboardScope.bmuxVimClipboard(JSON.stringify({ id: ++sequence, operation: 'hover', point })),
     reachable: directions => { scope.bmuxVimSections = directions; scope.bmuxKeyboardFocusReport?.() },
     vim: () => enabled,
@@ -290,8 +290,8 @@ let install = (): PageVim => {
   window.addEventListener('bmux:vim-aim', event => motions.aimFind(String((event as CustomEvent).detail)))
   // Find asks for this on Enter. A cancelled event tells it that the mode has started.
   window.addEventListener('bmux:vim-search', event => {
-    let { text, matched, selected } = (event as CustomEvent).detail ?? {}
-    if (pageMotions && !active && typeof text === 'string' && text && motions.search(text, { matched: matched === true, selected: selected === true })) event.preventDefault()
+    let { text, matched, selected, key } = (event as CustomEvent).detail ?? {}
+    if (pageMotions && !active && typeof text === 'string' && text && motions.search(text, { matched: matched === true, selected: selected === true, key })) event.preventDefault()
   })
   return { configure: (value, bindings, os, pages) => {
     enabled = value; shortcuts = bindings; platform = os; pageMotions = pages

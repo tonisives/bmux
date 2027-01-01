@@ -14,13 +14,14 @@ import type { Band, Direction, Region } from './page-sections'
 import { vimCopyHighlightDuration } from '../shared/vim-input'
 import css from './page.css?inline'
 
-type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean>; find: () => Promise<boolean>; hover: (point?: Point) => void }
+type Options = { vim: () => boolean; paste: () => Promise<string | undefined>; editing: () => boolean; authorize: () => void; changed: (on: boolean) => void; reachable: (directions: Direction[]) => void; link: () => Promise<boolean>; find: (key: string) => Promise<boolean>; hover: (point?: Point) => void }
 type Block = 'nearest' | 'start' | 'center' | 'end'
 type Place = { node: Node; offset: number; text: string; line: number; ch: number }
 type Shown = { index: number; line: PageLine; box: Box }
 type Point = { x: number; y: number }
 // A search whose text is typed in Find. `quiet` completes an operator or count, `plain` only moves the cursor.
-type Search = { accept: (query: string) => void; back: boolean; quiet: boolean; plain: boolean; open: boolean }
+// Websites can send the same events as Find, but do not know its `key`.
+type Search = { key: string; accept: (query: string) => void; back: boolean; quiet: boolean; plain: boolean; open: boolean }
 let rebuilt = Annotation.define<boolean>()
 
 let escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
@@ -836,10 +837,10 @@ export let createPageMode = (options: Options) => {
     Object.assign(state().inputState, { operator: null, operatorArgs: null, prefixRepeat: [], motionRepeat: [], registerName: undefined })
   }
   let askFind = (accept: (query: string) => void, back: boolean) => {
-    let quiet = pending(), request: Search = { accept, back, quiet, plain: !quiet && !state().visualMode, open: false }
+    let quiet = pending(), request: Search = { key: crypto.getRandomValues(new Uint32Array(4)).join(), accept, back, quiet, plain: !quiet && !state().visualMode, open: false }
     searching = request
     matches = false
-    void options.find().then(open => { if (searching === request) { if (open) request.open = true; else abandonSearch() } })
+    void options.find(request.key).then(open => { if (searching === request) { if (open) request.open = true; else abandonSearch() } })
   }
 
   // Find starts at the caret, so it goes to the match that Vim will choose.
@@ -1120,8 +1121,8 @@ export let createPageMode = (options: Options) => {
     schedule()
   }
   // Takes over from Find: the cursor goes to its match, and n and N go on from there.
-  let search = (text: string, { matched, selected }: { matched: boolean; selected: boolean }) => {
-    let active = deepActive(), field = active && typingField(active), literal = escaped(text), request = on ? searching : undefined
+  let search = (text: string, { matched, selected, key }: { matched: boolean; selected: boolean; key?: string }) => {
+    let active = deepActive(), field = active && typingField(active), literal = escaped(text), request = on && searching?.key === key ? searching : undefined
     // Find skips some text that is on the page here, such as placeholders.
     if (!selected && !(request && (matched || new RegExp(literal, 'i').test(model.text)))) return false
     if (request) {
@@ -1131,6 +1132,7 @@ export let createPageMode = (options: Options) => {
       let match = field ? undefined : getSelection()?.getComposedRanges({ shadowRoots: model.roots })[0]
       let shown = !selected ? undefined : owner && at !== undefined ? findSpot(owner, at) : match && model.find(match.startContainer, match.startOffset)
       searching = undefined; everywhere = true
+      options.authorize()
       request.accept(`${literal}/i`)
       if (request.plain && shown) place(shown.line, shown.ch)
       matches = !request.quiet

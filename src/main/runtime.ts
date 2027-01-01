@@ -428,7 +428,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
   let faviconRevisions = new Map<string, number>()
   let findResults: Record<string, FindResult & { clientId?: string }> = {}
   // The page whose Vim motions opened Find, and its latest text.
-  let vimFind: { tabId: string; turn: number } | undefined
+  let vimFind: { tabId: string; key: string; turn: number } | undefined
   let permissions = new Map<string, PendingPermission>()
   let permissionGrants = new Map<string, boolean>()
   let mediaTabs = new Set<string>()
@@ -1433,7 +1433,7 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     let current = () => findResults[tabId]?.text === text ? findResults[tabId] : undefined
     for (let tries = 0; tries < 40 && !current()?.activeMatchOrdinal && !current()?.finalUpdate; tries++) await sleep(25)
     if (contents.isDestroyed()) return undefined
-    let start = (found: { matched?: boolean; selected?: boolean }) => `!window.dispatchEvent(new CustomEvent('bmux:vim-search', { detail: ${JSON.stringify({ text, ...found })}, cancelable: true }))`
+    let start = (found: { matched?: boolean; selected?: boolean }) => `!window.dispatchEvent(new CustomEvent('bmux:vim-search', { detail: ${JSON.stringify({ text, key: vimFind?.tabId === tabId ? vimFind.key : undefined, ...found })}, cancelable: true }))`
     // Only a frame where Vim asked for the search takes it without a selection.
     let finish = async (matched: boolean) => (await pageTools?.frameContexts(tabId, start({ matched })).catch(() => []) ?? []).some(({ value }) => value === true)
     if (!current()?.activeMatchOrdinal) return await finish(false) || undefined
@@ -1521,11 +1521,11 @@ export let createRuntime = (dataDirectory: string, settingsChanged = () => {}, a
     } catch (error) { onError(error) }
   }
   // Page motions ask for the text of / and ? here.
-  let openFind = (tabId: string) => {
+  let openFind = (tabId: string, key: string) => {
     let client = model.clients.find(client => client.id === focusedClientId), live = tabs.get(tabId)
     if (!client || client.paneId !== tabId || client.readOnly || overlays.has(client.id) || !live || automatedContents.has(live.contents.id) || !clients.get(client.id)?.window.isFocused()) return false
     dispatchShortcut('find')
-    vimFind = { tabId, turn: 0 }
+    vimFind = { tabId, key, turn: 0 }
     return true
   }
   let dispatchBinding = (binding: Shortcut, key?: string) => dispatchShortcut(shortcutAction(binding), typeof binding === 'string' ? undefined : binding, key)
